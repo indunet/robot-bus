@@ -9,19 +9,17 @@ English | [中文](README-zh.md)
 [![Maven Central](https://img.shields.io/maven-central/v/org.indunet/robot-bus.svg?label=Maven%20Central)](https://central.sonatype.com/artifact/org.indunet/robot-bus)
 [![License](https://img.shields.io/badge/license-Apache%202.0-4EB1BA.svg)](https://www.apache.org/licenses/LICENSE-2.0.html)
 
-Robot Bus is a lightweight messaging framework for robot applications. Components written in different languages use the same broker to publish state, call services, and start or cancel long-running tasks. Core messaging runs on ZeroMQ and requires neither ROS 2 nor a browser.
+Robot Bus is a lightweight messaging framework for robot applications. Its core is written in Rust for performance and memory safety, and language bindings let components share a broker to publish state, call services, and start or cancel long-running tasks. Core messaging runs on ZeroMQ without requiring ROS2.
 
-For example, a [Rust process publishes IMU readings and a Python process receives them](examples/README.md#1-topic-topic_imu) over TCP, using the same Protobuf message type.
+SDKs: **Rust**, **Python**, **TypeScript**, **C++**, **Java**, **Kotlin**.
 
-[Run the Python quick start](#1-quick-start) · [Find a guide](#16-documentation)
-
-SDKs: **Rust**, **Python**, **TypeScript**, **C++**, **Java**, **Android**.
+Platforms: **Windows**, **Linux**, **macOS**, **Android**, **Web browsers** (via the TypeScript SDK over WebSocket).
 
 ## *Key Features*
 
-- **ROS 2–style programming model:** `Node` and `spin`, topic pub/sub for streams, services for request/reply, and actions for goals, feedback, results, and cancellation. Nodes also support timers and parameters.
-- **One broker, many languages:** Rust, Python, TypeScript, C++, Java, and Android SDKs against the same bus. **Prefer starting the broker from your program** (`RobotBusBroker.start()`); the CLI is for demos or a standalone process.
-- **Protobuf contracts:** All payloads are Protocol Buffers (not ROS CDR), aligned with common ROS 2 package names under [`proto/`](proto/).
+- **ROS2-style programming model:** `Node` and `spin`, topic pub/sub for streams, services for request/reply, and actions for goals, feedback, results, and cancellation. Nodes also support timers and parameters.
+- **One broker, many languages:** Rust, Python, TypeScript, C++, Java, and Kotlin SDKs connect to the same bus. **Prefer starting the broker from your program** (`RobotBusBroker.start()`); the CLI is for demos or a standalone process.
+- **Protobuf contracts:** All payloads are Protocol Buffers (not ROS CDR), aligned with common ROS2 package names under [`proto/`](proto/).
 
 The Node programming model — `Context` / `Node`, topic pub-sub, service, action, and `spin` — is the stable public API.
 
@@ -76,7 +74,7 @@ CMake projects can fetch the prebuilt SDK instead of installing a package. See [
 
 ![Robot Bus architecture showing native nodes, the browser SDK, and the Web console](docs/images/architecture-overview.svg)
 
-[See broker routing, the Node model, federation, and ROS 2 bridging](docs/en/architecture.md).
+[See broker routing, the Node model, federation, and ROS2 bridging](docs/en/architecture.md).
 
 ## *1. Quick start*
 
@@ -90,7 +88,7 @@ Install `robot-bus` with `python -m pip install robot-bus`. Then start a broker 
 python -m robot_bus.broker --api-listen 127.0.0.1:15560 --tcp-only
 ```
 
-In terminal 2, save the Topic example below as `demo.py` and run `python demo.py`. Seeing `acceleration.z: 9.8` in the terminal confirms that the node published and received a message. The HTTP address is used for discovery; the node exchanges messages over TCP. There is no need to open that address in a browser.
+In terminal 2, save the Topic example below as `demo.py` and run `python demo.py`. Seeing `acceleration.z: 9.8` in the terminal confirms that the node published and received a message. The HTTP address is used for discovery; the node exchanges messages over TCP.
 
 The Service and Action examples also run independently and exit on success. Set `ROBOT_BUS_API_URL` to use another broker's reachable HTTP address.
 
@@ -242,9 +240,9 @@ Run the [Python listener and Rust talker](examples/README.md#1-topic-topic_imu) 
 - **Run an example:** [Native topic, service, and action examples](examples/README.md).
 - **Choose an SDK:** [API comparison](docs/en/api-compare.md) and the language guides below.
 - **Deploy or troubleshoot:** [Deployment guide](docs/en/deployment.md), [architecture](docs/en/architecture.md), and [support and verification](docs/en/support.md).
-- [Compare Robot Bus and ROS 2 benchmark results](docs/en/performance.md).
-- **Use a browser:** [Build a WebSocket client](docs/en/typescript-api.md#browser-websocket-rpc) or [inspect a broker in the console](#2-web-console). Both work without ROS 2. `/ws-rpc` uses V3 framing and is incompatible with V2 clients.
-- **Connect to an existing ROS 2 system:** Use the [bridge guide](docs/en/ros2-bridge.md) to map your node's interfaces. To see the full browser-to-ROS 2 path first, try the [self-contained lab](docs/en/ros2-web.md), which starts its own ROS 2 node.
+- [Compare Robot Bus and ROS2 benchmark results](docs/en/performance.md).
+- **Use a browser:** [Build a WebSocket client](docs/en/typescript-api.md#browser-websocket-rpc) or [inspect a broker in the console](#2-web-console). Both work without ROS2. `/ws-rpc` uses V3 framing and is incompatible with V2 clients.
+- **Connect to an existing ROS2 system:** Use the [bridge guide](docs/en/ros2-bridge.md) to map your node's interfaces. To see the full browser-to-ROS2 path first, try the [self-contained lab](docs/en/ros2-web.md), which starts its own ROS2 node.
 
 | Language | Package / artifact | Guide |
 |----------|--------------------|-------|
@@ -272,7 +270,7 @@ Open **http://127.0.0.1:15560** in a browser. The console shows broker status, t
 
 </details>
 
-![Tank sim in the Web console](docs/images/tank-sim.png)
+![Tank sim in the Web console](docs/images/tank-sim.gif)
 
 *Tank demo* — sidebar **TANK**. Click the panel, then drive with **arrow keys**; or switch to point navigation and **click on the map** to send a goal.
 
@@ -286,127 +284,13 @@ For a hands-on walkthrough, try the [Tank demo](#21-tank-demo). Sidebar **DOCS**
 
 Opening the panel starts an in-process node that subscribes to `/robot_bus/tank/cmd_vel` and publishes `/robot_bus/tank/pose`. Browsers share one simulation (teleoperation is last-writer-wins). Disable it with `--no-tank`.
 
-## *3. ROS 2 bridge*
+## *3. ROS2 bridge*
 
-In-process topic / service / action bridging between robot-bus and ROS 2. Each language uses its native client (`rclrs` / `rclpy` / `rclcpp`). Target distributions: **Humble** and **Jazzy**; see [support status](docs/en/support.md) for verification by language and feature. The core SDK stays ROS-free unless the bridge is enabled.
+The in-process bridge connects Robot Bus and ROS2 topics, services, and actions. It targets **Humble** and **Jazzy**; see [support status](docs/en/support.md) for verification by language and feature. The core SDK does not require ROS2.
 
-Requires a sourced ROS 2 distro and `rclpy`, plus a running broker (prefer `RobotBusBroker.start()` in application code; the CLI below is for a standalone broker):
+See the [ROS2 bridge guide](docs/en/ros2-bridge.md) for setup and Rust, Python, and C++ examples, or try the [ROS2 bridge lab](docs/en/ros2-web.md) for an end-to-end demo.
 
-```bash
-source /opt/ros/humble/setup.bash   # or jazzy
-python -m robot_bus.broker                 # another terminal
-```
-
-```python
-import robot_bus
-from robot_bus.ros2_bridge import (
-    Ros2Bridge,
-    StdMsgsStringMapper,
-    TopicQos,
-    TriggerServiceMapper,
-)
-
-assert robot_bus.ros2_available()
-
-bridge = (
-    Ros2Bridge.new("ros_bridge")
-    .bus_tcp("localhost")
-    .from_ros("/chatter", TopicQos.default())
-    .to_bus("/chatter", TopicQos.bus())
-    .mapper(StdMsgsStringMapper())
-    .add()
-    .service()
-    .from_ros("/reset", TopicQos.default())
-    .to_bus("/reset", TopicQos.bus())
-    .mapper(TriggerServiceMapper())
-    .add()
-    .build()
-)
-bridge.run()  # Ctrl+C / SIGTERM to stop
-```
-
-Full guide and examples (Rust / Python / C++): [`docs/en/ros2-bridge.md`](docs/en/ros2-bridge.md).
-For a complete browser → Python bridge → real ROS2 example with automated Chromium acceptance, see the [ROS2 bridge lab](docs/en/ros2-web.md).
-
-## *4. Protobuf messages*
-
-All robot-bus payloads — **topics**, **services**, and **actions** — are defined and serialized with **Protocol Buffers**. The wire format is protobuf bytes (not ROS CDR). Typed APIs bind a protobuf message class at create time and encode/decode automatically; omit the type to work with raw bytes.
-
-Contracts live under [`proto/`](proto/) in a ROS-style layout, aligned with common ROS 2 package names:
-
-```text
-proto/<package>/{msg|srv|action|grpc}/v1/*.proto
-```
-
-| Kind | How it is modeled |
-|------|-------------------|
-| Topic | A single `*.msg` protobuf message |
-| Service | A pair of `*Request` / `*Response` messages under `*.srv` |
-| Action | Goal / Feedback / Result messages under `*.action` |
-
-Many built-in types are already provided, aligned with common ROS 2 packages. A few examples:
-
-| Kind | ROS 2 | robot-bus |
-|------|-------|-----------|
-| Topic | `sensor_msgs/msg/Imu` | `robot_bus.sensor_msgs.msg.v1.Imu` |
-| Topic | `geometry_msgs/msg/Twist` | `robot_bus.geometry_msgs.msg.v1.Twist` |
-| Topic | `nav_msgs/msg/Odometry` | `robot_bus.nav_msgs.msg.v1.Odometry` |
-| Service | `std_srvs/srv/SetBool` | `robot_bus.std_srvs.srv.v1.SetBoolRequest` / `SetBoolResponse` |
-| Action | `example_interfaces/action/Fibonacci` | `robot_bus.example_interfaces.action.v1.FibonacciGoal` / … |
-| Topic | `tf2_msgs/msg/TFMessage` | `robot_bus.tf2_msgs.msg.v1.TFMessage` |
-
-Generated stubs ship inside published packages (PyPI, crates.io, npm, DEB/MSI, Maven) — consumers do not need `protoc`. Message modules live under the `robot_bus` namespace and do not claim top-level ROS package names on the wire. Full list: [`proto/`](proto/).
-
-### *4.1 Custom messages*
-
-When the builtins are not enough, define your own protobuf types the same way. Typed APIs accept any protobuf message class (they do not have to live in this repository).
-
-1. Write a `.proto` (ROS-style package path recommended):
-
-```protobuf
-syntax = "proto3";
-package my_robot.msg.v1;
-
-message BatteryStatus {
-  double voltage = 1;
-  double percentage = 2;
-}
-```
-
-2. Generate code into your own project, for example with Python:
-
-```bash
-protoc --python_out=. --pyi_out=. my_robot/msg/v1/battery_status.proto
-```
-
-3. Use it on a Node like a built-in type:
-
-```python
-from my_robot.msg.v1 import battery_status_pb2 as pb
-
-node = robot_bus.Node("bms")
-pub = node.create_publisher("/battery", pb.BatteryStatus)
-node.create_subscription("/battery", lambda msg: print(msg.voltage), msg_type=pb.BatteryStatus)
-pub.publish(pb.BatteryStatus(voltage=48.0, percentage=0.85))
-```
-
-To contribute a type into this repo’s built-in set: add the file under [`proto/`](proto/) and regenerate with `just gen-python` (or the matching `just gen-*` for other languages).
-
-## *5. Application scenarios*
-
-### *5.1 Connect device software and tools*
-
-A Rust or C++ device process can publish telemetry to Python tooling and expose services for configuration. Both sides share a message contract; neither needs ROS 2 or a browser.
-
-### *5.2 Build a browser operator interface*
-
-A browser client can subscribe to status, call services, and track action feedback while native nodes handle device work. Use the built-in console when you only need to inspect the bus.
-
-### *5.3 Integrate an existing ROS 2 system*
-
-Keep your existing ROS 2 nodes and bridge only the topics, services, or actions that need to reach Robot Bus clients, such as Android apps or Windows tooling.
-
-## *6. Contribution*
+## *4. Contribution*
 
 See [contributing](CONTRIBUTING.md) for source setup, checks by language and documentation validation.
 
@@ -416,7 +300,7 @@ please feel free to contact me via email <deng_ran@aliyun.com>
  *Robot Bus* is not built for profit. In restless moments, writing code brings me calm; if this library helps you, that is the motivation for me to keep refining it.
 
 
-## *7. License*
+## *5. License*
 
 Robot Bus is released under the [Apache 2.0 license](LICENSE).
 

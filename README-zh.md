@@ -9,19 +9,17 @@
 [![Maven Central](https://img.shields.io/maven-central/v/org.indunet/robot-bus.svg?label=Maven%20Central)](https://central.sonatype.com/artifact/org.indunet/robot-bus)
 [![License](https://img.shields.io/badge/license-Apache%202.0-4EB1BA.svg)](https://www.apache.org/licenses/LICENSE-2.0.html)
 
-Robot Bus 是面向机器人应用的轻量级多语言通信框架。不同语言编写的组件可以通过同一个 broker 发布状态、调用服务、下发或取消长时间运行的任务。核心通信基于 ZeroMQ，可以独立运行，不需要安装 ROS 2 或打开浏览器。
+Robot Bus 是面向机器人应用的轻量级通信框架。核心由 Rust 编写，兼顾运行效率与内存安全，并通过多语言绑定，让不同语言编写的组件可以共用一个 broker，发布状态、调用服务、下发或取消长时间运行的任务。核心通信基于 ZeroMQ，可以独立运行，无需安装 ROS2。
 
-例如，[Rust 进程发布 IMU 数据，Python 进程接收](examples/README.md#1-topic-topic_imu)：两端通过 TCP 连接到同一个 broker，共用同一种 Protobuf 消息类型。
+SDK：**Rust**、**Python**、**TypeScript**、**C++**、**Java**、**Kotlin**。
 
-[运行 Python 快速开始](#1-快速开始) · [按任务找文档](#16-文档)
-
-SDK：**Rust**、**Python**、**TypeScript**、**C++**、**Java**、**Android**。
+平台：**Windows**、**Linux**、**macOS**、**Android**、**Web 浏览器**（通过 TypeScript SDK 和 WebSocket 接入）。
 
 ## *核心功能*
 
-- **ROS 2 风格的编程模型：** 用 `Node` 和 `spin` 驱动节点；Topic 用于发布订阅，Service 用于请求应答，Action 支持目标、反馈、结果和取消。节点还支持定时器和参数。
-- **一个 broker，多种语言：** Rust、Python、TypeScript、C++、Java、Android SDK接入同一条总线。**更鼓励在程序里启动 broker**（`RobotBusBroker.start()`）；CLI 用于演示或独立进程。
-- **Protobuf契约：** 全部载荷使用 Protocol Buffers（不是 ROS CDR），目录与常见 ROS2包名对齐，见 [`proto/`](proto/)。
+- **ROS2 风格的编程模型：** 用 `Node` 和 `spin` 驱动节点；Topic 用于发布订阅，Service 用于请求应答，Action 支持目标、反馈、结果和取消。节点还支持定时器和参数。
+- **一个 broker，多种语言：** Rust、Python、TypeScript、C++、Java、Kotlin SDK 接入同一条总线。**更鼓励在程序里启动 broker**（`RobotBusBroker.start()`）；CLI 用于演示或独立进程。
+- **Protobuf契约：** 全部载荷使用 Protocol Buffers（不是 ROS CDR），目录与常见 ROS2 包名对齐，见 [`proto/`](proto/)。
 
 Node编程模型——`Context` / `Node`、topic pub-sub、service、action以及 `spin`——为稳定的公开 API。
 
@@ -76,7 +74,7 @@ CMake 工程可以拉取预编译 SDK，而不必安装系统包。见 [C++ API 
 
 ![Robot Bus 系统架构，展示原生节点、浏览器 SDK 和 Web 控制台的接入方式](docs/images/architecture-overview-zh.svg)
 
-[查看 Broker 路由、节点模型、联邦与 ROS 2 桥接](docs/zh/architecture.md)。
+[查看 Broker 路由、节点模型、联邦与 ROS2 桥接](docs/zh/architecture.md)。
 
 ## *1. 快速开始*
 
@@ -90,7 +88,7 @@ CMake 工程可以拉取预编译 SDK，而不必安装系统包。见 [C++ API 
 python -m robot_bus.broker --api-listen 127.0.0.1:15560 --tcp-only
 ```
 
-在终端 2，将下面的 Topic 示例保存为 `demo.py`，运行 `python demo.py`。终端出现 `acceleration.z: 9.8`，就表示节点已成功发布并收到消息。HTTP 地址供节点发现 broker，消息走 TCP；不需要用浏览器打开该地址。
+在终端 2，将下面的 Topic 示例保存为 `demo.py`，运行 `python demo.py`。终端出现 `acceleration.z: 9.8`，就表示节点已成功发布并收到消息。HTTP 地址供节点发现 broker，消息走 TCP。
 
 Service 和 Action 示例也可独立运行，成功后自动退出。可用环境变量 `ROBOT_BUS_API_URL` 指定其他 broker 的可达 HTTP 地址。
 
@@ -242,9 +240,9 @@ finally:
 - **跑一个示例：** [原生 Topic、Service 和 Action 示例](examples/README.md)。
 - **选语言和 SDK：** [API 对照](docs/zh/api-compare.md)和下表的各语言指南。
 - **部署、排错或确认支持范围：** [部署指南](docs/zh/deployment.md)、[架构](docs/zh/architecture.md)和[支持与验证状态](docs/zh/support.md)。
-- [查看 Robot Bus 与 ROS 2 的性能实测](docs/zh/performance.md)。
-- **使用浏览器：** [开发 WebSocket 客户端](docs/zh/typescript-api.md#浏览器websocket-rpc)，或用 [Web 控制台](#2-web控制台)观察 broker。两者都不依赖 ROS 2。`/ws-rpc` 使用 V3 成帧，不兼容 V2 客户端。
-- **接入已有 ROS 2 系统：** 按[桥接指南](docs/zh/ros2-bridge.md)配置你自己的节点接口。想先看浏览器到 ROS 2 的完整链路，可以跑[独立实验台](docs/zh/ros2-web.md)，它会启动自己的 ROS 2 节点。
+- [查看 Robot Bus 与 ROS2 的性能实测](docs/zh/performance.md)。
+- **使用浏览器：** [开发 WebSocket 客户端](docs/zh/typescript-api.md#浏览器websocket-rpc)，或用 [Web 控制台](#2-web控制台)观察 broker。两者都不依赖 ROS2。`/ws-rpc` 使用 V3 成帧，不兼容 V2 客户端。
+- **接入已有 ROS2 系统：** 按[桥接指南](docs/zh/ros2-bridge.md)配置你自己的节点接口。想先看浏览器到 ROS2 的完整链路，可以跑[独立实验台](docs/zh/ros2-web.md)，它会启动自己的 ROS2 节点。
 
 | 语言 | 包 / 产物 | 文档 |
 |------|-----------|------|
@@ -272,7 +270,7 @@ python -m robot_bus.broker --api-listen 127.0.0.1:15560 --tcp-only
 
 </details>
 
-![Web控制台中的小坦克仿真](docs/images/tank-sim.png)
+![Web控制台中的小坦克仿真](docs/images/tank-sim.gif)
 
 *小坦克示例* — 侧栏 **TANK**。点击面板后，用 **方向键** 遥控；也可切换到点选导航，在地图上 **鼠标点击** 下发目标点。
 
@@ -288,125 +286,11 @@ python -m robot_bus.broker --api-listen 127.0.0.1:15560 --tcp-only
 
 ## *3. ROS2桥*
 
-进程内在 robot-bus与 ROS2之间桥接 topic / service / action。各语言使用原生客户端（`rclrs` / `rclpy` / `rclcpp`）。目标发行版：**Humble**、**Jazzy**；各语言和功能的验证程度见[支持状态](docs/zh/support.md)。未启用桥时，核心 SDK不依赖 ROS。
+ROS2 桥在进程内连接 Robot Bus 与 ROS2 的 Topic、Service 和 Action。目标发行版为 **Humble** 和 **Jazzy**；各语言和功能的验证情况见[支持状态](docs/zh/support.md)。核心 SDK 不依赖 ROS2。
 
-需要已 source的 ROS2发行版与 `rclpy`，以及正在运行的 broker（应用代码更鼓励进程内 `RobotBusBroker.start()`；下面 CLI 适合单独起 broker）：
+配置说明和 Rust、Python、C++ 示例见 [ROS2 桥接指南](docs/zh/ros2-bridge.md)，也可以通过 [ROS2 桥接实验台](docs/zh/ros2-web.md)体验端到端示例。
 
-```bash
-source /opt/ros/humble/setup.bash   # 或 jazzy
-python -m robot_bus.broker                 # 另一个终端
-```
-
-```python
-import robot_bus
-from robot_bus.ros2_bridge import (
-    Ros2Bridge,
-    StdMsgsStringMapper,
-    TopicQos,
-    TriggerServiceMapper,
-)
-
-assert robot_bus.ros2_available()
-
-bridge = (
-    Ros2Bridge.new("ros_bridge")
-    .bus_tcp("localhost")
-    .from_ros("/chatter", TopicQos.default())
-    .to_bus("/chatter", TopicQos.bus())
-    .mapper(StdMsgsStringMapper())
-    .add()
-    .service()
-    .from_ros("/reset", TopicQos.default())
-    .to_bus("/reset", TopicQos.bus())
-    .mapper(TriggerServiceMapper())
-    .add()
-    .build()
-)
-bridge.run()  # Ctrl+C / SIGTERM 退出
-```
-
-完整说明与示例（Rust / Python / C++）：[`docs/zh/ros2-bridge.md`](docs/zh/ros2-bridge.md)。
-浏览器 → Python 桥 → 真实 ROS2 的完整示例，以及 Chromium 自动验收入口，见 [ROS2 桥接实验台](docs/zh/ros2-web.md)。
-
-## *4. Protobuf消息*
-
-robot-bus的全部载荷——**topic**、**service**、**action**——均以 **Protocol Buffers**定义与序列化。线上是 protobuf字节流（不是 ROS CDR）。typed API在创建时绑定 protobuf消息类型并自动编解码；省略类型则按原始字节收发。
-
-契约位于 [`proto/`](proto/)，按 ROS风格目录组织，并对标常见 ROS2包名：
-
-```text
-proto/<package>/{msg|srv|action|grpc}/v1/*.proto
-```
-
-| 种类 | 建模方式 |
-|------|----------|
-| Topic | 单个 `*.msg` protobuf消息 |
-| Service | `*.srv`下的一对 `*Request` / `*Response` |
-| Action | `*.action`下的 Goal / Feedback / Result |
-
-内置了大量常用类型，并对标 ROS2常见包，示例如下：
-
-| 种类 | ROS2 | robot-bus |
-|------|-------|-----------|
-| Topic | `sensor_msgs/msg/Imu` | `robot_bus.sensor_msgs.msg.v1.Imu` |
-| Topic | `geometry_msgs/msg/Twist` | `robot_bus.geometry_msgs.msg.v1.Twist` |
-| Topic | `nav_msgs/msg/Odometry` | `robot_bus.nav_msgs.msg.v1.Odometry` |
-| Service | `std_srvs/srv/SetBool` | `robot_bus.std_srvs.srv.v1.SetBoolRequest` / `SetBoolResponse` |
-| Action | `example_interfaces/action/Fibonacci` | `robot_bus.example_interfaces.action.v1.FibonacciGoal` / … |
-| Topic | `tf2_msgs/msg/TFMessage` | `robot_bus.tf2_msgs.msg.v1.TFMessage` |
-
-生成代码随发布包分发（PyPI、crates.io、npm、DEB/MSI、Maven），使用方无需安装 `protoc`。消息模块处于 `robot_bus`命名空间，并不在线上占用顶层 ROS包名。完整列表见 [`proto/`](proto/)。
-
-### *4.1 自定义消息*
-
-内置类型不够时，按同样的 protobuf约定自行定义即可。typed API接受任意 protobuf消息类（不必放进 robot-bus仓库）。
-
-1. 编写 `.proto`（建议沿用 ROS风格包路径）：
-
-```protobuf
-syntax = "proto3";
-package my_robot.msg.v1;
-
-message BatteryStatus {
-  double voltage = 1;
-  double percentage = 2;
-}
-```
-
-2. 用 `protoc`生成你自己工程里的代码，例如 Python：
-
-```bash
-protoc --python_out=. --pyi_out=. my_robot/msg/v1/battery_status.proto
-```
-
-3. 像内置类型一样挂到 Node上：
-
-```python
-from my_robot.msg.v1 import battery_status_pb2 as pb
-
-node = robot_bus.Node("bms")
-pub = node.create_publisher("/battery", pb.BatteryStatus)
-node.create_subscription("/battery", lambda msg: print(msg.voltage), msg_type=pb.BatteryStatus)
-pub.publish(pb.BatteryStatus(voltage=48.0, percentage=0.85))
-```
-
-若希望把类型贡献进本仓库的内置集合：把文件放到 [`proto/`](proto/) 对应目录，再执行 `just gen-python`（或其他 `just gen-*`）重新生成。
-
-## *5. 典型应用场景*
-
-### *5.1 连接设备进程与上位机工具*
-
-Rust 或 C++ 设备进程可以向 Python 工具发布遥测，也可以提供配置服务。两端共用一份消息契约，都不需要 ROS 2 或浏览器。
-
-### *5.2 开发浏览器操作界面*
-
-网页客户端可以订阅状态、调用服务、跟踪 Action 反馈，设备工作仍由原生节点处理。如果只需要看总线上有什么，用内嵌控制台即可。
-
-### *5.3 接入已有 ROS 2 系统*
-
-原有 ROS 2 节点照常运行，仅桥接 Android 应用、Windows 工具等 Robot Bus 客户端需要的话题、服务或 Action。
-
-## *6. 贡献*
+## *4. 贡献*
 
 源码环境、按语言验证与文档检查见[贡献指南](CONTRIBUTING.md)。
 
@@ -415,7 +299,7 @@ Rust 或 C++ 设备进程可以向 Python 工具发布遥测，也可以提供�
 开发 *Robot Bus*并非出于盈利，而是在纷繁日常里，写代码能让我回到内心的宁静。若它也对你有所助益，便是我持续打磨的动力。
 
 
-## *7. 许可*
+## *5. 许可*
 
 Robot Bus以 [Apache 2.0许可](LICENSE) 发布。
 
