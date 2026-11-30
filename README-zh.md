@@ -263,16 +263,7 @@ python -m robot_bus.broker --api-listen 127.0.0.1:15560 --tcp-only
 
 在浏览器打开 **http://127.0.0.1:15560**，即可查看 Broker 状态、话题、服务、Action、拓扑和日志。也可以用 `RobotBusBroker.start()` 或 `cargo run --bin robot_bus_broker` 启动后打开控制台。如果端口不同，以启动日志里的地址为准。
 
-<details>
-<summary>观看从 Python 启动 Broker 到打开控制台的动图</summary>
-
 ![终端用 Python 启动 Broker，随后在 Chrome 输入 127.0.0.1:15560，打开控制台查看运行状态](docs/images/python-broker-console.gif)
-
-</details>
-
-![Web控制台中的小坦克仿真](docs/images/tank-sim.gif)
-
-*小坦克示例* — 侧栏 **TANK**。点击面板后，用 **方向键** 遥控；也可切换到点选导航，在地图上 **鼠标点击** 下发目标点。
 
 想动手体验可试[小坦克示例](#21-小坦克示例)。侧栏 **文档** 默认显示，可用 `--no-docs` 隐藏。控制台与 API / WebSocket 服务端同端口，可用 `--no-console` 关闭。前端开发见 [`console/README.md`](console/README.md)。
 
@@ -283,6 +274,8 @@ python -m robot_bus.broker --api-listen 127.0.0.1:15560 --tcp-only
 3. 点击面板后，用方向键遥控；也可切换到点选导航，在地图上点击目标点。
 
 打开面板后，broker 会启动一个进程内节点，订阅 `/robot_bus/tank/cmd_vel`、发布 `/robot_bus/tank/pose`。多个浏览器共用一个仿真场景，最后收到的遥控指令生效。可用 `--no-tank` 禁用。
+
+![Web控制台中的小坦克仿真](docs/images/tank-sim.gif)
 
 ## *3. ROS2桥*
 

@@ -263,16 +263,7 @@ python -m robot_bus.broker --api-listen 127.0.0.1:15560 --tcp-only
 
 Open **http://127.0.0.1:15560** in a browser. The console shows broker status, topics, services, actions, topology, and logs. You can also open it after starting the broker with `RobotBusBroker.start()` or `cargo run --bin robot_bus_broker`. Use the address shown in the startup log if the port differs.
 
-<details>
-<summary>Watch the Python startup and browser walkthrough</summary>
-
 ![A terminal starts the broker with Python, then Chrome opens the console at 127.0.0.1:15560 and shows the active broker](docs/images/python-broker-console.gif)
-
-</details>
-
-![Tank sim in the Web console](docs/images/tank-sim.gif)
-
-*Tank demo* — sidebar **TANK**. Click the panel, then drive with **arrow keys**; or switch to point navigation and **click on the map** to send a goal.
 
 For a hands-on walkthrough, try the [Tank demo](#21-tank-demo). Sidebar **DOCS** is shown by default (`--no-docs` to hide). The console uses the same port as the API / WebSocket server. Disable the UI with `--no-console` if needed. For frontend development, see [`console/README.md`](console/README.md).
 
@@ -283,6 +274,8 @@ For a hands-on walkthrough, try the [Tank demo](#21-tank-demo). Sidebar **DOCS**
 3. Click the panel and drive with the arrow keys, or switch to point navigation and click on the map.
 
 Opening the panel starts an in-process node that subscribes to `/robot_bus/tank/cmd_vel` and publishes `/robot_bus/tank/pose`. Browsers share one simulation (teleoperation is last-writer-wins). Disable it with `--no-tank`.
+
+![Tank sim in the Web console](docs/images/tank-sim.gif)
 
 ## *3. ROS2 bridge*
 
