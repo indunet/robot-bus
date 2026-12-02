@@ -13,7 +13,7 @@ public final class NodeOptions {
     private final String actionFrontend;
 
     public NodeOptions() {
-        this("localhost", "tcp", null, null, null, null, null, null, null);
+        this("localhost", "auto", null, null, null, null, null, null, null);
     }
 
     public NodeOptions(

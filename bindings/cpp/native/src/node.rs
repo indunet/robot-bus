@@ -4,7 +4,7 @@ use std::os::raw::{c_char, c_int};
 use std::ptr;
 use std::time::Duration;
 
-use robot_bus::discovery::{wait as discover_wait, DiscoverOpts as RustDiscoverOpts};
+use robot_bus::discovery::DiscoverOpts as RustDiscoverOpts;
 use robot_bus::runtime::{
     Node as RustNode, NodeOptions as RustNodeOptions,
 };
@@ -41,7 +41,7 @@ pub(crate) fn parse_node_options(opts: *const RobotBusNodeOptions) -> Result<Rus
     }
     let o = unsafe { &*opts };
     let host = cstr_opt(o.host).unwrap_or("localhost");
-    let transport = cstr_opt(o.transport).unwrap_or("tcp");
+    let transport = cstr_opt(o.transport).unwrap_or("auto");
     node_options(
         host,
         transport,
@@ -243,6 +243,7 @@ fn parse_discover_opts(opts: *const RobotBusDiscoverOpts) -> Result<RustDiscover
 
 fn transport_base_options(transport: &str) -> Result<RustNodeOptions, c_int> {
     match transport {
+        "auto" => Ok(RustNodeOptions::auto()),
         "tcp" => Ok(RustNodeOptions::tcp()),
         "ipc" | "inproc" | "ws" => Ok(RustNodeOptions::for_discovery(transport)),
         other => Err(err(format!("unknown transport {other:?}"))),
@@ -258,7 +259,7 @@ fn apply_discovered(
         Err(()) => return Err(-1),
     };
     let base = transport_base_options(transport)?;
-    match discover_wait(discover).and_then(|ann| ann.apply(base)) {
+    match base.discover(discover) {
         Ok(o) => Ok(o),
         Err(e) => Err(bus_err(e)),
     }

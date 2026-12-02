@@ -508,14 +508,13 @@ impl RobotBusBroker {
             } else {
                 Vec::new()
             },
-            federation_instance: Some(inproc.instance.to_string()),
+            broker_instance: Some(inproc.instance.to_string()),
         };
-        inproc.set_joinable(
-            message_fed_port != 0
-                && config.message.bind_all_transports
-                && config.service.bind_all_transports
-                && config.action.bind_all_transports,
-        );
+        let all_transports = config.message.bind_all_transports
+            && config.service.bind_all_transports
+            && config.action.bind_all_transports;
+        inproc.set_joinable(message_fed_port != 0 && all_transports);
+        inproc.set_local(all_transports);
 
         // Build console state before starting the WebSocket RPC server — when both features
         // are enabled, REST + static UI routes merge onto the same listener below.
@@ -710,6 +709,7 @@ impl RobotBusBroker {
     /// Stop all buses (and gRPC / console) and join their threads.
     pub fn stop(self) -> Result<()> {
         self.inproc.set_joinable(false);
+        self.inproc.set_local(false);
         // Ask the console background threads to wind down before tearing down
         // the server they publish/subscribe through; give them a moment to
         // notice before we start joining anything.
@@ -872,7 +872,7 @@ mod tests {
             inproc_prefix: ipc.then(|| "robot_bus".into()),
             message_fed_port: 0,
             federation: Vec::new(),
-            federation_instance: None,
+            broker_instance: None,
         };
         let binds = [1, 2, 3, 4, 5, 6].map(|port| format!("tcp://127.0.0.1:{port}"));
         format_startup_banner(

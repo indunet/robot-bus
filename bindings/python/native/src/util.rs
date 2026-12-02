@@ -7,7 +7,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
 use robot_bus::action_bus::ActionKind;
-use robot_bus::discovery::{DiscoverOpts as RustDiscoverOpts, wait as discover_wait};
+use robot_bus::discovery::DiscoverOpts as RustDiscoverOpts;
 use robot_bus::errors::BusError;
 use robot_bus::runtime::{NodeOptions as RustNodeOptions, Parameter, ParameterValue};
 use robot_bus::transports;
@@ -148,6 +148,7 @@ pub(crate) fn py_discover_options(
     timeout: f64,
 ) -> PyResult<RustNodeOptions> {
     let base = match transport {
+        "auto" => RustNodeOptions::auto(),
         "tcp" => RustNodeOptions::tcp(),
         "ipc" | "inproc" => RustNodeOptions::for_discovery(transport),
         "ws" => {
@@ -180,9 +181,7 @@ pub(crate) fn py_discover_options(
     if timeout > 0.0 {
         opts.timeout = Duration::from_secs_f64(timeout);
     }
-    discover_wait(opts)
-        .and_then(|ann| ann.apply(base))
-        .map_err(bus_err)
+    base.discover(opts).map_err(bus_err)
 }
 
 #[pyfunction]

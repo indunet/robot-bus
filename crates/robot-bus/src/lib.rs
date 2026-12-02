@@ -18,6 +18,7 @@ pub mod console;
 pub mod console_topics;
 pub mod discovery;
 pub mod errors;
+mod local_broker;
 #[doc(hidden)]
 pub mod message_bus;
 pub mod runtime;

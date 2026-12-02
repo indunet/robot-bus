@@ -64,7 +64,7 @@ impl PyNode {
     #[pyo3(signature = (
         name,
         host="localhost",
-        transport="tcp",
+        transport="auto",
         ws_url=None,
         message_xsub=None,
         message_xpub=None,
@@ -195,12 +195,13 @@ impl PyNode {
 
     /// Discover a broker via HTTP `GET /api/v1/discover`, then connect with `transport`.
     ///
-    /// Transport is still chosen by the caller (`tcp` / `ipc` / `inproc` / `ws`).
-    /// Discovery only fills host / paths / server URL.
+    /// With the default `auto`, discovery picks `ipc` or `tcp` (never `inproc`, which
+    /// needs a shared context). `tcp` / `ipc` / `inproc` / `ws` choose explicitly.
+    /// Discovery fills host / paths / server URL.
     #[classmethod]
     #[pyo3(signature = (
         name,
-        transport="tcp",
+        transport="auto",
         *,
         api_url=None,
         broker_id=None,

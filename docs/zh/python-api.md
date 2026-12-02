@@ -52,7 +52,7 @@ with robot_bus.RobotBusBroker.start(
 
 ### HTTP发现（填地址，不选传输）
 
-对已知 API口请求 `GET /api/v1/discover`。传输仍手动指定（`tcp` / `ipc` / `inproc` / `ws`）；发现只填充位置：
+对已知 API口请求 `GET /api/v1/discover`。默认 `transport="auto"`：本机 Broker 且探测通过时用 `ipc`，其余用 `tcp`；也可显式指定 `tcp` / `ipc` / `inproc` / `ws`。发现负责填充位置：
 
 ```python
 node = robot_bus.Node.discover(
@@ -482,7 +482,7 @@ print(robot_bus.__version__)
 | 符号 | 说明 |
 |------|------|
 | `Node(name, host=..., transport=..., ws_url=..., message_xsub=..., …)` | 建节点；首次 `create_*` / `spin`时自动挂 `SingleThreadedExecutor` |
-| `Node.tcp` / `Node.ipc` / `Node.inproc` / `Node.inproc_with_context` / `Node.with_context` / `Node.ws` / `Node.ws_at` / `Node.discover` | 传输预设（推荐 `Context` + `with_context`；WebSocket Node 为客户端模式；同进程 inproc用 `inproc_with_context`；`discover`只填地址） |
+| `Node.tcp` / `Node.ipc` / `Node.inproc` / `Node.inproc_with_context` / `Node.with_context` / `Node.ws` / `Node.ws_at` / `Node.discover` | 传输预设（`Node(...)` 默认 `transport="auto"`；推荐 `Context` + `with_context`；WebSocket Node 为客户端模式；同进程 inproc用 `inproc_with_context`；`discover`只填地址） |
 | `Node.declare_parameter` / `get_parameter` / `set_parameter` / `has_parameter` / `list_parameters` | 本节点本地参数（`bool` / `int` / `float` / `str`） |
 | `Node.load_parameters_from_yaml_str` / `load_parameters_from_yaml_file` | 从 YAML加载 / 覆盖参数 |
 | `node.spin()` / `spin_once` / `shutdown` | 驱动回调（ROS2式简单路径） |

@@ -52,7 +52,7 @@ with robot_bus.RobotBusBroker.start(
 
 ### HTTP discovery (fills in addresses, does not choose transport)
 
-Request `GET /api/v1/discover` on a known API base URL. Transport is still specified manually (`tcp` / `ipc` / `inproc` / `ws`); discovery only fills in locations:
+Request `GET /api/v1/discover` on a known API base URL. The default `transport="auto"` picks `ipc` for a broker on this host (verified by a probe) and `tcp` otherwise; name `tcp` / `ipc` / `inproc` / `ws` to choose explicitly. Discovery fills in locations:
 
 ```python
 node = robot_bus.Node.discover(
@@ -482,7 +482,7 @@ print(robot_bus.__version__)
 | Symbol | Description |
 |------|------|
 | `Node(name, host=..., transport=..., ws_url=..., message_xsub=..., …)` | Create a node; auto-attaches `SingleThreadedExecutor` on first `create_*` / `spin` |
-| `Node.tcp` / `Node.ipc` / `Node.inproc` / `Node.inproc_with_context` / `Node.with_context` / `Node.ws` / `Node.ws_at` / `Node.discover` | Transport presets (prefer `Context` + `with_context`; WebSocket Nodes operate in client mode; same-process inproc uses `inproc_with_context`; `discover` only fills addresses) |
+| `Node.tcp` / `Node.ipc` / `Node.inproc` / `Node.inproc_with_context` / `Node.with_context` / `Node.ws` / `Node.ws_at` / `Node.discover` | Transport presets (`Node(...)` defaults to `transport="auto"`; prefer `Context` + `with_context`; WebSocket Nodes operate in client mode; same-process inproc uses `inproc_with_context`; `discover` only fills addresses) |
 | `Node.declare_parameter` / `get_parameter` / `set_parameter` / `has_parameter` / `list_parameters` | Local node parameters (`bool` / `int` / `float` / `str`) |
 | `Node.load_parameters_from_yaml_str` / `load_parameters_from_yaml_file` | Load / override parameters from YAML |
 | `node.spin()` / `spin_once` / `shutdown` | Drive callbacks (ROS 2–style simple path) |

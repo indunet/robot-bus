@@ -47,7 +47,17 @@ cargo run --bin robot_bus_broker
 
 Broker 在系统临时目录下创建独立的 IPC 子目录，关闭时清理。需要指定可写父目录时，使用 `RobotBusBroker::start_with_context_in`。IPC 需要 ZeroMQ 构建和操作系统同时支持；同机客户端应从发现结果取实际路径，而不是拼接目录名。
 
-仍可用 `--message-xsub-bind`等手动固定总线端口。SDK侧**推荐** `Context::new` → `Node::with_context`（本地 tcp）；便捷的 `Node::new`仍可用（私有 Context）。端点未填时自动对 `http://127.0.0.1:15560`做 discover；`Node::ipc` / `Node::inproc` / `Node::ws`分别走对应传输。
+仍可用 `--message-xsub-bind`等手动固定总线端口。SDK侧**推荐** `Context::new` → `Node::with_context`（自动选择传输）；便捷的 `Node::new`仍可用（私有 Context）。端点未填时自动对 `http://127.0.0.1:15560`做 discover；`Node::tcp` / `Node::ipc` / `Node::inproc` / `Node::ws`只走所指定的传输。
+
+#### 默认传输：`auto`
+
+不指定传输时（`Node::new`、`Node::with_context`、`NodeOptions::default()` 或 `transport="auto"`），节点在首次 discover 成功后选择一次：
+
+1. `inproc`：Broker 与节点共用同一个 `Context`（用 `RobotBusBroker::start_with_context` 启动的内嵌 Broker）。
+2. `ipc`：API 主机是本机（`localhost`、`127.x`、`::1`），且 Broker 的 service 与 action socket 能就 discover 返回的 `brokerInstance` 应答探测；其余 IPC socket 文件需在同一个私有目录中存在。
+3. `tcp`：其余情况，包括远程主机、`--tcp-only`、没有 `brokerInstance` 的旧 Broker、探测失败（预算 350 ms）。任何一个 socket 失败，整个节点改用 TCP。
+
+`Node::options().transport` 保存解析后的值，连接事件原因会写出它（`discover ok, transport=ipc`）。选择结果在节点生命周期内保持不变。`ws` 不会被自动选中：浏览器只能用 WebSocket，原生代码用 `Node::ws` 显式选择。用 `Node::tcp` 可以跳过自动选择。语言绑定的 discover 没有共享 `Context`，只会在 `ipc` 与 `tcp` 之间选择。
 
 ### HTTP发现（填地址，不选传输）
 

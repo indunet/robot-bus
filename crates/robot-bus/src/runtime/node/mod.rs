@@ -5,7 +5,8 @@
 //! 2. `let mut node = Node::with_context(&ctx, "pilot");`
 //! 3. `node.spin()?;`
 //!
-//! Convenience: [`Node::new`] creates a private [`Context`] (fine for tcp/ipc).
+//! Convenience: [`Node::new`] creates a private [`Context`] (fine for tcp/ipc; the
+//! default `auto` transport then picks ipc or tcp).
 //! Same-process **inproc** needs a shared [`crate::Context`] with the embedded
 //! broker: `RobotBusBroker::start_with_context` + [`Node::inproc_with_context`].
 //!
@@ -91,17 +92,20 @@ fn start_ws_runtime(options: &NodeOptions, session: &BrokerSession) -> Option<Ws
 }
 
 impl Node {
-    /// Convenience: tcp node with a **private** [`Context`].
+    /// Convenience: auto-transport node with a **private** [`Context`].
     ///
     /// Prefer [`with_context`](Self::with_context) when aligning with ROS 2
     /// (`Context` → `Node`) or when multiple nodes should share sockets/inproc.
+    /// A private context never reaches an in-process broker over inproc, so this
+    /// node picks `ipc` or `tcp`.
     ///
-    /// Equivalent to [`Node::tcp`] (connects to `localhost` over TCP).
+    /// Equivalent to [`Node::auto`]. Use [`Node::tcp`] to always connect over TCP.
     pub fn new(name: impl Into<String>) -> Self {
-        Self::tcp(name)
+        Self::auto(name)
     }
 
-    /// ROS 2–style preferred entry: share `context`, connect local broker over TCP.
+    /// ROS 2–style preferred entry: share `context`, auto-select the transport to the
+    /// local broker (`inproc` when the broker runs in `context`, else `ipc`, else `tcp`).
     ///
     /// ```ignore
     /// let ctx = Context::new();
@@ -110,7 +114,20 @@ impl Node {
     ///
     /// For custom transports / endpoints, use [`with_context_options`](Self::with_context_options).
     pub fn with_context(context: &Context, name: impl Into<String>) -> Self {
-        Self::with_context_options(context, name, NodeOptions::tcp())
+        Self::with_context_options(context, name, NodeOptions::auto())
+    }
+
+    /// Auto-select `inproc` / `ipc` / `tcp` to the local broker (private [`Context`]).
+    ///
+    /// The choice is made once, after the first successful discover; see
+    /// [`NodeOptions::auto`].
+    pub fn auto(name: impl Into<String>) -> Self {
+        Self::with_options(name, NodeOptions::auto())
+    }
+
+    /// Like [`Node::auto`] for a broker at `host` (remote hosts use TCP).
+    pub fn auto_at(name: impl Into<String>, host: impl Into<String>) -> Self {
+        Self::with_options(name, NodeOptions::auto_at(host))
     }
 
     /// TCP to the local broker (`localhost` + default ports).
@@ -189,12 +206,13 @@ impl Node {
     pub fn with_context_options(
         context: &Context,
         name: impl Into<String>,
-        options: NodeOptions,
+        mut options: NodeOptions,
     ) -> Self {
-        let session = BrokerSession::start(options.clone());
+        options.settle_explicit_transport();
+        let session = BrokerSession::start_in(options.clone(), Some(context.clone_zmq()));
         #[cfg(feature = "ws")]
         let ws_runtime = start_ws_runtime(&options, &session);
-        let control_plane = ControlPlaneLedger::new();
+        let control_plane = ControlPlaneLedger::new(context.clone_zmq());
         control_plane.update_endpoints(
             options.service_frontend.as_deref(),
             &options.host,
@@ -323,6 +341,7 @@ impl Node {
     fn remember_topic_type(&self, topic: &str, type_name: &str) {
         self.control_plane.remember_topic_type(topic, type_name);
         topic_type_register::register_topic_type(
+            self.context.zmq(),
             self.options.service_frontend.as_deref(),
             &self.options.host,
             &self.options.transport,
@@ -764,6 +783,35 @@ ros__parameters:
     }
 
     #[test]
+    fn auto_is_the_default_and_leaves_endpoints_for_discover() {
+        for opts in [NodeOptions::auto(), NodeOptions::default()] {
+            assert_eq!(opts.transport, "auto");
+            assert!(opts.is_auto());
+            assert!(opts.needs_endpoint_discover());
+            assert!(opts.message_xsub_endpoint().is_err());
+        }
+        assert_eq!(NodeOptions::auto_at("10.0.0.5").host, "10.0.0.5");
+    }
+
+    #[test]
+    fn auto_with_explicit_endpoints_takes_their_transport() {
+        for (endpoint, wanted) in [
+            ("tcp://127.0.0.1:9999", "tcp"),
+            ("ipc:///tmp/rb/message_bus_xsub.ipc", "ipc"),
+            ("inproc://robot_bus/message_bus/xsub", "inproc"),
+        ] {
+            let node = Node::with_options(
+                "a",
+                NodeOptions {
+                    message_xsub: Some(endpoint.into()),
+                    ..NodeOptions::default()
+                },
+            );
+            assert_eq!(node.options().transport, wanted, "{endpoint}");
+        }
+    }
+
+    #[test]
     fn ipc_and_inproc_presets() {
         let ipc = NodeOptions::ipc();
         assert_eq!(ipc.transport, "ipc");
@@ -801,9 +849,11 @@ ros__parameters:
         assert_eq!(Node::tcp_at("a", "1.2.3.4").options().host, "1.2.3.4");
         assert_eq!(Node::ipc("a").options().transport, "ipc");
         assert_eq!(Node::inproc("a").options().transport, "inproc");
-        assert_eq!(Node::new("a").options().transport, "tcp");
+        assert_eq!(Node::new("a").options().transport, "auto");
+        assert_eq!(Node::auto("a").options().transport, "auto");
+        assert_eq!(Node::auto_at("a", "1.2.3.4").options().host, "1.2.3.4");
         let ctx = Context::new();
-        assert_eq!(Node::with_context(&ctx, "a").options().transport, "tcp");
+        assert_eq!(Node::with_context(&ctx, "a").options().transport, "auto");
         assert_eq!(
             Node::with_context_options(&ctx, "a", NodeOptions::ipc())
                 .options()

@@ -6,7 +6,17 @@ Record changes under the applicable version. Explain what changed, why it change
 
 ## [3.3.2]
 
+### Changed
+
+- The default transport of `Node::new`, `Node::with_context`, `NodeOptions::default()` and every language SDK is now `auto` (was `tcp`). When no transport is named, the node picks the fastest one that provably reaches the broker on its first discover: `inproc` when the broker runs in the node's own `Context`, `ipc` when the broker is on this host (verified by probing its service and action sockets for the advertised broker instance), otherwise `tcp`. Remote hosts, `--tcp-only` brokers, older brokers without an instance id, and any failed probe use `tcp`. The probe is bounded to 350 ms and runs in the background session thread; steady-state throughput is that of the chosen transport. The choice is made once per node; `Node::options().transport` then holds `inproc`, `ipc` or `tcp`, and the connection event reason reads `discover ok, transport=ipc`.
+- WebSocket is never chosen automatically. Browser clients (TypeScript `index.browser`) stay WebSocket-only; native clients select `ws` explicitly (`Node::ws`, `transport="ws"`).
+- Migration: on the same host, default nodes now use IPC or inproc instead of TCP, so tools that watch the TCP data ports see less traffic. Name `Node::tcp` / `NodeOptions::tcp()` / `transport="tcp"` to restore the previous behavior. Explicit `tcp`, `ipc`, `inproc` and `ws` are unchanged. Language bindings choose between `ipc` and `tcp` only, because `inproc` needs a shared `Context`.
+- Topic type registration now uses the node's `Context`, so nodes using `inproc` register against an embedded broker instead of timing out.
+
 ### Added
+
+- `NodeOptions::auto()`, `NodeOptions::auto_at(host)`, `Node::auto` and `Node::auto_at`.
+- Discover returns `brokerInstance` (renamed from the unreleased `federationInstance`); service and action frontends answer a three-frame instance probe.
 
 - `--peer auto+HOST:PORT` selects one broker federation transport for topics, services, and actions at startup: inproc with a shared ZeroMQ context, IPC after verifying all three peer sockets, or TCP as a fallback. The peer API address is still required. Plain `--peer` and `--peer ipc+` keep their existing behavior.
 

@@ -119,6 +119,14 @@ add_executable(my_robot main.cpp)
 target_link_libraries(my_robot PRIVATE robot_bus::robot_bus robot_bus::msgs)
 ```
 
+上面的 `URL` 默认直连 GitHub Releases。若直连不畅，可在 `FetchContent_Declare` 中将 `URL` 换成下面的第三方 ghfast 下载代理地址：
+
+```cmake
+URL "https://ghfast.top/https://github.com/indunet/robot-bus/releases/download/v3.0.0/robot-bus-sdk_3.0.0_linux_amd64.tar.gz"
+```
+
+两个地址指向同一个发布附件，`URL_HASH` 应使用同一个从官方 Release 获取的 SHA256。ghfast 不是 GitHub 官方服务，可用性不保证；校验失败时不要跳过校验，可改用直连或已验证的本地解压目录。
+
 ```cpp
 #include <robot_bus/node.hpp>
 #include <robot_bus/sensor_msgs/msg/v1/imu.pb.h>
@@ -186,15 +194,24 @@ robot_bus_copy_runtime_libs(my_robot)
 
 辅助模块按编译目标选择 `linux` / `windows` / `macos` 和 `amd64` / `arm64` / `x64`。`robot_bus_copy_runtime_libs` 在 Windows 上把 DLL 拷到可执行文件旁边，在 Linux 和 macOS 上把安装用的 RPATH 设为 `$ORIGIN` / `@loader_path`。
 
-镜像或本地缓存：
+同一份 `CMakeLists.txt` 可选择以下两种下载方式：
 
 ```bash
-cmake -S . -B build -DROBOT_BUS_SDK_BASE_URL=https://mirror.example/robot-bus
-# 或者不改 URL，直接用已经解压的目录：
-cmake -S . -B build -DFETCHCONTENT_SOURCE_DIR_ROBOT_BUS_SDK=/opt/robot-bus-sdk-3.0.0
+# GitHub Releases 直连（默认）
+cmake -S . -B build
+
+# 或者通过第三方 ghfast 代理下载
+cmake -S . -B build-ghfast \
+  -DROBOT_BUS_SDK_BASE_URL="https://ghfast.top/https://github.com/indunet/robot-bus/releases/download/v3.0.0"
 ```
 
-`ROBOT_BUS_SDK_BASE_URL` 也可以放在环境变量里。该地址下的文件名与 GitHub Release 上的相同。
+`ROBOT_BUS_SDK_BASE_URL` 也可以设为环境变量，或指向自建镜像。使用 ghfast 时，地址到 `v3.0.0` 为止，版本要与 `robot_bus_fetch_sdk(VERSION ...)` 一致；脚本会自动拼上附件文件名。两种方式都保留 `SHA256` 校验。
+
+离线时，可直接使用已验证并解压的 SDK：
+
+```bash
+cmake -S . -B build -DFETCHCONTENT_SOURCE_DIR_ROBOT_BUS_SDK=/opt/robot-bus-sdk-3.0.0
+```
 
 ### 运行和发布你的程序
 

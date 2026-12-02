@@ -7,7 +7,7 @@ use std::time::Duration;
 use napi::bindgen_prelude::*;
 use napi::threadsafe_function::{ErrorStrategy, ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use napi_derive::napi;
-use robot_bus::discovery::{DiscoverOpts as RustDiscoverOpts, wait as discover_wait};
+use robot_bus::discovery::DiscoverOpts as RustDiscoverOpts;
 use robot_bus::runtime::{
     ActionGoalHandler, Context as RustContext, Node as RustNode, NodeOptions as RustNodeOptions,
     Parameter, QosProfile, ServiceHandler, TimerCallback,
@@ -97,7 +97,7 @@ impl Node {
         action_frontend: Option<String>,
     ) -> Result<Self> {
         let host = host.unwrap_or_else(|| "localhost".into());
-        let transport = transport.unwrap_or_else(|| "tcp".into());
+        let transport = transport.unwrap_or_else(|| "auto".into());
         Ok(Self {
             inner: RustNode::with_options(
                 name,
@@ -174,7 +174,7 @@ impl Node {
         action_frontend: Option<String>,
     ) -> Result<Self> {
         let host = host.unwrap_or_else(|| "localhost".into());
-        let transport = transport.unwrap_or_else(|| "tcp".into());
+        let transport = transport.unwrap_or_else(|| "auto".into());
         Ok(Self {
             inner: RustNode::with_context_options(
                 &context.inner,
@@ -212,8 +212,9 @@ impl Node {
     #[napi(factory)]
     pub fn discover(name: String, options: Option<DiscoverNodeOptions>) -> Result<Self> {
         let o = options.unwrap_or_default();
-        let transport = o.transport.unwrap_or_else(|| "tcp".into());
+        let transport = o.transport.unwrap_or_else(|| "auto".into());
         let base = match transport.as_str() {
+            "auto" => RustNodeOptions::auto(),
             "tcp" => RustNodeOptions::tcp(),
             "ipc" | "inproc" | "ws" => RustNodeOptions::for_discovery(transport.as_str()),
             other => {
@@ -234,9 +235,7 @@ impl Node {
                 opts.timeout = Duration::from_secs_f64(timeout);
             }
         }
-        let applied = discover_wait(opts)
-            .and_then(|ann| ann.apply(base))
-            .map_err(bus_err)?;
+        let applied = base.discover(opts).map_err(bus_err)?;
         Ok(Self {
             inner: RustNode::with_options(name, applied),
         })

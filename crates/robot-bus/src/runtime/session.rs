@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use crate::discovery::DiscoverOpts;
 use crate::runtime::node::NodeOptions;
+use crate::zmq::Context as ZmqContext;
 
 /// Backoff after a failed discover / WS connect attempt.
 pub const SESSION_BACKOFF_INITIAL: Duration = Duration::from_millis(200);
@@ -70,6 +71,8 @@ struct SessionInner {
 }
 
 struct SessionShared {
+    /// The node's ZMQ context, used to pick `inproc` for a broker living in it.
+    context: Option<ZmqContext>,
     inner: Mutex<SessionInner>,
     cond: Condvar,
     stop: AtomicBool,
@@ -130,8 +133,17 @@ pub struct BrokerSession {
 }
 
 impl BrokerSession {
+    #[cfg(test)]
     pub fn start(options: NodeOptions) -> Self {
+        Self::start_in(options, None)
+    }
+
+    /// Like [`start`](Self::start). With the node's `context`, an `auto` transport can
+    /// pick `inproc` for a broker running in that context.
+    pub(crate) fn start_in(mut options: NodeOptions, context: Option<ZmqContext>) -> Self {
+        options.settle_explicit_transport();
         let shared = Arc::new(SessionShared {
+            context,
             inner: Mutex::new(SessionInner {
                 state: ConnectionState::Created,
                 options: options.clone(),
@@ -300,17 +312,25 @@ fn try_discover(shared: &SessionShared) -> Result<NodeOptions, String> {
     let api = discover_api_url(&options);
     let mut opts = DiscoverOpts::at(&api);
     opts.timeout = SESSION_DISCOVER_TIMEOUT;
-    match options.clone().discover(opts) {
+    match options.discover_in(opts, shared.context.as_ref()) {
         Ok(filled) => Ok(filled),
         Err(err) => Err(err.to_string()),
     }
 }
 
-fn apply_discovered(shared: &SessionShared, filled: NodeOptions) {
+/// Store discovered options. Returns the state-change reason; when this call resolved
+/// an `auto` transport, the reason names the choice.
+fn apply_discovered(shared: &SessionShared, filled: NodeOptions) -> String {
+    let mut reason = "discover ok".to_string();
     if let Ok(mut guard) = shared.inner.lock() {
+        if guard.options.is_auto() && !filled.is_auto() {
+            log::info!("node transport auto -> {}", filled.transport);
+            reason = format!("discover ok, transport={}", filled.transport);
+        }
         guard.options = filled;
         guard.discover_fail_logged = false;
     }
+    reason
 }
 
 fn wait_interruptible(shared: &SessionShared, dur: Duration) -> bool {
@@ -383,7 +403,7 @@ fn session_loop(shared: Arc<SessionShared>) {
                 }
                 match try_discover(&shared) {
                     Ok(filled) => {
-                        apply_discovered(&shared, filled);
+                        let reason = apply_discovered(&shared, filled);
                         let (requires, up) = transport_gate(&shared);
                         if requires && !up {
                             set_state(
@@ -392,7 +412,7 @@ fn session_loop(shared: Arc<SessionShared>) {
                                 "discover ok, waiting for socket",
                             );
                         } else {
-                            set_state(&shared, ConnectionState::Connected, "discover ok");
+                            set_state(&shared, ConnectionState::Connected, &reason);
                         }
                         backoff = SESSION_BACKOFF_INITIAL;
                     }

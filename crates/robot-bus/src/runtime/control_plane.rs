@@ -7,6 +7,7 @@ use std::thread;
 use std::time::Duration;
 
 use crate::runtime::topic_type_register;
+use crate::zmq::Context as ZmqContext;
 use crate::runtime::topology_register::TopologyEndpointGuard;
 
 const KEEP_ALIVE: Duration = Duration::from_secs(10);
@@ -29,13 +30,15 @@ struct Inner {
 /// Re-pushes them when the session returns to Connected, and every 10s as a
 /// fallback for nodes that do not observe HTTP liveness (explicit endpoints).
 pub(crate) struct ControlPlaneLedger {
+    zmq: ZmqContext,
     inner: Mutex<Inner>,
     stop: AtomicBool,
 }
 
 impl ControlPlaneLedger {
-    pub(crate) fn new() -> Arc<Self> {
+    pub(crate) fn new(zmq: ZmqContext) -> Arc<Self> {
         Arc::new(Self {
+            zmq,
             inner: Mutex::new(Inner {
                 endpoints: Endpoints {
                     service_frontend: None,
@@ -112,6 +115,7 @@ impl ControlPlaneLedger {
         };
         for (topic, type_name) in types {
             topic_type_register::register_topic_type(
+                &self.zmq,
                 endpoints.service_frontend.as_deref(),
                 &endpoints.host,
                 &endpoints.transport,

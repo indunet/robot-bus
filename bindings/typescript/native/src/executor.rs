@@ -50,7 +50,7 @@ impl SingleThreadedExecutor {
         action_frontend: Option<String>,
     ) -> Result<Node> {
         let host = host.unwrap_or_else(|| "localhost".into());
-        let transport = transport.unwrap_or_else(|| "tcp".into());
+        let transport = transport.unwrap_or_else(|| "auto".into());
         let options = node_options(
             &host,
             &transport,
@@ -147,7 +147,7 @@ impl MultiThreadedExecutor {
         action_frontend: Option<String>,
     ) -> Result<Node> {
         let host = host.unwrap_or_else(|| "localhost".into());
-        let transport = transport.unwrap_or_else(|| "tcp".into());
+        let transport = transport.unwrap_or_else(|| "auto".into());
         let options = node_options(
             &host,
             &transport,

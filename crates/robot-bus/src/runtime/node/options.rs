@@ -9,11 +9,13 @@ use crate::transports::{
 
 /// Broker connection settings owned by a [`Node`].
 ///
-/// Defaults: `host = "localhost"`, `transport = "tcp"`. Prefer the presets
+/// Defaults: `host = "localhost"`, `transport = "auto"`: discovery picks `inproc`
+/// (broker in the node's own [`Context`](crate::Context)), then `ipc` (same host),
+/// then `tcp`. Name a transport to skip the selection: the presets
 /// [`NodeOptions::tcp`] / [`NodeOptions::ipc`] / [`NodeOptions::inproc`]
-/// (or [`Node::tcp`] / [`Node::ipc`] / [`Node::inproc`]) instead of filling
-/// every endpoint by hand. Explicit endpoint fields still override derived
-/// `transports::*` addresses when set.
+/// (or [`Node::tcp`] / [`Node::ipc`] / [`Node::inproc`]) never fall back.
+/// Explicit endpoint fields still override derived `transports::*` addresses
+/// when set.
 ///
 /// For WebSocket clients, use [`NodeOptions::ws`] / [`Node::ws`]
 /// (`transport = "ws"`, `ws_url` points at the broker WebSocket listen address).
@@ -37,7 +39,7 @@ pub struct NodeOptions {
 
 impl Default for NodeOptions {
     fn default() -> Self {
-        Self::tcp()
+        Self::auto()
     }
 }
 
@@ -55,6 +57,21 @@ impl NodeOptions {
             action_backend: None,
             action_frontend: None,
         }
+    }
+
+    /// Pick `inproc`, `ipc` or `tcp` for the local broker (default ports).
+    ///
+    /// Discovery resolves it once per node: `inproc` when the broker lives in the node's
+    /// [`Context`](crate::Context), `ipc` when the broker's sockets are on this host,
+    /// otherwise `tcp`. [`NodeOptions::transport`] holds the choice once resolved.
+    /// WebSocket is never picked automatically; use [`NodeOptions::ws`].
+    pub fn auto() -> Self {
+        Self::empty_endpoints("localhost", "auto")
+    }
+
+    /// Like [`NodeOptions::auto`] for a broker at `host`. Remote hosts use TCP.
+    pub fn auto_at(host: impl Into<String>) -> Self {
+        Self::empty_endpoints(host, "auto")
     }
 
     /// TCP to the local broker (`localhost` + default ports).
@@ -148,6 +165,11 @@ impl NodeOptions {
 
     pub fn is_ws(&self) -> bool {
         self.transport == "ws"
+    }
+
+    /// True while the transport is still `auto` (not yet resolved by discovery).
+    pub fn is_auto(&self) -> bool {
+        self.transport == "auto"
     }
 
     fn require_zmq(&self) -> Result<()> {

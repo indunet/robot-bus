@@ -96,7 +96,9 @@ class Node {
   }
 
   /// Discover a broker (HTTP /api/v1/discover) then connect with the chosen transport.
-  static Node discover(std::string name, const char *transport = "tcp",
+  /// "auto" (default) picks "ipc" for a broker on this host, else "tcp"; "tcp", "ipc",
+  /// "inproc" and "ws" select explicitly.
+  static Node discover(std::string name, const char *transport = "auto",
                        const RobotBusDiscoverOpts *opts = nullptr) {
     return Node(static_cast<RobotBusNode *>(check_ptr(
         robot_bus_node_discover(name.c_str(), transport, opts), "Node::discover")));

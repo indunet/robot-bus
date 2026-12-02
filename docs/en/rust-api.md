@@ -47,7 +47,17 @@ cargo run --bin robot_bus_broker
 
 The broker creates its own IPC subdirectory in the system temp directory and removes it on shutdown. Use `RobotBusBroker::start_with_context_in` to supply a writable parent directory. IPC requires support from both the ZeroMQ build and the operating system. Local clients should discover the actual directory instead of constructing it.
 
-You can still manually pin bus ports with `--message-xsub-bind` and similar flags. On the SDK side, **prefer** `Context::new` → `Node::with_context` (local tcp); convenience `Node::new` still works (private Context). When endpoints are unset it auto-discovers against `http://127.0.0.1:15560`; `Node::ipc` / `Node::inproc` / `Node::ws` use the corresponding transport.
+You can still manually pin bus ports with `--message-xsub-bind` and similar flags. On the SDK side, **prefer** `Context::new` → `Node::with_context` (auto transport); convenience `Node::new` still works (private Context). When endpoints are unset it auto-discovers against `http://127.0.0.1:15560`; `Node::tcp` / `Node::ipc` / `Node::inproc` / `Node::ws` use the named transport only.
+
+#### Default transport: `auto`
+
+When you do not name a transport (`Node::new`, `Node::with_context`, `NodeOptions::default()`, or `transport="auto"`), the node chooses once, after its first successful discover:
+
+1. `inproc`: the broker runs in the node's own `Context` (embedded broker started with `RobotBusBroker::start_with_context`).
+2. `ipc`: the API host is this machine (`localhost`, `127.x`, `::1`) and the broker's service and action sockets answer an instance probe for the `brokerInstance` returned by discover. The other IPC socket files must exist in the same private directory.
+3. `tcp`: everything else — remote hosts, `--tcp-only`, older brokers without `brokerInstance`, or a failed probe (350 ms budget). One failed socket sends the whole node to TCP.
+
+`Node::options().transport` holds the resolved value; the connection event reason names it (`discover ok, transport=ipc`). The choice is sticky for the life of the node. `ws` is never chosen automatically: browsers use WebSocket only, and native code selects it with `Node::ws`. Pass `Node::tcp` to opt out of the selection. Language bindings run discovery without a shared `Context`, so they pick `ipc` or `tcp`.
 
 ### HTTP discovery (fill addresses, not transport)
 

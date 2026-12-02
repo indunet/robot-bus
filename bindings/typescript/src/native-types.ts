@@ -229,6 +229,7 @@ export declare class MultiThreadedExecutor {
 }
 
 export interface DiscoverNodeOptions {
+  /** "auto" (default: ipc, else tcp), "tcp", "ipc", "inproc" or "ws". */
   transport?: string;
   /** Broker API base URL, e.g. http://127.0.0.1:15560 */
   apiUrl?: string;

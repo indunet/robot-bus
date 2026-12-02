@@ -205,6 +205,17 @@ impl State {
             Err(zmq::Error::EAGAIN) => return Ok(()),
             Err(e) => return Err(e).context("frontend recv_multipart"),
         };
+        // Clients never send fewer than four frames; a 3-frame probe is not a request.
+        if frames.len() == 3
+            && crate::broker::federation::answer_probe(
+                frontend,
+                &frames,
+                self.instance,
+                super::ports::FRONTEND_CHANNEL,
+            )
+        {
+            return Ok(());
+        }
         // [client_id][action][goal_id][kind][body]
         if frames.len() < 5 {
             return Ok(());

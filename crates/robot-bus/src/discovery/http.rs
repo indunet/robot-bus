@@ -37,9 +37,10 @@ pub struct DiscoverResponse {
     /// with a one-sided `--peer` (no configuration needed on this side).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub federation: Vec<String>,
-    /// Per-start identifier for verifying the federation sockets advertised by this API.
+    /// Per-start identifier of this broker. Clients and federation peers use it to prove
+    /// that a local `ipc://` socket (or an in-process broker) belongs to this API.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub federation_instance: Option<String>,
+    pub broker_instance: Option<String>,
 }
 
 /// Federation capability: one-sided join (see [`DiscoverResponse::federation`]).
@@ -145,6 +146,12 @@ pub fn fetch_discover(api_base: &str, timeout: Duration) -> Result<DiscoverRespo
 }
 
 pub fn wait(opts: DiscoverOpts) -> Result<BrokerAnnouncement> {
+    let (disc, base) = fetch_response(&opts)?;
+    disc.to_announcement(&base)
+}
+
+/// Fetch the discover response and the normalized API base it came from.
+pub(super) fn fetch_response(opts: &DiscoverOpts) -> Result<(DiscoverResponse, String)> {
     let base = normalize_api_base(&opts.api_url);
     let disc = fetch_discover(&base, opts.timeout)?;
     if let Some(want) = &opts.broker_id {
@@ -155,7 +162,7 @@ pub fn wait(opts: DiscoverOpts) -> Result<BrokerAnnouncement> {
             )));
         }
     }
-    disc.to_announcement(&base)
+    Ok((disc, base))
 }
 
 #[cfg(test)]

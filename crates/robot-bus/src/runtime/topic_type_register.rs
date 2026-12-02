@@ -6,6 +6,8 @@ use crate::console_topics;
 use crate::robot_bus_interfaces::msg::v1::TopicTypeRegister;
 use crate::service_bus::ServiceClient;
 use crate::transports;
+use crate::zmq::Context as ZmqContext;
+use crate::zmq_helpers::HighWaterMark;
 
 fn resolve_service_frontend(explicit: Option<&str>, host: &str, transport: &str) -> Option<String> {
     if let Some(ep) = explicit {
@@ -21,7 +23,10 @@ fn resolve_service_frontend(explicit: Option<&str>, host: &str, transport: &str)
 }
 
 /// Register a topic type through the broker's reliable control-plane service.
+///
+/// `zmq` is the node's context, so `inproc://` reaches an embedded broker.
 pub fn register_topic_type(
+    zmq: &ZmqContext,
     service_frontend: Option<&str>,
     host: &str,
     transport: &str,
@@ -37,7 +42,7 @@ pub fn register_topic_type(
     let Some(endpoint) = resolve_service_frontend(service_frontend, host, transport) else {
         return;
     };
-    match ServiceClient::new(Some(&endpoint)).and_then(|client| {
+    match ServiceClient::with_context_hwm(zmq, Some(&endpoint), HighWaterMark::RPC).and_then(|client| {
         client.call(
             console_topics::TOPIC_TYPE_REGISTER,
             &payload,

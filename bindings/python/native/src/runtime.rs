@@ -250,7 +250,7 @@ impl PySingleThreadedExecutor {
     #[pyo3(signature = (
         name,
         host="localhost",
-        transport="tcp",
+        transport="auto",
         ws_url=None,
         message_xsub=None,
         message_xpub=None,
@@ -349,7 +349,7 @@ impl PyMultiThreadedExecutor {
     #[pyo3(signature = (
         name,
         host="localhost",
-        transport="tcp",
+        transport="auto",
         ws_url=None,
         message_xsub=None,
         message_xpub=None,

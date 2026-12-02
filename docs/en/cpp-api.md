@@ -119,6 +119,14 @@ add_executable(my_robot main.cpp)
 target_link_libraries(my_robot PRIVATE robot_bus::robot_bus robot_bus::msgs)
 ```
 
+The `URL` above downloads directly from GitHub Releases. If direct access is unreliable, replace the `URL` in `FetchContent_Declare` with this third-party ghfast proxy URL:
+
+```cmake
+URL "https://ghfast.top/https://github.com/indunet/robot-bus/releases/download/v3.0.0/robot-bus-sdk_3.0.0_linux_amd64.tar.gz"
+```
+
+Both URLs target the same release asset. Keep `URL_HASH` set to the same SHA256 from the official release. ghfast is not affiliated with GitHub, and availability is not guaranteed. If verification fails, use the direct URL or a verified, unpacked SDK instead.
+
 ```cpp
 #include <robot_bus/node.hpp>
 #include <robot_bus/sensor_msgs/msg/v1/imu.pb.h>
@@ -186,15 +194,24 @@ robot_bus_copy_runtime_libs(my_robot)
 
 The helper selects `linux` / `windows` / `macos` and `amd64` / `arm64` / `x64` from the compiler target. `robot_bus_copy_runtime_libs` copies DLLs next to the executable on Windows, and records `$ORIGIN` / `@loader_path` as the install RPATH on Linux and macOS.
 
-A mirror or a cached directory:
+Use either download route with the same `CMakeLists.txt`:
 
 ```bash
-cmake -S . -B build -DROBOT_BUS_SDK_BASE_URL=https://mirror.example/robot-bus
-# or leave the URL alone and reuse an unpacked tree:
-cmake -S . -B build -DFETCHCONTENT_SOURCE_DIR_ROBOT_BUS_SDK=/opt/robot-bus-sdk-3.0.0
+# Direct from GitHub Releases (default)
+cmake -S . -B build
+
+# Or download through the third-party ghfast proxy
+cmake -S . -B build-ghfast \
+  -DROBOT_BUS_SDK_BASE_URL="https://ghfast.top/https://github.com/indunet/robot-bus/releases/download/v3.0.0"
 ```
 
-`ROBOT_BUS_SDK_BASE_URL` may also be set in the environment. The file name under that URL is the same as on the GitHub Release.
+`ROBOT_BUS_SDK_BASE_URL` may also be set in the environment or pointed at a self-hosted mirror. For ghfast, end the URL at the release tag, which must match `robot_bus_fetch_sdk(VERSION ...)`. The helper appends the asset filename. Keep the `SHA256` check for either route.
+
+To work offline, point CMake at a verified, unpacked SDK:
+
+```bash
+cmake -S . -B build -DFETCHCONTENT_SOURCE_DIR_ROBOT_BUS_SDK=/opt/robot-bus-sdk-3.0.0
+```
 
 ### Running and shipping your binary
 

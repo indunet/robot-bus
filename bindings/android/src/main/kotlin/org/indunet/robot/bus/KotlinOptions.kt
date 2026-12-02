@@ -54,7 +54,7 @@ fun brokerOptions(
 
 fun nodeOptions(
     host: String? = "localhost",
-    transport: String? = "tcp",
+    transport: String? = "auto",
     wsUrl: String? = null,
     messageXsub: String? = null,
     messageXpub: String? = null,

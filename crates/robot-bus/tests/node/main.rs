@@ -3,6 +3,8 @@
 #[path = "../common/mod.rs"]
 mod common;
 
+#[cfg(feature = "ws")]
+mod auto_transport;
 mod callback_groups;
 mod destroy_handles;
 mod discovery;

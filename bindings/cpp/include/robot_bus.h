@@ -260,7 +260,7 @@ ROBOT_BUS_API RobotBusNode *robot_bus_node_inproc_with_context(RobotBusContext *
 ROBOT_BUS_API RobotBusNode *robot_bus_node_ws(const char *name);
 ROBOT_BUS_API RobotBusNode *robot_bus_node_ws_at(const char *name, const char *url);
 /**
- * Discover a broker via HTTP GET /api/v1/discover, apply `transport` (`tcp`/`ipc`/`inproc`/`grpc`),
+ * Discover a broker via HTTP GET /api/v1/discover, apply `transport` (`auto`/`tcp`/`ipc`/`inproc`/`ws`; `auto` picks ipc, else tcp),
  * and create a node. `opts` may be NULL (domain 0, default timeout).
  */
 ROBOT_BUS_API RobotBusNode *robot_bus_node_discover(const char *name, const char *transport,

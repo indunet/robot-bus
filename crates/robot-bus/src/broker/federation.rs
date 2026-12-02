@@ -1,8 +1,7 @@
 //! Resolve federation peers from a remote broker API listen address.
 
-use std::path::{Component, Path};
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::path::Path;
+use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail};
 use uuid::Uuid;
@@ -13,7 +12,9 @@ use crate::transports::{
     ACTION_BACKEND_CHANNEL, MESSAGE_FED_CHANNEL, SERVICE_BACKEND_CHANNEL, XPUB_CHANNEL,
     XSUB_CHANNEL, inproc_endpoint_with_prefix, ipc_endpoint_in, ipc_supported, tcp_endpoint,
 };
-use crate::zmq::{self, Context as ZmqContext, Socket, SocketType};
+use crate::local_broker::{joinable_prefix, verify_ipc as verify_ipc_probes};
+pub(super) use crate::local_broker::{InprocRegistration, answer_probe};
+use crate::zmq::{Context as ZmqContext, Socket};
 
 use super::action_bus::ActionPeer;
 use super::message_bus::MessagePeer;
@@ -22,69 +23,11 @@ use super::service_bus::ServicePeer;
 /// `--peer` prefix selecting the peer's IPC endpoints (same host only).
 pub const IPC_PEER_PREFIX: &str = "ipc+";
 pub(super) const AUTO_PEER_PREFIX: &str = "auto+";
-const PROBE: &[u8] = b"RBUS_FED_PROBE_V1";
-const PROBE_ACK: &[u8] = b"RBUS_FED_PROBE_ACK_V1";
-const PROBE_TIMEOUT: Duration = Duration::from_millis(350);
 const JOIN_CHANNELS: [&str; 3] = [
     MESSAGE_FED_CHANNEL,
     SERVICE_BACKEND_CHANNEL,
     ACTION_BACKEND_CHANNEL,
 ];
-
-// Keep the default inproc namespace for the first broker in each context.
-// Reservations cover startup as well, so concurrent starts can't choose the same prefix.
-static LOCAL_BROKERS: Mutex<Vec<LocalBroker>> = Mutex::new(Vec::new());
-
-struct LocalBroker {
-    context: ZmqContext,
-    instance: Uuid,
-    prefix: String,
-    joinable: bool,
-}
-
-pub(super) struct InprocRegistration {
-    pub(super) instance: Uuid,
-    pub(super) prefix: String,
-}
-
-impl InprocRegistration {
-    pub(super) fn reserve(context: &ZmqContext, instance: Uuid) -> Self {
-        let mut brokers = LOCAL_BROKERS.lock().unwrap();
-        let prefix = if brokers
-            .iter()
-            .any(|b| b.context.same_context(context) && b.prefix == "robot_bus")
-        {
-            format!("robot_bus/{}", instance.simple())
-        } else {
-            "robot_bus".to_owned()
-        };
-        brokers.push(LocalBroker {
-            context: context.clone(),
-            instance,
-            prefix: prefix.clone(),
-            joinable: false,
-        });
-        Self { instance, prefix }
-    }
-
-    pub(super) fn set_joinable(&self, joinable: bool) {
-        let mut brokers = LOCAL_BROKERS.lock().unwrap();
-        if let Some(broker) = brokers.iter_mut().find(|b| b.instance == self.instance) {
-            broker.joinable = joinable;
-        }
-    }
-}
-
-impl Drop for InprocRegistration {
-    fn drop(&mut self) {
-        let mut brokers = LOCAL_BROKERS.lock().unwrap();
-        if let Some(idx) = brokers.iter().position(|b| b.instance == self.instance) {
-            let broker = brokers.swap_remove(idx);
-            drop(brokers);
-            drop(broker);
-        }
-    }
-}
 
 fn federation_inproc_endpoint(instance: Uuid, channel: &str) -> String {
     inproc_endpoint_with_prefix(&format!("robot_bus/fed/{}", instance.simple()), channel)
@@ -105,33 +48,6 @@ pub(super) fn bind_inproc_join(
             .with_context(|| format!("bind {endpoint}"))?;
     }
     Ok(())
-}
-
-/// Consume this control message without creating a join, worker, or routing entry.
-pub(super) fn answer_probe(
-    router: &Socket,
-    frames: &[Vec<u8>],
-    instance: Option<Uuid>,
-    channel: &str,
-) -> bool {
-    if frames.get(1).is_none_or(|f| f != PROBE) {
-        return false;
-    }
-    if let (Some(instance), [identity, _, nonce]) = (instance, frames) {
-        if nonce.len() == 16 {
-            let _ = router.send_multipart(
-                [
-                    identity.as_slice(),
-                    PROBE_ACK,
-                    nonce.as_slice(),
-                    instance.as_bytes(),
-                    channel.as_bytes(),
-                ],
-                zmq::DONTWAIT,
-            );
-        }
-    }
-    true
 }
 
 /// ZMQ peer endpoints resolved from a remote broker's `GET /api/v1/discover`.
@@ -282,16 +198,11 @@ fn select_transport(
 ) -> Result<FederationPeerEndpoints> {
     if disc.supports_join() && disc.message_fed_port != 0 {
         if let Some(instance) = disc
-            .federation_instance
+            .broker_instance
             .as_deref()
             .and_then(|s| Uuid::parse_str(s).ok())
         {
-            let prefix = LOCAL_BROKERS
-                .lock()
-                .unwrap()
-                .iter()
-                .find(|b| b.joinable && b.instance == instance && b.context.same_context(context))
-                .map(|b| b.prefix.clone());
+            let prefix = joinable_prefix(context, instance);
             if let Some(prefix) = prefix {
                 return Ok(FederationPeerEndpoints::local(disc, base, |channel| {
                     if JOIN_CHANNELS.contains(&channel) {
@@ -313,67 +224,12 @@ fn select_transport(
     FederationPeerEndpoints::from_discover(disc, base)
 }
 
-fn is_local_socket(endpoint: &str) -> bool {
-    let path = Path::new(endpoint.strip_prefix("ipc://").expect("IPC endpoint"));
-    if !path.is_absolute() || path.components().any(|c| c == Component::ParentDir) {
-        return false;
-    }
-    let Ok(metadata) = path.symlink_metadata() else {
-        return false;
-    };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::FileTypeExt;
-        metadata.file_type().is_socket()
-    }
-    #[cfg(not(unix))]
-    {
-        !metadata.is_dir() && !metadata.file_type().is_symlink()
-    }
-}
-
 fn verify_ipc(context: &ZmqContext, dir: &str, instance: Uuid) -> bool {
-    let endpoints = JOIN_CHANNELS.map(|channel| ipc_endpoint_in(dir, channel));
-    if !endpoints.iter().all(|ep| is_local_socket(ep)) {
-        return false;
-    }
-    let deadline = Instant::now() + PROBE_TIMEOUT;
-    let verify = || -> Result<bool> {
-        let sockets: Vec<_> = endpoints
-            .iter()
-            .map(|endpoint| {
-                let socket = context.socket(SocketType::DEALER)?;
-                socket.set_linger(0)?;
-                socket.set_immediate(true)?;
-                socket.connect(endpoint)?;
-                Ok::<_, zmq::Error>(socket)
-            })
-            .collect::<std::result::Result<_, _>>()?;
-        for (socket, channel) in sockets.iter().zip(JOIN_CHANNELS) {
-            let nonce = Uuid::new_v4();
-            let remaining_ms = || {
-                deadline
-                    .saturating_duration_since(Instant::now())
-                    .as_millis() as i64
-            };
-            if socket.poll(zmq::POLLOUT, remaining_ms())? == 0 {
-                return Ok(false);
-            }
-            socket.send_multipart([PROBE, nonce.as_bytes()], zmq::DONTWAIT)?;
-            if socket.poll(zmq::POLLIN, remaining_ms())? == 0 {
-                return Ok(false);
-            }
-            let frames = socket.recv_multipart(zmq::DONTWAIT)?;
-            if !matches!(frames.as_slice(), [ack, echoed, id, bus]
-                if ack == PROBE_ACK && echoed == nonce.as_bytes() && id == instance.as_bytes()
-                    && bus == channel.as_bytes())
-            {
-                return Ok(false);
-            }
-        }
-        Ok(true)
-    };
-    verify().unwrap_or(false)
+    let probes: Vec<_> = JOIN_CHANNELS
+        .iter()
+        .map(|&channel| (ipc_endpoint_in(dir, channel), channel))
+        .collect();
+    verify_ipc_probes(context, &probes, &[], instance)
 }
 
 pub(super) fn apply_auto_peers(
@@ -448,6 +304,7 @@ pub fn apply_api_peers(config: &mut super::RobotBusConfig, peers: &[String]) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::zmq::{self, SocketType};
     const API: &str = "http://peer.example:15560";
 
     fn disc(ipc_dir: Option<String>) -> DiscoverResponse {
@@ -465,7 +322,7 @@ mod tests {
             inproc_prefix: None,
             message_fed_port: 0,
             federation: Vec::new(),
-            federation_instance: None,
+            broker_instance: None,
         }
     }
 
@@ -496,7 +353,7 @@ mod tests {
         disc.message_fed_port = 7;
         disc.federation
             .push(crate::discovery::FEDERATION_JOIN.into());
-        disc.federation_instance = Some(instance.to_string());
+        disc.broker_instance = Some(instance.to_string());
         let tcp = FederationPeerEndpoints::from_discover(&disc, API).unwrap();
         assert_eq!(select_transport(&context, &disc, API).unwrap(), tcp);
 
@@ -560,14 +417,14 @@ mod tests {
         disc.message_fed_port = 7;
         disc.federation
             .push(crate::discovery::FEDERATION_JOIN.into());
-        disc.federation_instance = Some(instance.to_string());
+        disc.broker_instance = Some(instance.to_string());
         let tcp = FederationPeerEndpoints::from_discover(&disc, API).unwrap();
         assert_eq!(select_transport(&ctx, &disc, API).unwrap(), tcp);
         done.send(()).unwrap();
         server.join().unwrap();
 
         // Older peers don't supply an instance, so Auto preserves TCP join behavior.
-        disc.federation_instance = None;
+        disc.broker_instance = None;
         assert_eq!(select_transport(&ctx, &disc, API).unwrap(), tcp);
     }
 
