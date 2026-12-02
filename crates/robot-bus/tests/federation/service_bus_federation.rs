@@ -80,6 +80,7 @@ pub(crate) fn federated_service_config(
                 .expect("ws listen"),
             cors_origins: Vec::new(),
         },
+        auto_peers: Vec::new(),
         discovery: DiscoveryConfig {
             enabled: false,
             ..DiscoveryConfig::default()

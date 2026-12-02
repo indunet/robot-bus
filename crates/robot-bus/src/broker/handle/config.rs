@@ -70,6 +70,9 @@ pub struct RobotBusConfig {
     pub service: ServiceBusConfig,
     pub action: ActionBusConfig,
     pub discovery: DiscoveryConfig,
+    /// Peer HTTP API addresses whose federation transport is selected at startup.
+    /// Use `HOST:PORT` or an HTTP(S) base URL, without a transport prefix.
+    pub auto_peers: Vec<String>,
     #[cfg(feature = "ws")]
     pub ws: WsConfig,
     #[cfg(feature = "console-api")]

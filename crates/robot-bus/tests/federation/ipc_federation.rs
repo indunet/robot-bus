@@ -18,11 +18,12 @@ use robot_bus::worker_thread::WorkerThread;
 use robot_bus::{Publisher, Subscriber};
 use robot_bus::{RobotBusBroker, RobotBusConfig};
 
-fn ipc_broker_config(broker_id: &str, ipc_dir: &str) -> RobotBusConfig {
+pub(super) fn ipc_broker_config(broker_id: &str, ipc_dir: &str) -> RobotBusConfig {
     let mut config = ephemeral_robot_bus_config();
     config.message.broker_id = broker_id.into();
     config.service.broker_id = broker_id.into();
     config.action.broker_id = broker_id.into();
+    config.message.fed_bind = "tcp://127.0.0.1:0".into();
     config.message.bind_all_transports = true;
     config.service.bind_all_transports = true;
     config.action.bind_all_transports = true;
@@ -109,6 +110,12 @@ fn bidirectional_federation_over_ipc() {
     config_a.action.peers.push(peer_b.action);
     let broker_a = RobotBusBroker::start(config_a).expect("broker a");
 
+    assert_bidirectional(&broker_a, &broker_b);
+    broker_a.stop().expect("stop a");
+    broker_b.stop().expect("stop b");
+}
+
+pub(super) fn assert_bidirectional(broker_a: &RobotBusBroker, broker_b: &RobotBusBroker) {
     thread::sleep(Duration::from_millis(200));
 
     let sub_a = Subscriber::new(Some(&broker_a.message.xpub_bind)).expect("sub a");
@@ -125,7 +132,7 @@ fn bidirectional_federation_over_ipc() {
     recv_exact(&sub_a, b"from-b", Duration::from_secs(2));
 
     let mut workers = Vec::new();
-    for (tag, broker) in [("a", &broker_a), ("b", &broker_b)] {
+    for (tag, broker) in [("a", broker_a), ("b", broker_b)] {
         let prefix = format!("{tag}:").into_bytes();
         workers.push(
             WorkerThread::spawn_service(
@@ -172,6 +179,4 @@ fn bidirectional_federation_over_ipc() {
     for worker in workers {
         worker.stop();
     }
-    broker_a.stop().expect("stop a");
-    broker_b.stop().expect("stop b");
 }

@@ -47,6 +47,7 @@ fn test_broker_config(
             bind_opts: Default::default(),
             ..ActionBusConfig::default()
         },
+        auto_peers: Vec::new(),
         discovery: DiscoveryConfig {
             enabled: false,
             ..DiscoveryConfig::default()

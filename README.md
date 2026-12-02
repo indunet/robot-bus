@@ -36,7 +36,7 @@ pip install robot-bus
 * Rust
 
 ```toml
-robot-bus = "3.3.1"
+robot-bus = "3.3.2"
 ```
 
 * npm
@@ -51,20 +51,20 @@ npm install robot-bus
 <dependency>
     <groupId>org.indunet</groupId>
     <artifactId>robot-bus</artifactId>
-    <version>3.3.1</version>
+    <version>3.3.2</version>
 </dependency>
 ```
 
 * Gradle (Android)
 
 ```kotlin
-implementation("org.indunet:robot-bus-android:3.3.1")
+implementation("org.indunet:robot-bus-android:3.3.2")
 ```
 
 * C++ ([GitHub Releases](https://github.com/indunet/robot-bus/releases) DEB / MSI / prebuilt SDK archive)
 
 ```bash
-sudo apt install ./robot-bus_3.3.1_linux_amd64.deb
+sudo apt install ./robot-bus_3.3.2_linux_amd64.deb
 ```
 
 CMake projects can fetch the prebuilt SDK instead of installing a package. See [C++ API — prebuilt SDK archive](docs/en/cpp-api.md#prebuilt-sdk-archive-cmake-fetchcontent).

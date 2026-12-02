@@ -32,7 +32,9 @@ Constructing a `Node` alone leaves the connection unestablished. For readiness, 
 
 With two current brokers, start A first and pass `--peer A:15560` when starting B. A advertises `federation: ["join"]` and `messageFedPort` in discovery. B uses the advertised endpoints to join A. That one configuration enables traffic in both directions while clients stay connected to their local brokers. Topic links exchange subscription demand, and the reserved `/robot_bus` topic namespace stays on each broker.
 
-Use TCP across hosts or `--peer ipc+A:15560` when the two brokers can access the same host’s IPC socket files. A legacy peer without the `join` capability requires mutual peer configuration. See the [broker options](rust-api.md#broker-startup) for explicit endpoints and fixed IPC directories.
+`--peer auto+A:15560` still requires the peer's HTTP API address; it does not scan the LAN. At startup, the three buses select one transport together: inproc for embedded brokers sharing the exact ZeroMQ `Context`, otherwise IPC if all three local sockets verify as belonging to the discovered broker instance, and TCP otherwise (including older peers). In embedded Rust, add the API address to `RobotBusConfig::auto_peers`. The running broker does not reselect the transport; restart the joining broker to select again if the peer's endpoints change.
+
+Plain `--peer A:15560` always uses TCP. `--peer ipc+A:15560` requires IPC and does not fall back. A legacy peer without the `join` capability still requires mutual peer configuration. See the [broker options](rust-api.md#broker-startup) for explicit endpoints and fixed IPC directories.
 
 ## Payload encoding
 

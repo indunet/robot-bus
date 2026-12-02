@@ -1,12 +1,12 @@
 //! Background handles for the three ZMQ buses.
 
+use crate::zmq::Context as ZmqContext;
 use anyhow::{Context, Result, anyhow};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
-use crate::zmq::Context as ZmqContext;
 
 use super::super::action_bus::{self, ActionBusConfig, ActionMetrics};
 use super::super::message_bus::{self, BusConfig, MessageMetrics};
@@ -68,6 +68,7 @@ impl MessageBusBroker {
         zmq: ZmqContext,
         config: BusConfig,
         metrics: Option<Arc<MessageMetrics>>,
+        instance: uuid::Uuid,
     ) -> Result<Self> {
         // Always keep an Arc for `self.metrics` (console may read zeros if unused).
         let stored = metrics.clone().unwrap_or_else(MessageMetrics::new);
@@ -75,12 +76,13 @@ impl MessageBusBroker {
         let shutdown_flag = shutdown.clone();
         let (bound_tx, bound_rx) = std::sync::mpsc::sync_channel(1);
         let handle = thread::spawn(move || {
-            message_bus::run_with_shutdown_ctx_bound(
+            message_bus::run_bound(
                 zmq,
                 config,
                 shutdown_flag,
                 metrics,
                 Some(bound_tx),
+                Some(instance),
             )
         });
         let ((xsub_bind, xpub_bind, fed_bind), handle) =
@@ -130,18 +132,20 @@ impl ServiceBusBroker {
         zmq: ZmqContext,
         config: ServiceBusConfig,
         metrics: Option<Arc<ServiceMetrics>>,
+        instance: uuid::Uuid,
     ) -> Result<Self> {
         let stored = metrics.clone().unwrap_or_else(ServiceMetrics::new);
         let shutdown = Arc::new(AtomicBool::new(false));
         let shutdown_flag = shutdown.clone();
         let (bound_tx, bound_rx) = std::sync::mpsc::sync_channel(1);
         let handle = thread::spawn(move || {
-            service_bus::run_with_shutdown_ctx_bound(
+            service_bus::run_bound(
                 zmq,
                 config,
                 shutdown_flag,
                 metrics,
                 Some(bound_tx),
+                Some(instance),
             )
         });
         let ((frontend_bind, backend_bind), handle) =
@@ -190,18 +194,20 @@ impl ActionBusBroker {
         zmq: ZmqContext,
         config: ActionBusConfig,
         metrics: Option<Arc<ActionMetrics>>,
+        instance: uuid::Uuid,
     ) -> Result<Self> {
         let stored = metrics.clone().unwrap_or_else(ActionMetrics::new);
         let shutdown = Arc::new(AtomicBool::new(false));
         let shutdown_flag = shutdown.clone();
         let (bound_tx, bound_rx) = std::sync::mpsc::sync_channel(1);
         let handle = thread::spawn(move || {
-            action_bus::run_with_shutdown_ctx_bound(
+            action_bus::run_bound(
                 zmq,
                 config,
                 shutdown_flag,
                 metrics,
                 Some(bound_tx),
+                Some(instance),
             )
         });
         let ((frontend_bind, backend_bind), handle) =

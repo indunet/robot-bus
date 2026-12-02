@@ -18,11 +18,11 @@ pub use ports::{
 
 use crate::shutdown;
 use crate::transports::{BindAllOpts, bind_all, bind_tcp, format_endpoints};
+use crate::zmq::{Context as ZmqContext, Socket, SocketType};
 use anyhow::{Context, Result};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::SyncSender;
-use crate::zmq::{Context as ZmqContext, Socket, SocketType};
 
 #[derive(Clone, Debug)]
 pub struct ActionBusConfig {
@@ -92,6 +92,17 @@ pub fn run_with_shutdown_ctx_bound(
     metrics: Option<Arc<ActionMetrics>>,
     bound_tx: Option<SyncSender<(String, String)>>,
 ) -> Result<()> {
+    run_bound(context, config, shutdown, metrics, bound_tx, None)
+}
+
+pub(super) fn run_bound(
+    context: ZmqContext,
+    config: ActionBusConfig,
+    shutdown: Arc<AtomicBool>,
+    metrics: Option<Arc<ActionMetrics>>,
+    bound_tx: Option<SyncSender<(String, String)>>,
+    instance: Option<uuid::Uuid>,
+) -> Result<()> {
     let frontend = context
         .socket(SocketType::ROUTER)
         .context("create frontend ROUTER")?;
@@ -123,6 +134,12 @@ pub fn run_with_shutdown_ctx_bound(
             (rfe.clone(), vec![rfe], rbe.clone(), vec![rbe])
         };
 
+    super::federation::bind_inproc_join(
+        &backend,
+        config.bind_all_transports,
+        instance,
+        ports::BACKEND_CHANNEL,
+    )?;
     if let Some(tx) = bound_tx {
         let _ = tx.send((resolved_fe, resolved_be));
     }
@@ -155,6 +172,7 @@ pub fn run_with_shutdown_ctx_bound(
         &config,
         &shutdown,
         metrics.as_ref(),
+        instance,
     )
     .context("action broker loop")?;
     Ok(())

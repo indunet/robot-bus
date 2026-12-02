@@ -275,6 +275,7 @@ pub struct RobotBusBroker {
     /// Snapshot served at `GET /api/v1/discover`.
     pub discover: DiscoverResponse,
     _ipc_dir: Option<tempfile::TempDir>,
+    inproc: super::federation::InprocRegistration,
 }
 
 /// Upper bound of the default number of I/O threads in a broker's private context.
@@ -326,6 +327,7 @@ impl RobotBusBroker {
         mut config: RobotBusConfig,
         ipc_root: Option<&Path>,
     ) -> Result<Self> {
+        super::federation::apply_auto_peers(context, &mut config)?;
         #[cfg(feature = "ws")]
         let ws_listener = {
             let (listener, listen) = bind_api_listener(config.ws.listen)?;
@@ -376,7 +378,12 @@ impl RobotBusBroker {
         } else {
             None
         };
-        let mut bind_opts = BindAllOpts::default();
+        let zmq = context.clone_zmq();
+        let inproc = super::federation::InprocRegistration::reserve(&zmq, uuid::Uuid::new_v4());
+        let mut bind_opts = BindAllOpts {
+            inproc_prefix: inproc.prefix.clone(),
+            ..BindAllOpts::default()
+        };
         if let Some(dir) = &fixed_ipc_dir {
             bind_opts.ipc_dir = dir.clone();
         } else if let Some(dir) = &ipc_dir {
@@ -391,7 +398,6 @@ impl RobotBusBroker {
         config.action.bind_opts = bind_opts.clone();
 
         let advertise_host = explicit_advertise_host(&config.discovery).map(str::to_owned);
-        let zmq = context.clone_zmq();
         // Capture metrics only when the console will read them — otherwise keep
         // the message bus on a plain proxy_steerable with zero monitoring overhead.
         #[cfg(feature = "console-api")]
@@ -403,8 +409,12 @@ impl RobotBusBroker {
         #[cfg(not(feature = "console-api"))]
         let message_metrics = None;
 
-        let message =
-            MessageBusBroker::start_with_zmq(zmq.clone(), config.message.clone(), message_metrics)?;
+        let message = MessageBusBroker::start_with_zmq(
+            zmq.clone(),
+            config.message.clone(),
+            message_metrics,
+            inproc.instance,
+        )?;
         #[cfg(feature = "console-api")]
         let (service_metrics, action_metrics) = if config.console.enabled {
             (Some(ServiceMetrics::new()), Some(ActionMetrics::new()))
@@ -413,9 +423,18 @@ impl RobotBusBroker {
         };
         #[cfg(not(feature = "console-api"))]
         let (service_metrics, action_metrics) = (None, None);
-        let service =
-            ServiceBusBroker::start_with_zmq(zmq.clone(), config.service.clone(), service_metrics)?;
-        let action = ActionBusBroker::start_with_zmq(zmq, config.action.clone(), action_metrics)?;
+        let service = ServiceBusBroker::start_with_zmq(
+            zmq.clone(),
+            config.service.clone(),
+            service_metrics,
+            inproc.instance,
+        )?;
+        let action = ActionBusBroker::start_with_zmq(
+            zmq,
+            config.action.clone(),
+            action_metrics,
+            inproc.instance,
+        )?;
 
         let tcp_binds = [
             message.xsub_bind.as_str(),
@@ -489,7 +508,14 @@ impl RobotBusBroker {
             } else {
                 Vec::new()
             },
+            federation_instance: Some(inproc.instance.to_string()),
         };
+        inproc.set_joinable(
+            message_fed_port != 0
+                && config.message.bind_all_transports
+                && config.service.bind_all_transports
+                && config.action.bind_all_transports,
+        );
 
         // Build console state before starting the WebSocket RPC server — when both features
         // are enabled, REST + static UI routes merge onto the same listener below.
@@ -656,6 +682,7 @@ impl RobotBusBroker {
             tank,
             discover,
             _ipc_dir: ipc_dir,
+            inproc,
         })
     }
 
@@ -682,6 +709,7 @@ impl RobotBusBroker {
 
     /// Stop all buses (and gRPC / console) and join their threads.
     pub fn stop(self) -> Result<()> {
+        self.inproc.set_joinable(false);
         // Ask the console background threads to wind down before tearing down
         // the server they publish/subscribe through; give them a moment to
         // notice before we start joining anything.
@@ -844,6 +872,7 @@ mod tests {
             inproc_prefix: ipc.then(|| "robot_bus".into()),
             message_fed_port: 0,
             federation: Vec::new(),
+            federation_instance: None,
         };
         let binds = [1, 2, 3, 4, 5, 6].map(|port| format!("tcp://127.0.0.1:{port}"));
         format_startup_banner(

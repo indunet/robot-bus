@@ -4,6 +4,8 @@
 mod common;
 
 mod action_bus_federation;
+#[cfg(feature = "ws")]
+mod auto_federation;
 mod ipc_federation;
 mod join_actions;
 mod join_services;

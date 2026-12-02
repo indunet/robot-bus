@@ -12,6 +12,8 @@ use std::sync::Arc;
 pub const DONTWAIT: c_int = 1;
 const ZMQ_IO_THREADS: c_int = 1;
 pub const POLLIN: c_short = 1;
+#[cfg(feature = "broker")]
+pub(crate) const POLLOUT: c_short = 2;
 
 /// An error reported by the ZeroMQ transport.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -100,6 +102,11 @@ impl Drop for RawContext {
 impl Context {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    #[cfg(feature = "broker")]
+    pub(crate) fn same_context(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
     }
 
     /// Create a context with `threads` ZeroMQ I/O threads (at least one).

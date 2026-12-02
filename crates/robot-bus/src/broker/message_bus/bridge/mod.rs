@@ -61,6 +61,7 @@ struct Forwarder {
     xpub: Socket,
     /// Federation ROUTER (joining brokers connect here). `None`: joins disabled.
     router: Option<Socket>,
+    instance: Option<uuid::Uuid>,
     metrics: Option<Arc<MessageMetrics>>,
     /// Topic prefixes with a subscriber on our XPUB (local clients and legacy SUB peers).
     client_demand: HashSet<String>,
@@ -75,12 +76,22 @@ struct Forwarder {
     rcv_hwm: i32,
 }
 
+pub(super) struct JoinRouter {
+    pub socket: Option<Socket>,
+    pub instance: Option<uuid::Uuid>,
+    pub first: Option<Vec<Vec<u8>>>,
+}
+
+pub(super) fn is_hello(frames: &[Vec<u8>]) -> bool {
+    frames.len() >= 4 && frames[1] == CMD_HELLO
+}
+
 /// Run the federated forwarder until `shutdown` is set.
-pub fn run_federated(
+pub(super) fn run_federated(
     context: &ZmqContext,
     xsub: Socket,
     xpub: Socket,
-    router: Option<Socket>,
+    join: JoinRouter,
     config: &BusConfig,
     shutdown: &AtomicBool,
     metrics: Option<Arc<MessageMetrics>>,
@@ -99,7 +110,8 @@ pub fn run_federated(
         epoch: uuid::Uuid::new_v4().simple().to_string(),
         xsub,
         xpub,
-        router,
+        router: join.socket,
+        instance: join.instance,
         metrics,
         client_demand: HashSet::new(),
         upstream: HashSet::new(),
@@ -113,6 +125,9 @@ pub fn run_federated(
     let now = Instant::now();
     for peer in &config.peers {
         fwd.add_peer(context, peer, now)?;
+    }
+    if let Some(first) = join.first {
+        fwd.on_hello(&first, now)?;
     }
 
     log::info!(
@@ -391,7 +406,14 @@ impl Forwarder {
             let Ok(frames) = router.recv_multipart(zmq::DONTWAIT) else {
                 return Ok(());
             };
-            if frames.len() < 2 {
+            if frames.len() < 2
+                || crate::broker::federation::answer_probe(
+                    router,
+                    &frames,
+                    self.instance,
+                    super::FED_CHANNEL,
+                )
+            {
                 continue;
             }
             let now = Instant::now();

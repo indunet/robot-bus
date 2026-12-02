@@ -53,6 +53,7 @@ const JOIN_INTERVAL: Duration = Duration::from_secs(1);
 struct State {
     broker_id: String,
     epoch: String,
+    instance: Option<Uuid>,
     registry: WorkerRegistry,
     remote: RemoteActions,
     goals: GoalTable,
@@ -72,6 +73,7 @@ pub fn run_federated(
     config: &ActionBusConfig,
     shutdown: &AtomicBool,
     metrics: Option<&Arc<ActionMetrics>>,
+    instance: Option<Uuid>,
 ) -> Result<()> {
     let broker_id = if config.broker_id.is_empty() {
         Uuid::new_v4().to_string()
@@ -100,6 +102,7 @@ pub fn run_federated(
     let mut st = State {
         broker_id,
         epoch: Uuid::new_v4().simple().to_string(),
+        instance,
         registry: WorkerRegistry::new(),
         remote: RemoteActions::new(),
         goals: GoalTable::new(),
@@ -497,6 +500,14 @@ impl State {
             Err(zmq::Error::EAGAIN) => return Ok(()),
             Err(e) => return Err(e).context("backend recv_multipart"),
         };
+        if crate::broker::federation::answer_probe(
+            backend,
+            &frames,
+            self.instance,
+            super::ports::BACKEND_CHANNEL,
+        ) {
+            return Ok(());
+        }
         let worker_id = frames.first().map(|v| v.as_slice()).unwrap_or(&[]);
         let now = Instant::now();
 

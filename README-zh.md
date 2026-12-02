@@ -36,7 +36,7 @@ pip install robot-bus
 * Rust
 
 ```toml
-robot-bus = "3.3.1"
+robot-bus = "3.3.2"
 ```
 
 * npm
@@ -51,20 +51,20 @@ npm install robot-bus
 <dependency>
     <groupId>org.indunet</groupId>
     <artifactId>robot-bus</artifactId>
-    <version>3.3.1</version>
+    <version>3.3.2</version>
 </dependency>
 ```
 
 * Gradle（Android）
 
 ```kotlin
-implementation("org.indunet:robot-bus-android:3.3.1")
+implementation("org.indunet:robot-bus-android:3.3.2")
 ```
 
 * C++（[GitHub Releases](https://github.com/indunet/robot-bus/releases) DEB / MSI / 预编译 SDK 压缩包）
 
 ```bash
-sudo apt install ./robot-bus_3.3.1_linux_amd64.deb
+sudo apt install ./robot-bus_3.3.2_linux_amd64.deb
 ```
 
 CMake 工程可以拉取预编译 SDK，而不必安装系统包。见 [C++ API — 预编译 SDK 压缩包](docs/zh/cpp-api.md#预编译-sdk-压缩包cmake-fetchcontent)。

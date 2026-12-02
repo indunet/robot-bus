@@ -124,6 +124,7 @@ pub fn ephemeral_robot_bus_config() -> RobotBusConfig {
             listen: "127.0.0.1:0".parse().expect("grpc listen"),
             cors_origins: Vec::new(),
         },
+        auto_peers: Vec::new(),
         discovery: DiscoveryConfig {
             enabled: false,
             ..DiscoveryConfig::default()

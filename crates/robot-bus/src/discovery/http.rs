@@ -37,6 +37,9 @@ pub struct DiscoverResponse {
     /// with a one-sided `--peer` (no configuration needed on this side).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub federation: Vec<String>,
+    /// Per-start identifier for verifying the federation sockets advertised by this API.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub federation_instance: Option<String>,
 }
 
 /// Federation capability: one-sided join (see [`DiscoverResponse::federation`]).

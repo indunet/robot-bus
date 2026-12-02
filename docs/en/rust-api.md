@@ -5,11 +5,11 @@ English | [中文](../zh/rust-api.md)
 `Cargo.toml`:
 
 ```toml
-robot-bus = "3.3.1"
+robot-bus = "3.3.2"
 # Local: robot-bus = { path = "../crates/robot-bus" }
 # One crate holds the SDK and the broker. The default `full` feature set turns on the broker,
 # WebSocket (client and server), embedded console, and tank demo.
-# Client-only programs can drop all of it: robot-bus = { version = "3.3.1", default-features = false }
+# Client-only programs can drop all of it: robot-bus = { version = "3.3.2", default-features = false }
 ```
 
 ## Broker startup
@@ -105,7 +105,7 @@ broker.stop()?;
 
 **I/O threads:** libzmq copies every message between its sockets and the kernel on its I/O threads, and a context has one by default. `RobotBusBroker::start` therefore gives its private context up to 4 I/O threads (fewer on a machine with fewer CPUs), so the broker can write one large frame to several subscribers in parallel. Set `ROBOT_BUS_IO_THREADS` (1–64) to override; an invalid value falls back to the default. `start_with_context` uses the context you pass, which has one I/O thread unless you create it with `Context::with_io_threads(n)`. Nodes and publishers need no setting for ordinary traffic.
 
-For [broker federation](architecture.md#broker-federation), start the target broker, then give the joining broker `--peer HOST:PORT` using the target’s HTTP API port. A target that advertises `federation: ["join"]` accepts a one-sided join for bidirectional topic, service, and action traffic. Across hosts, use TCP. On one host, `--peer ipc+HOST:PORT` discovers through HTTP and joins through the target’s `ipc://` sockets.
+For [broker federation](architecture.md#broker-federation), start the target broker, then give the joining broker `--peer HOST:PORT` using the target’s HTTP API port. A target that advertises `federation: ["join"]` accepts a one-sided join for bidirectional topic, service, and action traffic. Plain `--peer` uses TCP, `--peer ipc+HOST:PORT` requires IPC, and `--peer auto+HOST:PORT` selects a transport at startup. In embedded Rust, add the peer API address without `auto+` to `RobotBusConfig::auto_peers`.
 
 For legacy peers without `join`, configure both brokers. Use `broker_id` and `peers` on `RobotBusConfig` (`MessagePeer` / `ServicePeer` / `ActionPeer`), or the CLI’s `--broker-id`, `--message-peer`, `--service-peer`, and `--action-peer` flags. For explicit IPC endpoints, use a fixed `--ipc-dir DIR` (`DiscoveryConfig::ipc_dir`) per broker so both sides can refer to `ipc://DIR/<channel>.ipc`. Embedded start APIs use the same peer strings. The reserved `/robot_bus` topic namespace stays local.
 

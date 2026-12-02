@@ -5,11 +5,11 @@
 `Cargo.toml`：
 
 ```toml
-robot-bus = "3.3.1"
+robot-bus = "3.3.2"
 # 本地：robot-bus = { path = "../crates/robot-bus" }
 # 一个包同时包含 SDK 和 broker。默认的 `full` feature 会打开 broker、
 # WebSocket（客户端和服务端）、内嵌控制台和 tank 演示。
-# 只写客户端时可以全部关闭：robot-bus = { version = "3.3.1", default-features = false }
+# 只写客户端时可以全部关闭：robot-bus = { version = "3.3.2", default-features = false }
 ```
 
 ## Broker启动
@@ -105,7 +105,7 @@ broker.stop()?;
 
 **I/O 线程：** libzmq 在 I/O 线程里完成 socket 与内核之间的每一次消息拷贝，而一个 Context 默认只有 1 个 I/O 线程。因此 `RobotBusBroker::start` 给它自建的 Context 最多 4 个 I/O 线程（CPU 更少的机器取 CPU 数），让 Broker 能并行地把一帧大图写给多个订阅者。可用环境变量 `ROBOT_BUS_IO_THREADS`（1–64）覆盖；值无效时回到默认。`start_with_context` 使用你传入的 Context，除非用 `Context::with_io_threads(n)` 创建，否则只有 1 个 I/O 线程。普通流量下 Node 和 Publisher 不需要设置。
 
-配置 [Broker 联邦](architecture.md#broker-联邦)时，先启动目标 Broker，再给发起加入的一方传入 `--peer HOST:PORT`，端口填目标的 HTTP API 端口。目标在发现响应中声明 `federation: ["join"]` 时，只需在一侧配置，话题、服务和 Action 即可双向转发。跨主机用 TCP，同一主机可用 `--peer ipc+HOST:PORT`，通过 HTTP 发现，再连接目标的 `ipc://` 套接字。
+配置 [Broker 联邦](architecture.md#broker-联邦)时，先启动目标 Broker，再给发起加入的一方传入 `--peer HOST:PORT`，端口填目标的 HTTP API 端口。目标在发现响应中声明 `federation: ["join"]` 时，只需在一侧配置，话题、服务和 Action 即可双向转发。普通 `--peer` 走 TCP，`--peer ipc+HOST:PORT` 强制使用 IPC，`--peer auto+HOST:PORT` 在启动时自动选传输。嵌入式 Rust 可给 `RobotBusConfig::auto_peers` 添加对端 API 地址（不带 `auto+`）。
 
 对接缺少 `join` 能力的旧版时，两侧都要配置对端。可以通过 `RobotBusConfig` 设置 `broker_id` 和 `peers`（`MessagePeer` / `ServicePeer` / `ActionPeer`），也可以使用 `--broker-id`、`--message-peer`、`--service-peer` 和 `--action-peer`。显式配置 IPC 端点时，为每个 Broker 用 `--ipc-dir DIR`（`DiscoveryConfig::ipc_dir`）固定独立目录，便于两侧引用 `ipc://DIR/<通道>.ipc`。嵌入式启动 API 使用同样的 peer 字符串。保留的 `/robot_bus` 话题只在本地传递。
 

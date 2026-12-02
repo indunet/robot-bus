@@ -4,6 +4,12 @@ This changelog records user-visible additions, changes, fixes, and breaking chan
 
 Record changes under the applicable version. Explain what changed, why it changed, and how to migrate when needed.
 
+## [3.3.2]
+
+### Added
+
+- `--peer auto+HOST:PORT` selects one broker federation transport for topics, services, and actions at startup: inproc with a shared ZeroMQ context, IPC after verifying all three peer sockets, or TCP as a fallback. The peer API address is still required. Plain `--peer` and `--peer ipc+` keep their existing behavior.
+
 ## [3.3.1]
 
 ### Changed

@@ -383,7 +383,8 @@ Message options:\n  \
                                One-sided: only this broker needs --peer; the running peer needs no\n  \
                                config or restart. Topics, services and actions work in both directions.\n  \
                                Listing each other on both sides still works (one link, no duplicates).\n  \
---peer ipc+HOST:PORT           Same as --peer, but link over the peer's IPC endpoints (same host only)\n\n\
+--peer ipc+HOST:PORT           Same as --peer, but require the peer's IPC endpoints (same host only)\n\
+--peer auto+HOST:PORT          Select a federation transport automatically at startup\n\n\
 Service options:\n  \
 --service-frontend-bind ADDR   Client (REQ) bind (default :0)\n  \
 --service-backend-bind ADDR    Worker (DEALER) bind (default :0)\n  \
@@ -483,6 +484,26 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn auto_peers_are_deferred_until_broker_start() {
+        let config = parse_robot_bus_config(&args(&[
+            "--peer",
+            "auto+localhost:15560",
+            "--peer",
+            "auto+http://example.invalid:15561",
+        ]))
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            config.auto_peers,
+            ["localhost:15560", "http://example.invalid:15561"]
+        );
+        assert!(config.message.peers.is_empty());
+        assert!(config.service.peers.is_empty());
+        assert!(config.action.peers.is_empty());
+        assert!(parse_robot_bus_config(&args(&["--peer", "auto+"])).is_err());
     }
 
     #[test]

@@ -12,16 +12,13 @@ pub use ports::{
 
 use crate::shutdown;
 use crate::transports::{BindAllOpts, bind_all, bind_tcp, format_endpoints};
+use crate::zmq::{self, Context as ZmqContext, Socket, SocketType};
 use anyhow::{Context, Result};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::SyncSender;
 use std::thread;
 use std::time::Duration;
-use crate::zmq::{self, Context as ZmqContext, Socket, SocketType};
-
-const PROXY_CONTROL: &str = "inproc://robot_bus/message_bus/proxy-ctl";
-const PROXY_CAPTURE: &str = "inproc://robot_bus/message_bus/proxy-capture";
 
 #[derive(Clone, Debug)]
 pub struct BusConfig {
@@ -101,6 +98,17 @@ pub fn run_with_shutdown_ctx_bound(
     metrics: Option<Arc<MessageMetrics>>,
     bound_tx: Option<SyncSender<(String, String, String)>>,
 ) -> Result<()> {
+    run_bound(context, config, shutdown, metrics, bound_tx, None)
+}
+
+pub(super) fn run_bound(
+    context: ZmqContext,
+    config: BusConfig,
+    shutdown: Arc<AtomicBool>,
+    metrics: Option<Arc<MessageMetrics>>,
+    bound_tx: Option<SyncSender<(String, String, String)>>,
+    instance: Option<uuid::Uuid>,
+) -> Result<()> {
     let xsub = context
         .socket(SocketType::XSUB)
         .context("create XSUB socket")?;
@@ -152,6 +160,12 @@ pub fn run_with_shutdown_ctx_bound(
             let resolved = bind_tcp(&router, &config.fed_bind)?;
             (resolved.clone(), vec![resolved])
         };
+        super::federation::bind_inproc_join(
+            &router,
+            config.bind_all_transports,
+            instance,
+            FED_CHANNEL,
+        )?;
         (Some(router), resolved, endpoints)
     };
 
@@ -189,9 +203,17 @@ pub fn run_with_shutdown_ctx_bound(
     );
 
     if federated {
-        return bridge::run_federated(&context, xsub, xpub, router, &config, &shutdown, metrics);
+        let join = bridge::JoinRouter {
+            socket: router,
+            instance,
+            first: None,
+        };
+        return bridge::run_federated(&context, xsub, xpub, join, &config, &shutdown, metrics);
     }
 
+    let proxy_id = uuid::Uuid::new_v4().simple().to_string();
+    let proxy_control = format!("inproc://robot_bus/proxy-ctl/{proxy_id}");
+    let proxy_capture = format!("inproc://robot_bus/proxy-capture/{proxy_id}");
     let control = context
         .socket(SocketType::PAIR)
         .context("create proxy control PAIR")?;
@@ -199,9 +221,9 @@ pub fn run_with_shutdown_ctx_bound(
         .socket(SocketType::PAIR)
         .context("create proxy control client")?;
 
-    control.bind(PROXY_CONTROL).context("bind proxy control")?;
+    control.bind(&proxy_control).context("bind proxy control")?;
     control_client
-        .connect(PROXY_CONTROL)
+        .connect(&proxy_control)
         .context("connect proxy control")?;
 
     let mut xsub = xsub;
@@ -217,7 +239,7 @@ pub fn run_with_shutdown_ctx_bound(
         let mut capture = context
             .socket(SocketType::PAIR)
             .context("create proxy capture PAIR")?;
-        capture.bind(PROXY_CAPTURE).context("bind proxy capture")?;
+        capture.bind(&proxy_capture).context("bind proxy capture")?;
         capture.set_sndhwm(10_000).context("capture sndhwm")?;
         capture.set_linger(0).context("capture linger")?;
 
@@ -225,7 +247,7 @@ pub fn run_with_shutdown_ctx_bound(
             .socket(SocketType::PAIR)
             .context("create capture reader")?;
         reader
-            .connect(PROXY_CAPTURE)
+            .connect(&proxy_capture)
             .context("connect capture reader")?;
         reader.set_rcvhwm(10_000).context("reader rcvhwm")?;
         reader.set_linger(0).context("reader linger")?;
@@ -245,7 +267,7 @@ pub fn run_with_shutdown_ctx_bound(
             (xsub, xpub)
         });
 
-        let joined = wait_for_join_or_shutdown(&shutdown, router.as_ref());
+        let joined = wait_for_join_or_shutdown(&shutdown, router.as_ref(), instance);
         let _ = control_client.send(b"TERMINATE".as_ref(), 0);
         let sockets = proxy
             .join()
@@ -259,7 +281,7 @@ pub fn run_with_shutdown_ctx_bound(
             (xsub, xpub)
         });
 
-        let joined = wait_for_join_or_shutdown(&shutdown, router.as_ref());
+        let joined = wait_for_join_or_shutdown(&shutdown, router.as_ref(), instance);
         let _ = control_client.send(b"TERMINATE".as_ref(), 0);
         let sockets = proxy
             .join()
@@ -267,14 +289,19 @@ pub fn run_with_shutdown_ctx_bound(
         (sockets, joined)
     };
 
-    if joined {
+    if let Some(first) = joined {
         log::info!("message_bus: a broker joined; switching to the federated forwarder");
         let (xsub, xpub) = sockets;
+        let join = bridge::JoinRouter {
+            socket: router,
+            instance,
+            first: Some(first),
+        };
         return bridge::run_federated(
             &context,
             xsub,
             xpub,
-            router,
+            join,
             &config,
             &shutdown,
             forwarder_metrics,
@@ -283,21 +310,32 @@ pub fn run_with_shutdown_ctx_bound(
     Ok(())
 }
 
-/// Wait until shutdown, or until the first frame arrives on the federation ROUTER
-/// (a broker is joining). The frame stays queued for the forwarder. Returns `true` on join.
-fn wait_for_join_or_shutdown(shutdown: &AtomicBool, router: Option<&Socket>) -> bool {
+/// Answer endpoint probes without stopping the C proxy; hand the first HELLO to
+/// the forwarder when an actual broker joins.
+fn wait_for_join_or_shutdown(
+    shutdown: &AtomicBool,
+    router: Option<&Socket>,
+    instance: Option<uuid::Uuid>,
+) -> Option<Vec<Vec<u8>>> {
     while !shutdown.load(Ordering::Acquire) {
         match router {
             Some(router) => {
-                let mut items = [router.as_poll_item(zmq::POLLIN)];
-                if zmq::poll(&mut items, 50).is_ok() && items[0].is_readable() {
-                    return true;
+                if !router.poll(zmq::POLLIN, 50).is_ok_and(|n| n > 0) {
+                    continue;
+                }
+                let Ok(frames) = router.recv_multipart(zmq::DONTWAIT) else {
+                    continue;
+                };
+                if !super::federation::answer_probe(router, &frames, instance, FED_CHANNEL)
+                    && bridge::is_hello(&frames)
+                {
+                    return Some(frames);
                 }
             }
             None => thread::sleep(Duration::from_millis(50)),
         }
     }
-    false
+    None
 }
 
 /// Side thread: read capture copies and update counters. Never on the forward path.
