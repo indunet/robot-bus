@@ -5,11 +5,11 @@
 `Cargo.toml`：
 
 ```toml
-robot-bus = "3.3.0"
+robot-bus = "3.3.1"
 # 本地：robot-bus = { path = "../crates/robot-bus" }
 # 一个包同时包含 SDK 和 broker。默认的 `full` feature 会打开 broker、
 # WebSocket（客户端和服务端）、内嵌控制台和 tank 演示。
-# 只写客户端时可以全部关闭：robot-bus = { version = "3.3.0", default-features = false }
+# 只写客户端时可以全部关闭：robot-bus = { version = "3.3.1", default-features = false }
 ```
 
 ## Broker启动
@@ -102,6 +102,8 @@ broker.stop()?;
 ```
 
 `RobotBusBroker::start(config)`仍可用（内部自建 Context）；跨进程 tcp/ipc不要求共享。
+
+**I/O 线程：** libzmq 在 I/O 线程里完成 socket 与内核之间的每一次消息拷贝，而一个 Context 默认只有 1 个 I/O 线程。因此 `RobotBusBroker::start` 给它自建的 Context 最多 4 个 I/O 线程（CPU 更少的机器取 CPU 数），让 Broker 能并行地把一帧大图写给多个订阅者。可用环境变量 `ROBOT_BUS_IO_THREADS`（1–64）覆盖；值无效时回到默认。`start_with_context` 使用你传入的 Context，除非用 `Context::with_io_threads(n)` 创建，否则只有 1 个 I/O 线程。普通流量下 Node 和 Publisher 不需要设置。
 
 配置 [Broker 联邦](architecture.md#broker-联邦)时，先启动目标 Broker，再给发起加入的一方传入 `--peer HOST:PORT`，端口填目标的 HTTP API 端口。目标在发现响应中声明 `federation: ["join"]` 时，只需在一侧配置，话题、服务和 Action 即可双向转发。跨主机用 TCP，同一主机可用 `--peer ipc+HOST:PORT`，通过 HTTP 发现，再连接目标的 `ipc://` 套接字。
 

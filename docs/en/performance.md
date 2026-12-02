@@ -89,7 +89,7 @@ Set `TOPIC_CDR_PERF_RATES='75000 100000 200000 400000'` before invoking the runn
 
 ### Camera and lidar sizes
 
-The comparison above uses 64 B of application data. This run keeps the same pre-encoded CDR layout and changes the application payload to 256 KiB, 640×480 RGB (921,600 B), and 1920×1080 RGB (6,220,800 B). The first is about one mid-size lidar sweep or a compressed image. The other two are uncompressed camera frames.
+The comparison above uses 64 B of application data. This run keeps the same pre-encoded CDR layout and changes the application payload to 256 KiB, 640×480 RGB (921,600 B), and 1920×1080 RGB (6,220,800 B). The first is about one mid-size lidar sweep or a compressed image. The other two are uncompressed camera frames. This section was rerun on 2026-12-02 with Robot Bus 3.3.0 (commit `a0876ca`) and ROS 2 Humble in the same container and the same batch. The November 20 table, measured with 2.4.0, is kept in `bench-results/20261120-2132-sensor-payload/`.
 
 The fixed rates were 10 and 30 messages/s, three rounds each, with a 3 s send window and 100 ms drain. Both sides used queue depth 8. A depth of 2048, as used for the 64 B runs, would hold more than 12 GiB of 1080p frames on one side, and sensor streams usually keep only the latest frames. The ROS 2 SHM profile for this run allows a 12 MiB sample and a 128 MiB segment. The 64 KiB cap in the 64 B profile cannot carry these frames. UDP stayed on loopback, with the kernel's default 208 KiB socket buffers. The container limits were unchanged: CPUs 32–39, 8 GiB of memory, and 512 MiB of `/dev/shm`.
 
@@ -97,64 +97,80 @@ A round passed when both send-window rates reached 90% of the target and loss af
 
 | Payload | Target/s | Route | Sent/s | Received in window/s | Loss after drain (%) | One-at-a-time p50 (µs) | Loaded p50 (µs) | Loaded p99 (µs) | Passed |
 | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 256 KiB | 10 | Robot Bus TCP | 10 [10–10] | 10 [10–10] | 0.00 [0.00–0.00] | 766 [735–838] | 790 [740–856] | 1,148 [1,052–1,187] | 3/3 |
-| 256 KiB | 10 | Robot Bus IPC | 10 [10–10] | 10 [10–10] | 0.00 [0.00–0.00] | 710 [709–750] | 720 [718–754] | 1,057 [1,042–1,116] | 3/3 |
-| 256 KiB | 10 | Robot Bus inproc | 10 [10–10] | 10 [10–10] | 0.00 [0.00–0.00] | 466 [444–469] | 474 [452–479] | 634 [627–638] | 3/3 |
-| 256 KiB | 10 | ROS 2 SHM | 10 [10–10] | 10 [10–10] | 0.00 [0.00–0.00] | 189 [185–213] | 192 [183–213] | 364 [338–378] | 3/3 |
-| 256 KiB | 10 | ROS 2 UDPv4 | 10 [10–10] | 10 [10–10] | 0.00 [0.00–0.00] | 249 [246–252] | 273 [246–276] | 468 [362–483] | 3/3 |
-| 256 KiB | 30 | Robot Bus TCP | 30 [30–30] | 30 [30–30] | 0.00 [0.00–0.00] | 774 [755–847] | 1,083 [1,046–1,136] | 1,216 [1,107–1,241] | 3/3 |
-| 256 KiB | 30 | Robot Bus IPC | 30 [30–30] | 30 [30–30] | 0.00 [0.00–0.00] | 703 [699–834] | 1,021 [985–1,048] | 1,061 [1,034–1,067] | 3/3 |
-| 256 KiB | 30 | Robot Bus inproc | 30 [30–30] | 30 [30–30] | 0.00 [0.00–0.00] | 461 [458–470] | 587 [568–600] | 615 [606–626] | 3/3 |
-| 256 KiB | 30 | ROS 2 SHM | 30 [30–30] | 30 [30–30] | 0.00 [0.00–0.00] | 184 [158–186] | 339 [283–378] | 399 [310–410] | 3/3 |
-| 256 KiB | 30 | ROS 2 UDPv4 | 30 [30–30] | 30 [30–30] | 0.00 [0.00–0.00] | 188 [157–190] | 366 [331–384] | 405 [380–420] | 3/3 |
-| 640×480 RGB | 10 | Robot Bus TCP | 10 [10–10] | 10 [10–10] | 0.00 [0.00–0.00] | 2,502 [2,450–2,535] | 2,555 [2,520–2,631] | 2,829 [2,767–2,911] | 3/3 |
-| 640×480 RGB | 10 | Robot Bus IPC | 10 [10–10] | 10 [10–10] | 0.00 [0.00–0.00] | 2,770 [2,297–2,801] | 2,744 [2,288–2,804] | 2,755 [2,652–2,805] | 3/3 |
-| 640×480 RGB | 10 | Robot Bus inproc | 10 [10–10] | 10 [10–10] | 0.00 [0.00–0.00] | 1,229 [1,227–1,266] | 1,245 [1,233–1,286] | 1,943 [1,923–1,945] | 3/3 |
-| 640×480 RGB | 10 | ROS 2 SHM | 10 [10–10] | 10 [10–10] | 0.00 [0.00–0.00] | 522 [481–554] | 502 [477–535] | 867 [852–887] | 3/3 |
-| 640×480 RGB | 10 | ROS 2 UDPv4 | 10 [10–10] | 9 [5–10] | 13.33 [3.33–46.67] | — | 670 [555–675] | 705 [555–851] | 0/3 |
-| 640×480 RGB | 30 | Robot Bus TCP | 30 [30–30] | 30 [30–30] | 0.00 [0.00–0.00] | 2,542 [2,532–2,546] | 2,841 [2,836–2,893] | 2,942 [2,924–3,226] | 3/3 |
-| 640×480 RGB | 30 | Robot Bus IPC | 30 [30–30] | 30 [30–30] | 0.00 [0.00–0.00] | 2,461 [2,418–3,410] | 2,774 [2,768–2,797] | 2,840 [2,824–3,055] | 3/3 |
-| 640×480 RGB | 30 | Robot Bus inproc | 30 [30–30] | 30 [30–30] | 0.00 [0.00–0.00] | 1,277 [1,269–1,281] | 1,877 [1,860–1,887] | 1,913 [1,895–1,931] | 3/3 |
-| 640×480 RGB | 30 | ROS 2 SHM | 30 [30–30] | 30 [30–30] | 0.00 [0.00–0.00] | 504 [423–542] | 706 [596–764] | 787 [658–819] | 3/3 |
-| 640×480 RGB | 30 | ROS 2 UDPv4 | 30 [30–30] | 30 [30–30] | 0.00 [0.00–0.00] | 524 [473–574] | 821 [757–830] | 854 [815–900] | 3/3 |
-| 1920×1080 RGB | 10 | Robot Bus TCP | 10 [10–10] | 10 [10–10] | 0.00 [0.00–0.00] | 23,255 [19,222–30,236] | 17,568 [16,741–18,546] | 23,577 [19,217–30,498] | 3/3 |
-| 1920×1080 RGB | 10 | Robot Bus IPC | 10 [10–10] | 10 [10–10] | 0.00 [0.00–0.00] | 30,168 [23,369–30,179] | 27,784 [23,578–28,676] | 30,448 [27,289–31,225] | 3/3 |
-| 1920×1080 RGB | 10 | Robot Bus inproc | 10 [10–10] | 10 [10–10] | 0.00 [0.00–0.00] | 5,501 [5,498–5,657] | 5,524 [5,505–5,830] | 12,124 [11,772–12,549] | 3/3 |
-| 1920×1080 RGB | 10 | ROS 2 SHM | 10 [10–10] | 10 [10–10] | 0.00 [0.00–0.00] | 2,729 [2,719–2,736] | 6,833 [6,789–7,003] | 14,315 [14,160–14,663] | 3/3 |
-| 1920×1080 RGB | 10 | ROS 2 UDPv4 | 10 [10–10] | 9 [0–9] | 10.00 [6.67–100.00] | — | 3,929 [3,421–4,436] | 3,929 [3,421–4,436] | 0/3 |
-| 1920×1080 RGB | 30 | Robot Bus TCP | 30 [30–30] | 30 [30–30] | 0.00 [0.00–0.00] | 23,185 [23,016–23,535] | 18,436 [17,492–19,379] | 23,510 [23,270–23,532] | 3/3 |
-| 1920×1080 RGB | 30 | Robot Bus IPC | 30 [30–30] | 30 [30–30] | 0.00 [0.00–0.00] | 25,237 [23,549–30,266] | 27,805 [27,489–28,127] | 29,979 [28,336–30,271] | 3/3 |
-| 1920×1080 RGB | 30 | Robot Bus inproc | 30 [30–30] | 30 [30–30] | 0.00 [0.00–0.00] | 5,548 [5,361–5,689] | 12,005 [11,372–12,487] | 12,063 [11,541–13,112] | 3/3 |
-| 1920×1080 RGB | 30 | ROS 2 SHM | 30 [30–30] | 30 [30–30] | 0.00 [0.00–0.00] | 2,715 [2,713–2,718] | 14,185 [14,019–14,237] | 14,467 [14,319–14,560] | 3/3 |
-| 1920×1080 RGB | 30 | ROS 2 UDPv4 | 30 [30–30] | 29 [12–30] | 3.33 [0.00–60.00] | — | 3,475 [3,329–4,261] | 4,299 [3,488–4,690] | 1/3 |
+| 256 KiB | 10 | Robot Bus TCP | 10 [10–10] | 10 [10–10] | 0.00 [0.00–0.00] | 368 [364–371] | 369 [363–380] | 760 [743–775] | 3/3 |
+| 256 KiB | 10 | Robot Bus IPC | 10 [10–10] | 10 [10–10] | 0.00 [0.00–0.00] | 342 [339–349] | 348 [345–353] | 704 [699–738] | 3/3 |
+| 256 KiB | 10 | Robot Bus inproc | 10 [10–10] | 10 [10–10] | 0.00 [0.00–0.00] | 78 [75–80] | 84 [79–87] | 289 [280–303] | 3/3 |
+| 256 KiB | 10 | ROS 2 SHM | 10 [10–10] | 10 [10–10] | 0.00 [0.00–0.00] | 189 [179–197] | 196 [175–222] | 458 [411–463] | 3/3 |
+| 256 KiB | 10 | ROS 2 UDPv4 | 10 [10–10] | 10 [10–10] | 0.00 [0.00–0.00] | 193 [159–244] | 188 [154–245] | 519 [484–523] | 3/3 |
+| 256 KiB | 30 | Robot Bus TCP | 30 [30–30] | 30 [30–30] | 0.00 [0.00–0.00] | 367 [367–387] | 742 [705–762] | 823 [816–862] | 3/3 |
+| 256 KiB | 30 | Robot Bus IPC | 30 [30–30] | 30 [30–30] | 0.00 [0.00–0.00] | 345 [326–355] | 694 [653–697] | 711 [711–760] | 3/3 |
+| 256 KiB | 30 | Robot Bus inproc | 30 [30–30] | 30 [30–30] | 0.00 [0.00–0.00] | 79 [79–80] | 252 [246–254] | 276 [275–279] | 3/3 |
+| 256 KiB | 30 | ROS 2 SHM | 30 [30–30] | 30 [30–30] | 0.00 [0.00–0.00] | 182 [182–183] | 347 [330–383] | 395 [349–396] | 3/3 |
+| 256 KiB | 30 | ROS 2 UDPv4 | 30 [30–30] | 30 [30–30] | 0.00 [0.00–0.00] | 192 [191–193] | 379 [363–381] | 426 [399–431] | 3/3 |
+| 640×480 RGB | 10 | Robot Bus TCP | 10 [10–10] | 10 [10–10] | 0.00 [0.00–0.00] | 822 [785–916] | 823 [786–920] | 1,331 [1,319–1,337] | 3/3 |
+| 640×480 RGB | 10 | Robot Bus IPC | 10 [10–10] | 10 [10–10] | 0.00 [0.00–0.00] | 753 [718–783] | 757 [725–777] | 1,187 [1,163–1,188] | 3/3 |
+| 640×480 RGB | 10 | Robot Bus inproc | 10 [10–10] | 10 [10–10] | 0.00 [0.00–0.00] | 100 [89–106] | 107 [102–112] | 315 [305–365] | 3/3 |
+| 640×480 RGB | 10 | ROS 2 SHM | 10 [10–10] | 10 [10–10] | 0.00 [0.00–0.00] | 480 [480–508] | 470 [457–479] | 775 [772–778] | 3/3 |
+| 640×480 RGB | 10 | ROS 2 UDPv4 | 10 [10–10] | 10 [9–10] | 0.00 [0.00–6.67] | 552 [513–577] | 520 [500–562] | 811 [740–897] | 2/3 |
+| 640×480 RGB | 30 | Robot Bus TCP | 30 [30–30] | 30 [30–30] | 0.00 [0.00–0.00] | 797 [414–902] | 974 [835–1,221] | 1,266 [843–1,291] | 3/3 |
+| 640×480 RGB | 30 | Robot Bus IPC | 30 [30–30] | 30 [30–30] | 0.00 [0.00–0.00] | 750 [371–862] | 1,130 [757–1,204] | 1,302 [776–1,318] | 3/3 |
+| 640×480 RGB | 30 | Robot Bus inproc | 30 [30–30] | 30 [30–30] | 0.00 [0.00–0.00] | 116 [99–119] | 291 [290–314] | 297 [296–330] | 3/3 |
+| 640×480 RGB | 30 | ROS 2 SHM | 30 [30–30] | 30 [30–30] | 0.00 [0.00–0.00] | 469 [304–533] | 718 [624–722] | 723 [659–793] | 3/3 |
+| 640×480 RGB | 30 | ROS 2 UDPv4 | 30 [30–30] | 30 [30–30] | 0.00 [0.00–1.11] | 520 [486–575] | 822 [813–872] | 877 [845–912] | 2/3 |
+| 1920×1080 RGB | 10 | Robot Bus TCP | 10 [10–10] | 10 [10–10] | 0.00 [0.00–0.00] | 3,472 [2,567–3,478] | 3,506 [2,582–3,509] | 5,732 [3,584–6,062] | 3/3 |
+| 1920×1080 RGB | 10 | Robot Bus IPC | 10 [10–10] | 10 [10–10] | 0.00 [0.00–0.00] | 2,209 [2,180–3,305] | 2,106 [2,062–2,203] | 5,589 [5,357–5,973] | 3/3 |
+| 1920×1080 RGB | 10 | Robot Bus inproc | 10 [10–10] | 10 [10–10] | 0.00 [0.00–0.00] | 299 [298–331] | 303 [296–309] | 742 [534–765] | 3/3 |
+| 1920×1080 RGB | 10 | ROS 2 SHM | 10 [10–10] | 10 [10–10] | 0.00 [0.00–0.00] | 2,802 [2,691–2,802] | 6,772 [6,767–6,914] | 13,556 [13,262–13,563] | 3/3 |
+| 1920×1080 RGB | 10 | ROS 2 UDPv4 | 10 [10–10] | 9 [9–9] | 6.67 [6.67–10.00] | — | 4,985 [4,765–5,072] | 4,985 [4,765–5,072] | 0/3 |
+| 1920×1080 RGB | 30 | Robot Bus TCP | 30 [30–30] | 30 [30–30] | 0.00 [0.00–0.00] | 3,491 [3,478–3,619] | 5,263 [5,214–5,485] | 5,576 [5,545–5,622] | 3/3 |
+| 1920×1080 RGB | 30 | Robot Bus IPC | 30 [30–30] | 30 [30–30] | 0.00 [0.00–0.00] | 2,245 [2,121–3,459] | 5,219 [4,885–5,221] | 5,300 [4,910–5,306] | 3/3 |
+| 1920×1080 RGB | 30 | Robot Bus inproc | 30 [30–30] | 30 [30–30] | 0.00 [0.00–0.00] | 307 [296–309] | 619 [601–652] | 649 [630–675] | 3/3 |
+| 1920×1080 RGB | 30 | ROS 2 SHM | 30 [30–30] | 30 [30–30] | 0.00 [0.00–0.00] | 2,764 [2,654–2,801] | 13,274 [13,214–13,699] | 13,967 [13,351–15,328] | 3/3 |
+| 1920×1080 RGB | 30 | ROS 2 UDPv4 | 30 [30–30] | 29 [19–29] | 3.33 [2.22–35.56] | — | 4,550 [4,404–4,649] | 4,685 [4,418–4,883] | 0/3 |
 
 **Latencies in the table are in microseconds (µs)**: 2,900 µs is 2.9 ms, not 2.9 s. For example, at 640×480 RGB and 30 frames/s, Robot Bus TCP had a loaded p50 of 2,841 µs (2.841 ms) and a loaded p99 of 2,942 µs (2.942 ms). The one-at-a-time p50 is from a separate test that waits for the callback before sending again.
 
-1080p at 30 messages/s is about 187 MB/s of application data. Robot Bus TCP, IPC, and inproc, and ROS 2 SHM, delivered every frame in all three rounds. One-at-a-time median p50 on that row was 2.7 ms for SHM, 5.5 ms for inproc, 23.2 ms for TCP, and 25.2 ms for IPC. A Robot Bus message passes through the broker, so a large frame is copied an extra time. SHM shares the frame between the publisher and subscriber.
+1080p at 30 messages/s is about 187 MB/s of application data. Robot Bus TCP, IPC, and inproc, and ROS 2 SHM, delivered every frame in all three rounds. One-at-a-time median p50 on that row was 0.31 ms for inproc, 2.25 ms for IPC, 2.76 ms for SHM, and 3.49 ms for TCP. Loaded p50 / p99 in the fixed-rate window were 0.62 / 0.65 ms for inproc, 5.22 / 5.30 ms for IPC, 5.26 / 5.58 ms for TCP, and 13.27 / 13.97 ms for SHM. With one subscriber and 1080p frames, Robot Bus IPC and TCP are in the same range as SHM and have lower loaded latency. SHM's loaded latency is far above its own one-at-a-time latency; this run did not isolate why. SHM is faster on smaller frames: one-at-a-time p50 at 256 KiB is 0.18 ms for SHM, 0.35 ms for IPC, and 0.37 ms for TCP; at 640×480 it is 0.47–0.48 ms for SHM, 0.75 ms for IPC, and 0.80–0.82 ms for TCP. The 3 s window at 10 messages/s samples only about 2 loaded latencies per round, so that row's loaded p99 is effectively the sample maximum.
 
-UDP delivered both 256 KiB rates and 640×480 at 30 messages/s in all three rounds. On the first run, the larger frames did not arrive within 2 s during one-at-a-time sampling, so the rate trial was skipped. Those cells were rerun at the same fixed rate with one-at-a-time sampling turned off. The rerun lost a median 13.33% at 640×480 and 10 messages/s, 10.00% at 1080p and 10 messages/s (one round delivered nothing), and 3.33% at 1080p and 30 messages/s, where only one round passed. A dash in the one-at-a-time column means that cell has no complete serial sample. The kernel UDP socket buffer is 208 KiB, which is smaller than these frames, so fragments are dropped. The rerun logs are in `bench-results/20261120-2132-sensor-payload/udp-rate/`.
+Against the November 20 table, on the same host with the same container limits, ROS 2 SHM at 1080p and 30 messages/s is unchanged (one-at-a-time p50 2.72 → 2.76 ms). Robot Bus went from 23.2 → 3.49 ms for TCP, 25.2 → 2.25 ms for IPC, and 5.5 → 0.31 ms for inproc. Between the two runs Robot Bus moved from 2.4.0 to 3.3.0; the receive-buffer sharing, allocation, and executor changes in that span are covered by the QoS and copy retests on this page, and their individual contributions were not separated here. For multi-subscriber latency and CPU use, see [One-to-many fan-out](#one-to-many-fan-out).
 
-Logs are in `bench-results/20261120-2132-sensor-payload/`. To reproduce, build both Release binaries in the same container and run [run_sensor.sh](../../benches/topic_cdr_perf/run_sensor.sh). The defaults are the sizes and rates above, with queue depth 8. The 64 B runner and its Fast DDS profiles are unchanged.
+UDP delivered both 256 KiB rates in all three rounds. At 640×480, each rate had one round that did not pass (6.67% loss at 10 messages/s, 1.11% at 30 messages/s), giving 2/3. At 1080p on the first run, a message did not arrive within 2 s during one-at-a-time sampling, so the rate trial was skipped. Those two cells were rerun at the same fixed rate with one-at-a-time sampling turned off: the median loss was 6.67% at 10 messages/s and 3.33% at 30 messages/s (the worst round lost 35.56%), and no round passed in either. A dash in the one-at-a-time column means that cell has no one-at-a-time samples; the 1080p UDP loaded latencies come from only 1–5 samples in the rerun windows. The kernel UDP socket buffer is 208 KiB, which is smaller than these frames, so fragments are dropped. The rerun logs are in `bench-results/20261202-sensor-payload/udp-rate/`.
+
+Logs are in `bench-results/20261202-sensor-payload/`, including the environment, hashes of both binaries and the Fast DDS profiles, per-round raw logs, and `summary.md`. To reproduce, build both Release binaries in the same container, run [run_sensor.sh](../../benches/topic_cdr_perf/run_sensor.sh), and summarize with [summarize_sensor.py](../../benches/topic_cdr_perf/summarize_sensor.py). The defaults are the sizes and rates above, with queue depth 8. For the UDP rerun, set `ROS2_PERF_MSG_LATENCY_SAMPLES=0` on the ROS 2 program and keep the other variables as in the runner. The December 1 Robot Bus-only copy comparison (including `Vec` ownership transfer) is in `bench-results/20261201-zmq-copy/`. The 64 B runner and its Fast DDS profiles are unchanged.
 
 ### One-to-many fan-out
 
-On 2026-12-01, Robot Bus 3.3.0 and ROS 2 Humble were compared on an AMD EPYC 9554. One publisher sent pre-encoded CDR on one topic to 1, 2, 4, or 8 subscribers. The workloads were 64 B at 10,000 messages/s and 640×480 RGB (921,600 B/frame) at 10 or 30 frames/s. Each system ran in a single process with a separate node and callback executor thread for each subscriber. Robot Bus used a separate SUB socket per node and routed through its broker. ROS 2 used a dedicated Fast DDS SHM transport profile with intra-process delivery disabled. These results do not measure fan-out across processes or loaned-message zero-copy.
+On 2026-12-02, Robot Bus 3.3.0 (commit `a0876ca`) and ROS 2 Humble were rerun on an AMD EPYC 9554; the first run used commit `a0876ca`; a second run, after the I/O-thread change described below, is what the numbers on this page come from. One publisher sent pre-encoded CDR on one topic to 1, 2, 4, or 8 subscribers. The workloads were 64 B at 10,000 messages/s, 640×480 RGB (921,600 B/frame) at 10 or 30 frames/s, and one added set with 1080p RGB (6,220,800 B) at 30 frames/s. Each system ran in a single process with a separate node and callback executor thread for each subscriber. Robot Bus used a separate SUB socket per node and routed through its broker. For TCP and IPC, the publisher, every subscriber node, and the broker (started with `RobotBusBroker::start`) each had a ZeroMQ context of their own, as separate processes would; inproc requires one shared context. ROS 2 used a dedicated Fast DDS SHM transport profile with intra-process delivery disabled. These results do not measure fan-out across processes or loaned-message zero-copy.
 
 Both Release binaries ran sequentially in the same isolated container with CPUs 32–39, 8 GiB of memory, and 512 MiB of `/dev/shm`. Robot Bus ZeroMQ HWM and ROS 2 best-effort KeepLast depth were 2048 for small messages and 8 for images. Each cell covers three rounds: wait for a warmup message to reach every subscriber, send at a fixed rate for 3 seconds, then drain for 100 ms. Completion latency is measured from before publish to the last subscriber entering its callback for that sequence number. P50 and p99 use only sequences that arrived at every subscriber before the cutoff; the summary also reports the worst subscriber's delivery rate and the fraction that reached everyone. At 10 fps, each round has at most 30 frames, so p99 is the slowest frame in that round.
 
-**All 144 trials delivered every message to every subscriber.** The slowest subscriber received at least 9,998 messages/s inside each small-message window and approximately 10 or 30 frames/s in the respective image windows. These are fixed-load results, not maximum throughput. No UDP output was observed in the 36 SHM trials.
+**Every trial delivered every message to every subscriber**: 72 trials at 640×480 and below, plus 24 at 1080p, with no loss or duplicates. The slowest subscriber's in-window receive rate reached the target in all of them. These are fixed-load results, not maximum throughput. No UDP output was observed in any SHM trial.
 
 Median completion p50 across the three rounds, in order of **1 / 2 / 4 / 8 subscribers**:
 
-- **64 B at 10,000 messages/s (µs)**: ROS 2 SHM `23 / 26 / 33 / 58`; Robot Bus TCP `101 / 119 / 93 / 217`, IPC `103 / 118 / 90 / 112`, inproc `50 / 54 / 62 / 68`.
-- **640×480 RGB at 10 fps (ms)**: ROS 2 SHM `0.78 / 0.82 / 0.84 / 0.97`; Robot Bus TCP `1.46 / 1.95 / 2.94 / 4.90`, IPC `1.22 / 1.63 / 2.45 / 3.96`, inproc `0.41 / 0.43 / 0.48 / 0.49`.
-- **640×480 RGB at 30 fps (ms)**: ROS 2 SHM `0.75 / 0.75 / 0.80 / 0.91`; Robot Bus TCP `1.41 / 1.81 / 2.64 / 4.29`, IPC `1.25 / 1.65 / 2.34 / 3.66`, inproc `0.40 / 0.41 / 0.44 / 0.45`.
+- **64 B at 10,000 messages/s (µs)**: ROS 2 SHM `23 / 26 / 34 / 50`; Robot Bus TCP `123 / 114 / 96 / 91`, IPC `108 / 101 / 88 / 79`, inproc `49 / 54 / 61 / 63`.
+- **640×480 RGB at 10 fps (ms)**: ROS 2 SHM `0.76 / 0.83 / 0.82 / 1.04`; Robot Bus TCP `1.20 / 1.22 / 1.52 / 1.99`, IPC `1.09 / 1.11 / 1.26 / 1.60`, inproc `0.33 / 0.34 / 0.36 / 0.37`.
+- **640×480 RGB at 30 fps (ms)**: ROS 2 SHM `0.71 / 0.73 / 0.82 / 0.95`; Robot Bus TCP `1.09 / 1.13 / 1.47 / 1.86`, IPC `1.02 / 1.10 / 1.24 / 1.55`, inproc `0.31 / 0.31 / 0.32 / 0.33`.
+- **1080p RGB at 30 fps (ms)**: ROS 2 SHM `3.59 / 3.99 / 4.01 / 5.92`; Robot Bus TCP `4.66 / 5.14 / 5.10 / 9.14`, IPC `3.78 / 3.81 / 5.39 / 6.37`, inproc `0.61 / 0.63 / 0.63 / 0.62`.
 
-With **8 subscribers**, small-message TCP and IPC p50 were 3.7× and 1.9× the SHM p50. Their p99 values were 3.09 ms and 0.96 ms versus 0.070 ms for SHM. At both image rates, TCP p50 was about 5× SHM, IPC about 4×, and inproc about half. At 10 fps, completion p99 for TCP / IPC / inproc / SHM was 13.07 / 4.21 / 0.70 / 1.06 ms; at 30 fps it was 12.43 / 3.96 / 0.69 / 1.13 ms.
+With **8 subscribers**:
 
-Raw callback timestamps, execution logs, binary hashes, and the full results are in `bench-results/20261201-cdr-fanout/`. The `summary.csv` includes the three-round ranges and ratios to SHM for p50 and p99 at every setting.
+- **64 B**: TCP and IPC p50 were 1.8× and 1.6× the SHM p50. Their p99 values were 0.13 ms and 0.11 ms versus 0.07 ms for SHM.
+- **640×480**: TCP p50 was about 1.9–2.0× SHM, IPC about 1.5–1.6×, and inproc about 0.35×. At 10 fps, completion p99 for TCP / IPC / inproc / SHM was 2.74 / 2.33 / 0.43 / 1.07 ms; at 30 fps it was 2.51 / 2.16 / 0.39 / 1.23 ms.
+- **1080p**: TCP and IPC p50 were 1.5× and 1.1× SHM. Their p99 values were 13.88 ms and 9.75 ms versus 6.57 ms for SHM (2.1× and 1.5×). inproc was 0.62 ms, about 0.10× SHM.
 
-Build both Release binaries and source Humble and the benchmark overlay, then run [run_fanout.sh](../../benches/topic_cdr_perf/run_fanout.sh) and validate and export the results with [summarize_fanout.py](../../benches/topic_cdr_perf/summarize_fanout.py):
+As subscribers are added, SHM latency rises slowly. Robot Bus TCP and IPC still grow with the subscriber count, because the broker writes a separate copy to each subscriber's socket and a large frame costs one more kernel copy per subscriber, but the growth is much smaller than in the first run. At 1080p the odd pattern of that first run (one subscriber 14 ms, two subscribers 7–8 ms, four subscribers 15–20 ms) is gone: p50 now rises from 3.8 to 6.4 ms for IPC and from 4.7 to 9.1 ms for TCP, with two to three-fold lower p99.
+
+**What caused the first run's anomaly.** Two separate things, neither of them the allocator setting by itself:
+
+1. **Test layout.** The first run put the broker, the publisher, and every subscriber in one ZeroMQ context. That is not what separate processes look like, and it made glibc repeatedly trim and refault the per-frame 6 MB buffers of a non-main arena (`madvise(MADV_DONTNEED)` on every frame), which is why `GLIBC_TUNABLES` helped the single-subscriber cell. Giving each node its own context removed the pattern without any allocator setting. Single-run probes (8 CPUs, 1080p × 30 fps, one round each) over IPC went from 5.4 / 7.6 / 14.6 / 20.6 ms to 3.7 / 5.4 / 8.1 / 13.3 ms for 1 / 2 / 4 / 8 subscribers from this change alone.
+2. **One libzmq I/O thread.** A ZeroMQ context has one I/O thread by default, and every copy between a socket and the kernel runs on it. The broker therefore wrote a 6 MB frame to its subscribers strictly one after another. `RobotBusBroker::start` now gives its context up to 4 I/O threads (`ROBOT_BUS_IO_THREADS` overrides). With separate contexts in both cases, the same probes over IPC went from 13.3 to 6.9 ms at eight subscribers and from 8.1 to 5.6 ms at four, and did not change at one or two. TCP behaved the same way (15.1 → 8.2 ms at eight).
+
+Cost: the changed broker uses more CPU for small messages, partly because the nodes now also have their own I/O threads (see the CPU section). Small-message latency did not change. The earlier shared-context results are kept in `bench-results/20261202-cdr-fanout/` and `bench-results/20261202-cdr-fanout-1080p/` for comparison; the layout and the I/O-thread change were not run separately across the full matrix, only in the probes above.
+
+Raw callback timestamps, execution logs, binary hashes, and the full results are in `bench-results/20261202-cdr-fanout-separate/` (640×480 and below) and `bench-results/20261202-cdr-fanout-separate-1080p/` (1080p); these are the numbers above. Each `summary.csv` includes the three-round ranges, CPU, and ratios to SHM for every setting. The earlier shared-context run is in `bench-results/20261202-cdr-fanout/` and `bench-results/20261202-cdr-fanout-1080p/` (`malloc-diag/` holds the allocator diagnostic), and the first measurement from 2026-12-01 remains in `bench-results/20261201-cdr-fanout/` and `bench-results/20261201-cdr-fanout-cpu/`.
+
+Build both Release binaries and source Humble and the benchmark overlay, then run [run_fanout.sh](../../benches/topic_cdr_perf/run_fanout.sh) and validate and export the results with [summarize_fanout.py](../../benches/topic_cdr_perf/summarize_fanout.py). Prefix the runner command with `TOPIC_CDR_FANOUT_NODE_CONTEXTS=separate` for the layout above (omit it for the original one-context layout). For the 1080p set, also add `TOPIC_CDR_FANOUT_WORKLOADS='6220800:30'`:
 
 ```bash
 bash benches/topic_cdr_perf/run_fanout.sh \
@@ -166,19 +182,20 @@ python3 benches/topic_cdr_perf/summarize_fanout.py bench-results/replay-fanout
 
 #### CPU usage at matched load
 
-The same three workloads, CPU affinity, and process layout were rerun for three rounds with 1 and 8 subscribers. The Linux process CPU clock counts user and kernel CPU time across all threads, including the Robot Bus broker and ZeroMQ threads or the ROS 2 Fast DDS threads. Only the 3-second send window is counted, excluding connection setup, warm-up, drain, and reporting. **100% means one logical CPU was fully busy**; multi-threaded totals can exceed 100%. Divide by eight to express usage as a percentage of all eight assigned logical CPUs.
+CPU comes from the same trials as the latencies above: the same CPU affinity, process layout, and loads. The Linux process CPU clock counts user and kernel CPU time across all threads, including the Robot Bus broker and ZeroMQ threads or the ROS 2 Fast DDS threads. Only the 3-second send window is counted, excluding connection setup, warm-up, drain, and reporting. **100% means one logical CPU was fully busy**; multi-threaded totals can exceed 100%. Divide by eight to express usage as a percentage of all eight assigned logical CPUs.
 
 The publisher busy-waits to pace the 10,000 messages/s test. At the lower image rates, it sleeps first and spins briefly before each send. The CSV separates publisher-thread CPU from all other threads, but publisher-thread CPU still combines pacing and synchronous publishing. The process total is the measured cost of this benchmark, not an estimate of a production application's CPU budget.
 
-**All 72 trials delivered every message to every subscriber.** Median total process CPU across the three rounds, from **1 → 8 subscribers**:
+Median total process CPU across the three rounds, from **1 → 8 subscribers**:
 
-- **64 B at 10,000 messages/s**: ROS 2 SHM `130% → 287%`; Robot Bus TCP `220% → 336%`, IPC `222% → 364%`, inproc `166% → 372%`.
-- **640×480 RGB at 10 fps**: ROS 2 SHM `1.79% → 4.83%`; Robot Bus TCP `2.67% → 10.44%`, IPC `2.41% → 6.77%`, inproc `1.54% → 3.43%`.
-- **640×480 RGB at 30 fps**: ROS 2 SHM `4.88% → 12.15%`; Robot Bus TCP `6.86% → 22.33%`, IPC `6.37% → 17.68%`, inproc `3.79% → 8.77%`.
+- **64 B at 10,000 messages/s**: ROS 2 SHM `131% → 282%`; Robot Bus TCP `256% → 431%`, IPC `235% → 381%`, inproc `166% → 318%`.
+- **640×480 RGB at 10 fps**: ROS 2 SHM `1.8% → 4.5%`; Robot Bus TCP `2.9% → 8.8%`, IPC `2.8% → 8.1%`, inproc `1.7% → 3.6%`.
+- **640×480 RGB at 30 fps**: ROS 2 SHM `5.0% → 12.3%`; Robot Bus TCP `7.7% → 23.2%`, IPC `7.3% → 20.3%`, inproc `4.1% → 7.1%`.
+- **1080p RGB at 30 fps**: ROS 2 SHM `14% → 75%`; Robot Bus TCP `26% → 106%`, IPC `22% → 85%`, inproc `5.0% → 7.8%`.
 
-At eight subscribers, both small-message publisher threads were close to 100%, but Robot Bus TCP still used about 17% more total CPU than SHM. At 10/30 fps, TCP used 2.16×/1.84× the SHM total and IPC used 1.40×/1.46×. The same-process-only inproc path used about 0.7× the SHM total at both image rates.
+At eight subscribers, Robot Bus TCP and IPC used about 1.5× and 1.35× the SHM total CPU for small messages. At 640×480 and 10/30 fps, TCP used 1.93×/1.88× the SHM total and IPC used 1.77×/1.64×. At 1080p they used 1.40× and 1.13×. The same-process-only inproc path used about 0.6–0.8× the SHM total for 640×480, 0.10× at 1080p, and 1.12× for 64 B. Compared with the first run (shared context, one I/O thread), CPU rose for small messages (TCP 331% → 431%, IPC 360% → 381% at eight subscribers) and for 640×480, where the broker now spends more CPU copying in parallel, and fell at one subscriber of 1080p (51% → 22–26%) because the repeated page-fault pattern is gone. **The earlier statement that Robot Bus used less CPU than SHM at 1080p no longer holds**: with the lower latency it uses somewhat more (1.13–1.40×). Part of the small-message increase comes from each node now having its own ZeroMQ I/O thread, and that was not separated from the broker's threads. Read CPU together with the latency above rather than as a stand-alone measure of which side is cheaper.
 
-Raw CPU times, per-round logs, and `summary.csv` with ranges and ratios to SHM are in `bench-results/20261201-cdr-fanout-cpu/`. To reproduce, rebuild both Release binaries, prefix the runner command above with `TOPIC_CDR_FANOUT_COUNTS='1 8'`, and specify a new output directory.
+Raw CPU times and per-round logs are in the directories above. Reproduction is the same as for latency; no separate CPU batch is needed.
 
 ## Native API performance
 

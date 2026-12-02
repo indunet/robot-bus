@@ -10,6 +10,7 @@ use std::ptr::{self, NonNull};
 use std::sync::Arc;
 
 pub const DONTWAIT: c_int = 1;
+const ZMQ_IO_THREADS: c_int = 1;
 pub const POLLIN: c_short = 1;
 
 /// An error reported by the ZeroMQ transport.
@@ -63,12 +64,24 @@ struct RawContext(NonNull<c_void>);
 unsafe impl Send for RawContext {}
 unsafe impl Sync for RawContext {}
 
-impl Default for RawContext {
-    fn default() -> Self {
+impl RawContext {
+    fn new(io_threads: Option<usize>) -> Self {
         // SAFETY: There are no arguments. A successful call creates a context.
         let raw = NonNull::new(unsafe { ffi::zmq_ctx_new() })
             .unwrap_or_else(|| panic!("creating ZeroMQ context: {}", Error::last()));
+        if let Some(threads) = io_threads {
+            let threads = c_int::try_from(threads.max(1)).unwrap_or(c_int::MAX);
+            // SAFETY: raw is a live context and ZMQ_IO_THREADS takes an int.
+            let rc = unsafe { ffi::zmq_ctx_set(raw.as_ptr(), ZMQ_IO_THREADS, threads) };
+            assert!(rc == 0, "setting ZeroMQ I/O threads: {}", Error::last());
+        }
         Self(raw)
+    }
+}
+
+impl Default for RawContext {
+    fn default() -> Self {
+        Self::new(None)
     }
 }
 
@@ -87,6 +100,16 @@ impl Drop for RawContext {
 impl Context {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Create a context with `threads` ZeroMQ I/O threads (at least one).
+    ///
+    /// Every socket in a context shares its I/O threads, and each connection is
+    /// served by one of them. A single thread therefore serializes all copies
+    /// between sockets and the kernel, which matters for large messages sent to
+    /// several peers.
+    pub fn with_io_threads(threads: usize) -> Self {
+        Self(Arc::new(RawContext::new(Some(threads))))
     }
 
     pub fn socket(&self, kind: SocketType) -> Result<Socket> {
@@ -508,6 +531,32 @@ pub(crate) fn has_ipc() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn io_thread_count_is_applied_and_clamped_to_one() {
+        let io_threads = |context: &Context| {
+            // SAFETY: The context is live for the duration of the call.
+            unsafe { ffi::zmq_ctx_get(context.0.0.as_ptr(), ZMQ_IO_THREADS) }
+        };
+        assert_eq!(io_threads(&Context::new()), 1);
+        assert_eq!(io_threads(&Context::with_io_threads(3)), 3);
+        assert_eq!(io_threads(&Context::with_io_threads(0)), 1);
+    }
+
+    #[test]
+    fn context_with_extra_io_threads_moves_a_large_message_over_tcp() {
+        let context = Context::with_io_threads(4);
+        let server = context.socket(SocketType::PAIR).unwrap();
+        server.bind("tcp://127.0.0.1:*").unwrap();
+        let endpoint = server.get_last_endpoint().unwrap().unwrap();
+        let client = context.socket(SocketType::PAIR).unwrap();
+        client.connect(&endpoint).unwrap();
+        let payload: Vec<u8> = (0..2_000_000u32).map(|i| i as u8).collect();
+        client.send_multipart([b"t".as_slice(), payload.as_slice()], 0).unwrap();
+        server.set_rcvtimeo(5_000).unwrap();
+        let frames = server.recv_multipart(0).unwrap();
+        assert_eq!(frames, vec![b"t".to_vec(), payload]);
+    }
 
     #[test]
     fn linked_libzmq_version() {

@@ -120,6 +120,7 @@ WS clients use `robot_bus.Node.ws_at("remote", "http://10.0.0.2:15560")`. HTTPS 
 | Service/action timeout | Server process and `start()`/`spin()`, route names, available workers | Run standard examples first; inspect blocking business callbacks rather than retrying indefinitely |
 | No inproc messages | Same process and shared Context | Pair `Node.inproc_with_context` with `RobotBusBroker.start(context=ctx)` |
 | WS disconnect or unknown opcode 5 | Broker/SDK compatibility | Upgrade broker first; do not mix V2/V3; check proxy WebSocket upgrade |
+| Latency of large frames grows with the number of subscribers | Broker CPU, `ROBOT_BUS_IO_THREADS` | The broker defaults to up to 4 I/O threads; raise `ROBOT_BUS_IO_THREADS` (up to 64) for many subscribers of multi-MB frames. An embedded broker started with `start_with_context` needs `Context::with_io_threads` |
 | Slow subscriptions or drops | Pending/dropped counters and callback duration | Size queues for load; WS KeepLast controls server pending messages only, native HWM does not guarantee oldest-message replacement |
 | ROS bridge unavailable or fails to compile | Sourced environment, rclpy/rclcpp, Rust IDL/typesupport | Read [support status](support.md) and bridge troubleshooting; retain environment details and full errors |
 

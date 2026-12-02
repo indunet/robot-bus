@@ -277,13 +277,37 @@ pub struct RobotBusBroker {
     _ipc_dir: Option<tempfile::TempDir>,
 }
 
+/// Upper bound of the default number of I/O threads in a broker's private context.
+const DEFAULT_BROKER_IO_THREADS: usize = 4;
+const MAX_BROKER_IO_THREADS: usize = 64;
+
+/// I/O threads for the context [`RobotBusBroker::start`] creates.
+fn broker_io_threads() -> usize {
+    let cpus = thread::available_parallelism().map_or(1, |n| n.get());
+    io_threads_from(std::env::var("ROBOT_BUS_IO_THREADS").ok().as_deref(), cpus)
+}
+
+/// `value` is `ROBOT_BUS_IO_THREADS`. An unset, unparsable, or out-of-range value falls back
+/// to the default: one thread per CPU, at most four.
+fn io_threads_from(value: Option<&str>, cpus: usize) -> usize {
+    value
+        .and_then(|text| text.trim().parse::<usize>().ok())
+        .filter(|threads| (1..=MAX_BROKER_IO_THREADS).contains(threads))
+        .unwrap_or_else(|| cpus.clamp(1, DEFAULT_BROKER_IO_THREADS))
+}
+
 impl RobotBusBroker {
     /// Start message, service, and action buses (and gRPC / console when enabled) on background threads.
     ///
     /// Creates a private ZeroMQ context. For same-process `inproc://`, use
     /// [`start_with_context`](Self::start_with_context) and share that context with Nodes.
+    ///
+    /// The private context has up to four ZeroMQ I/O threads (fewer on machines with fewer
+    /// CPUs), so large messages sent to several subscribers are copied in parallel.
+    /// Set `ROBOT_BUS_IO_THREADS` (1–64) to override. With
+    /// [`start_with_context`](Self::start_with_context) the caller's context decides.
     pub fn start(config: RobotBusConfig) -> Result<Self> {
-        let context = BusContext::new();
+        let context = BusContext::with_io_threads(broker_io_threads());
         Self::start_with_context(&context, config)
     }
 
@@ -784,6 +808,25 @@ fn format_startup_banner(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn io_threads_default_follows_cpu_count_up_to_four() {
+        assert_eq!(io_threads_from(None, 1), 1);
+        assert_eq!(io_threads_from(None, 2), 2);
+        assert_eq!(io_threads_from(None, 4), 4);
+        assert_eq!(io_threads_from(None, 256), 4);
+        assert_eq!(io_threads_from(None, 0), 1);
+    }
+
+    #[test]
+    fn io_threads_env_overrides_within_range_only() {
+        assert_eq!(io_threads_from(Some("8"), 2), 8);
+        assert_eq!(io_threads_from(Some(" 1 "), 8), 1);
+        assert_eq!(io_threads_from(Some("64"), 8), 64);
+        for bad in ["0", "65", "-1", "many", ""] {
+            assert_eq!(io_threads_from(Some(bad), 8), 4, "{bad:?}");
+        }
+    }
+
     use super::*;
 
     fn sample_banner(ipc: bool) -> String {

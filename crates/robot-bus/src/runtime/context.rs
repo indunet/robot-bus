@@ -29,6 +29,17 @@ impl Context {
         }
     }
 
+    /// Create a context with `threads` ZeroMQ I/O threads (at least one).
+    ///
+    /// The default of one thread is enough for a process with a few connections.
+    /// A process that forwards large messages to several peers, such as a broker,
+    /// can use more so the copies run in parallel.
+    pub fn with_io_threads(threads: usize) -> Self {
+        Self {
+            inner: ZmqContext::with_io_threads(threads),
+        }
+    }
+
     /// Underlying ZeroMQ context (for creating sockets).
     pub(crate) fn zmq(&self) -> &ZmqContext {
         &self.inner

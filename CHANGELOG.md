@@ -4,6 +4,12 @@ This changelog records user-visible additions, changes, fixes, and breaking chan
 
 Record changes under the applicable version. Explain what changed, why it changed, and how to migrate when needed.
 
+## [3.3.1]
+
+### Changed
+
+- `RobotBusBroker::start` now creates its private ZeroMQ context with up to four I/O threads so it can send large frames to multiple subscribers in parallel. In an IPC probe at 1080p and 30 fps with eight subscribers, p50 delivery to all subscribers fell from 13.3 ms to 6.9 ms when switching from one to four I/O threads. The standalone broker used three more threads and nine more file descriptors. Set `ROBOT_BUS_IO_THREADS=1` to restore the previous default, or use `Context::with_io_threads(n)` to configure a context passed to `start_with_context`.
+
 ## [3.3.0]
 
 ### Added

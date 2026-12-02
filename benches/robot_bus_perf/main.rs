@@ -35,18 +35,48 @@ fn perf_only() -> String {
         .to_ascii_lowercase()
 }
 
+/// Diagnostic: `ROBOT_BUS_PERF_IO_THREADS` sets the I/O threads of the shared context the
+/// broker (and, unless separated, every node) runs in. The default is libzmq's one.
+fn perf_context() -> Context {
+    match std::env::var("ROBOT_BUS_PERF_IO_THREADS")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+    {
+        Some(threads) => Context::with_io_threads(threads),
+        None => Context::new(),
+    }
+}
+
 fn main() {
     let _guard = lock_broker();
     let only = perf_only();
     if only == "cdr-fanout" {
-        let ctx = Context::new();
-        let broker =
-            RobotBusBroker::start_with_context(&ctx, perf_broker_config()).expect("start broker");
+        // Diagnostics can narrow this to one path, e.g. `ROBOT_BUS_PERF_FANOUT_TRANSPORTS=tcp`.
+        let selected = std::env::var("ROBOT_BUS_PERF_FANOUT_TRANSPORTS").ok();
+        // `TOPIC_CDR_FANOUT_NODE_CONTEXTS=separate`: the publisher and every subscriber have a
+        // ZeroMQ context of their own, and tcp/ipc use a broker from `RobotBusBroker::start`
+        // (its private context and default I/O threads), as separate processes would. inproc
+        // needs one shared context, so it always runs shared.
+        let separate =
+            std::env::var("TOPIC_CDR_FANOUT_NODE_CONTEXTS").as_deref() == Ok("separate");
+        let ctx = perf_context();
         for transport in ["tcp", "ipc", "inproc"] {
+            if selected
+                .as_deref()
+                .is_some_and(|list| !list.split(',').any(|name| name.trim() == transport))
+            {
+                continue;
+            }
+            let broker = if separate && transport != "inproc" {
+                RobotBusBroker::start(perf_broker_config())
+            } else {
+                RobotBusBroker::start_with_context(&ctx, perf_broker_config())
+            }
+            .expect("start broker");
             let options = options_for(&broker, transport).expect("transport options");
             fanout::run(&ctx, transport, &options).expect("fan-out trial");
+            broker.stop().expect("stop broker");
         }
-        broker.stop().expect("stop broker");
         return;
     }
     let cdr = only == "cdr-topic";
@@ -74,7 +104,7 @@ fn main() {
 
     if run_local {
         println!("starting RobotBusBroker (bind_all + ws)…");
-        let ctx = Context::new();
+        let ctx = perf_context();
         let broker =
             RobotBusBroker::start_with_context(&ctx, perf_broker_config()).expect("start broker");
         thread::sleep(Duration::from_millis(300));

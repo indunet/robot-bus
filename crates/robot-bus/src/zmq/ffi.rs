@@ -42,6 +42,9 @@ unsafe extern "C" {
 
     pub(super) fn zmq_ctx_new() -> *mut c_void;
     pub(super) fn zmq_ctx_term(context: *mut c_void) -> c_int;
+    pub(super) fn zmq_ctx_set(context: *mut c_void, option: c_int, value: c_int) -> c_int;
+    #[cfg(test)]
+    pub(super) fn zmq_ctx_get(context: *mut c_void, option: c_int) -> c_int;
     pub(super) fn zmq_socket(context: *mut c_void, kind: c_int) -> *mut c_void;
     pub(super) fn zmq_close(socket: *mut c_void) -> c_int;
     pub(super) fn zmq_bind(socket: *mut c_void, endpoint: *const c_char) -> c_int;

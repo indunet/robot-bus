@@ -50,9 +50,20 @@ pub fn run(ctx: &Context, transport: &str, options: &NodeOptions) -> Result<()> 
     let origin = Instant::now();
     let now_ns = move || origin.elapsed().as_nanos() as u64;
 
+    // See `main.rs`: `separate` gives each subscriber and the publisher a context of its own.
+    let separate = std::env::var("TOPIC_CDR_FANOUT_NODE_CONTEXTS").as_deref() == Ok("separate")
+        && transport != "inproc";
     for id in 0..count {
-        let mut node =
-            Node::with_context_options(ctx, format!("fanout-{transport}-{id}"), options.clone());
+        let node_ctx = if separate {
+            Context::new()
+        } else {
+            ctx.clone()
+        };
+        let mut node = Node::with_context_options(
+            &node_ctx,
+            format!("fanout-{transport}-{id}"),
+            options.clone(),
+        );
         if !node.wait_for_broker(Some(Duration::from_secs(5))) {
             return Err("broker unavailable".into());
         }
@@ -98,7 +109,12 @@ pub fn run(ctx: &Context, transport: &str, options: &NodeOptions) -> Result<()> 
         readers.push(reader);
     }
     let xsub = nodes[0].options().message_xsub_endpoint()?;
-    let publisher = Publisher::with_shared_context(ctx, Some(&xsub), hwm)?;
+    let publisher_ctx = if separate {
+        Context::new()
+    } else {
+        ctx.clone()
+    };
+    let publisher = Publisher::with_shared_context(&publisher_ctx, Some(&xsub), hwm)?;
     let workers: Vec<_> = nodes
         .into_iter()
         .map(|mut node| thread::spawn(move || node.spin()))

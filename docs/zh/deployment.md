@@ -120,6 +120,7 @@ WS 客户端使用 `robot_bus.Node.ws_at("remote", "http://10.0.0.2:15560")`。H
 | Service/action 等待超时 | 服务端进程及 `start()`/`spin()`、路由名、是否已有 worker | 先跑仓库标准示例；再检查业务回调是否阻塞，避免直接无限重试 |
 | inproc 收不到消息 | 是否同一进程、同一 Context | 使用 `Node.inproc_with_context` 与 `RobotBusBroker.start(context=ctx)` |
 | WS 断连或 unknown opcode 5 | broker/SDK 版本是否匹配 | 先升级 broker；V2/V3 不可混用；检查代理 WebSocket upgrade |
+| 大帧延迟随订阅者数增长 | Broker 的 CPU、`ROBOT_BUS_IO_THREADS` | Broker 默认最多 4 个 I/O 线程；订阅者很多且帧为数 MB 时可调大 `ROBOT_BUS_IO_THREADS`（最大 64）。用 `start_with_context` 内嵌的 Broker 需要用 `Context::with_io_threads` 创建 Context |
 | 慢订阅、丢消息 | Topics 中待发送队列与 dropped，回调耗时 | 按负载调队列；原生 KeepLast 对待处理回调丢旧留新，传输 HWM 独立配置。控制台 dropped 统计 WS 服务端队列 |
 | ROS 桥不可用或编译失败 | source、rclpy/rclcpp、Rust IDL 与 typesupport | 查[支持状态](support.md)与[桥接常见问题](ros2-bridge.md#常见问题)，保留完整环境和错误 |
 

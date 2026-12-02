@@ -5,11 +5,11 @@ English | [中文](../zh/rust-api.md)
 `Cargo.toml`:
 
 ```toml
-robot-bus = "3.3.0"
+robot-bus = "3.3.1"
 # Local: robot-bus = { path = "../crates/robot-bus" }
 # One crate holds the SDK and the broker. The default `full` feature set turns on the broker,
 # WebSocket (client and server), embedded console, and tank demo.
-# Client-only programs can drop all of it: robot-bus = { version = "3.3.0", default-features = false }
+# Client-only programs can drop all of it: robot-bus = { version = "3.3.1", default-features = false }
 ```
 
 ## Broker startup
@@ -102,6 +102,8 @@ broker.stop()?;
 ```
 
 `RobotBusBroker::start(config)` still works (creates its own Context internally); cross-process tcp/ipc does not require sharing.
+
+**I/O threads:** libzmq copies every message between its sockets and the kernel on its I/O threads, and a context has one by default. `RobotBusBroker::start` therefore gives its private context up to 4 I/O threads (fewer on a machine with fewer CPUs), so the broker can write one large frame to several subscribers in parallel. Set `ROBOT_BUS_IO_THREADS` (1–64) to override; an invalid value falls back to the default. `start_with_context` uses the context you pass, which has one I/O thread unless you create it with `Context::with_io_threads(n)`. Nodes and publishers need no setting for ordinary traffic.
 
 For [broker federation](architecture.md#broker-federation), start the target broker, then give the joining broker `--peer HOST:PORT` using the target’s HTTP API port. A target that advertises `federation: ["join"]` accepts a one-sided join for bidirectional topic, service, and action traffic. Across hosts, use TCP. On one host, `--peer ipc+HOST:PORT` discovers through HTTP and joins through the target’s `ipc://` sockets.
 
