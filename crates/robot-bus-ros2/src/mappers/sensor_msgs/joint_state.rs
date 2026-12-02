@@ -18,9 +18,7 @@ pub(crate) fn joint_state_to_ros(
     bus: robot_bus::sensor_msgs::msg::v1::JointState,
 ) -> ros_env::sensor_msgs::msg::JointState {
     ros_env::sensor_msgs::msg::JointState {
-        header: crate::mappers::std_msgs::header::header_to_ros(
-            bus.header.unwrap_or_default(),
-        ),
+        header: crate::mappers::std_msgs::header::header_to_ros(bus.header.unwrap_or_default()),
         name: crate::mappers::convert::ros_string_seq(bus.name),
         position: crate::mappers::convert::FromF64Seq::from_f64_seq(bus.position),
         velocity: crate::mappers::convert::FromF64Seq::from_f64_seq(bus.velocity),

@@ -42,6 +42,7 @@ uuid = { version = "1", features = ["v4"] }
 # Bridge tests host an in-process broker.
 robot-bus = { path = "../robot-bus", version = "=3.3.2", features = ["ws", "console-api"] }
 libc = "0.2"
+serde_yaml = "0.9"  # cross-language conformance scenarios
 
 [[test]]
 name = "ros2_bridge"

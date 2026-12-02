@@ -4,6 +4,28 @@ This changelog records user-visible additions, changes, fixes, and breaking chan
 
 Record changes under the applicable version. Explain what changed, why it changed, and how to migrate when needed.
 
+## [Unreleased]
+
+### Breaking
+
+- ROS 2 bridge (Rust, Python, C++): `TopicQos` is split into `RosQos` (ROS endpoints) and `BusQos` (bus endpoints, depth only). `.add()` no longer fails; `build()` validates every route and reports all problems together, including duplicate routes, a topic bridged in both directions, and a service or action served twice.
+- Bridge service and action mappers are protobuf-typed: the bridge owns the byte encoding. Rust `TypedServiceMapper` / `TypedActionMapper` gain `BusReq` / `BusResp` and `BusGoal` / `BusFeedback` / `BusResultMsg`, Python mappers subclass `ServiceMapper` / `ActionMapper`, C++ mappers declare `using BusReq = ...`. The string-dispatching default `attach`, `lookup_topic_mapper*`, `dynamic_rpc`, `typed_rpc`, `spin`, `RefTopicMapper` and the Rust `DropStats` type are removed. `drop_stats()` sums per-route health.
+- A ROS service call whose bus call fails sends no reply unless the mapper provides `error_response`, so the client times out instead of reading a default-valued response.
+- Python `Ros2Bridge.__del__` is removed; use `with`, `shutdown()` or `run()`. Rust `bus_discover` takes `DiscoverOpts` and runs in `build()`.
+- C++ `FibonacciActionMapper` and the `example_interfaces` dependency are behind the CMake option `ROBOT_BUS_ROS2_DEMO` (default `ON`).
+- Migration: see [ROS 2 bridge migration](docs/en/ros2-bridge-migration.md).
+
+### Added
+
+- `.concurrency(n)` on bridged services and actions, with a bus client pool per route. Rust and C++ `run()`. `RosContextPolicy` in all three languages. Python `.topic()` route builder.
+- Cross-language conformance scenarios and generated shared constants in `tests/ros2_bridge_conformance` (`just test-ros2-conformance`, `just gen-ros2-constants`).
+
+### Fixed
+
+- A bus array with the wrong length for a fixed-size ROS array is an error instead of being padded or truncated.
+- The bridge no longer spins when the bus has nothing registered, a lazy bridge falls back to eager subscriptions without a console, and the Rust deadline wait blocks instead of polling.
+- `bridge_id` is a hyphenated UUID v4 in Rust, Python and C++.
+
 ## [3.3.2]
 
 ### Changed

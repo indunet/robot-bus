@@ -27,6 +27,7 @@ def uuid_to_ros(bus):
     from unique_identifier_msgs.msg import UUID as RosMsg
 
     out = RosMsg()
+    _convert.check_len("unique_identifier_msgs/UUID.uuid", len(bus.uuid), 16)
     out.uuid = bytes(bus.uuid)
     return out
 

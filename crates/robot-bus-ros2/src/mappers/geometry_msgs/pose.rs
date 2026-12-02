@@ -6,13 +6,11 @@ pub(crate) fn pose_to_bus(
     msg: ros_env::geometry_msgs::msg::Pose,
 ) -> robot_bus::geometry_msgs::msg::v1::Pose {
     robot_bus::geometry_msgs::msg::v1::Pose {
-        position: Some(
-            crate::mappers::geometry_msgs::point::point_to_bus(msg.position),
-        ),
+        position: Some(crate::mappers::geometry_msgs::point::point_to_bus(
+            msg.position,
+        )),
         orientation: Some(
-            crate::mappers::geometry_msgs::quaternion::quaternion_to_bus(
-                msg.orientation,
-            ),
+            crate::mappers::geometry_msgs::quaternion::quaternion_to_bus(msg.orientation),
         ),
     }
 }

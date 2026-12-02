@@ -19,7 +19,14 @@ class Ros2Bridge {
   Ros2Bridge(Ros2Bridge &&) noexcept;
   Ros2Bridge &operator=(Ros2Bridge &&) noexcept;
 
+  /// Spin until `stop()` is called or an error is thrown.
   void spin();
+  /// Spin until SIGINT / SIGTERM, ROS shutdown, `stop()` or an error; then return so the
+  /// destructor can release everything.
+  void run();
+  /// Make `spin()` / `run()` return (thread-safe).
+  void stop();
+  /// Wait up to `timeout_secs` for bridge work. Negative means one short slice.
   void spin_once(double timeout_secs = 0.01);
   /// True when this bridge currently holds a ROS subscription for `bus_topic`.
   bool has_ros_subscription(const std::string &bus_topic) const;

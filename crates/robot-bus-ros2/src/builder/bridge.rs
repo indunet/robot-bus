@@ -1,18 +1,22 @@
 use std::any::Any;
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use robot_bus::errors::{BusError, Result};
+use crate::drop_stats::DropStatsSnapshot;
 use crate::lazy_subscribe::{CONSOLE_DETECT_TIMEOUT, should_enable_ros_subscription};
-use crate::drop_stats::{DropStats, DropStatsSnapshot};
 use crate::observe::{self, ConsoleRoute, IDLE_GRACE, SNAPSHOT_INTERVAL};
+use robot_bus::errors::{BusError, Result};
 use robot_bus::runtime::{Node, TopicPublisherRaw};
 
 use super::specs::DemandEvent;
 use super::wire::create_ros2_to_bus_sub;
+
+/// Longest single wait inside [`Ros2Bridge::spin_once`] before housekeeping runs again.
+const SPIN_SLICE: Duration = Duration::from_millis(10);
 
 /// In-process dual-stack bridge (ROS 2 + robot-bus).
 pub struct Ros2Bridge {
@@ -35,7 +39,6 @@ pub struct Ros2Bridge {
     pub(super) _ros_entities: Vec<Box<dyn Any + Send + Sync>>,
     pub(super) ros_commands: Arc<rclrs::ExecutorCommands>,
     pub(super) _ros_spin: Option<JoinHandle<()>>,
-    pub(super) drop_stats: Arc<DropStats>,
     pub(super) bridge_id: String,
     pub(super) bridge_name: String,
     pub(super) console_routes: Vec<ConsoleRoute>,
@@ -43,6 +46,7 @@ pub struct Ros2Bridge {
     pub(super) events_pub: TopicPublisherRaw,
     pub(super) last_snapshot_at: Option<Instant>,
     pub(super) event_seq: u64,
+    pub(super) stop: Arc<AtomicBool>,
 }
 
 impl Drop for Ros2Bridge {
@@ -70,37 +74,74 @@ impl Ros2Bridge {
 
     /// Cumulative topic samples dropped on convert / decode / publish.
     pub fn drop_stats(&self) -> DropStatsSnapshot {
-        self.drop_stats.snapshot()
+        DropStatsSnapshot::sum(
+            self.console_routes
+                .iter()
+                .filter(|r| r.kind == "topic")
+                .map(|r| r.health.as_ref()),
+        )
     }
 
+    /// Handle that makes [`Self::spin`] / [`Self::run`] return when set to `true`.
+    pub fn stop_handle(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.stop)
+    }
+
+    /// Spin until an error occurs or [`Self::stop_handle`] is set.
     pub fn spin(&mut self) -> Result<()> {
-        loop {
+        while !self.stop.load(Ordering::Acquire) {
             self.spin_once_inner(None)?;
         }
+        Ok(())
     }
 
+    /// Spin until SIGINT / SIGTERM, an error, or [`Self::stop_handle`]; resources are
+    /// released when the bridge is dropped.
+    pub fn run(&mut self) -> Result<()> {
+        robot_bus::shutdown::install(Arc::clone(&self.stop));
+        self.spin()
+    }
+
+    /// Wait up to `timeout` for bridge work (or the deadline), then return.
+    /// Internal housekeeping (lazy routes, console snapshots, idle events) runs on
+    /// every [`SPIN_SLICE`] so it stays timely however large `timeout` is.
     pub fn spin_once(&mut self, timeout: Duration) -> Result<()> {
         self.spin_once_inner(Some(timeout))
     }
 
     fn spin_once_inner(&mut self, timeout: Option<Duration>) -> Result<()> {
-        self.check_executor()?;
-        let _ = self.rpc_node.spin_once(Some(Duration::ZERO));
-        let timeout = Some(
-            timeout
-                .unwrap_or(Duration::from_millis(10))
-                .min(Duration::from_millis(10)),
-        );
+        let deadline = timeout.map(|t| Instant::now() + t);
         // ROS executor runs on a background thread so Bus→ROS service/action handlers
         // can wait on client Promises without nested-spin deadlocks.
         if self.first_spin_at.is_none() {
             self.first_spin_at = Some(Instant::now());
         }
-        let spin_result = match self.bus_node.spin_once(timeout) {
-            Err(BusError::Protocol(msg)) if msg.contains("nothing registered") => Ok(()),
-            other => other.map(|_| ()),
-        };
-        self.check_executor()?;
+        loop {
+            self.check_executor()?;
+            let _ = self.rpc_node.spin_once(Some(Duration::ZERO));
+            let slice = deadline
+                .map_or(SPIN_SLICE, |d| d.saturating_duration_since(Instant::now()))
+                .min(SPIN_SLICE);
+            let worked = match self.bus_node.spin_once(Some(slice)) {
+                Ok(worked) => Ok(worked),
+                // Publish-only bus node (e.g. ROS→bus routes only): nothing to poll, so
+                // wait out the slice instead of returning immediately and spinning hot.
+                Err(BusError::NothingRegistered) => {
+                    thread::sleep(slice);
+                    Ok(false)
+                }
+                Err(err) => Err(err),
+            };
+            self.check_executor()?;
+            self.housekeeping();
+            if matches!(worked, Ok(false)) && deadline.is_some_and(|d| Instant::now() < d) {
+                continue;
+            }
+            return worked.map(|_| ());
+        }
+    }
+
+    fn housekeeping(&mut self) {
         self.drain_demand();
         if self.console_live.is_none() {
             if let Some(started) = self.first_spin_at {
@@ -111,7 +152,6 @@ impl Ros2Bridge {
             }
         }
         self.publish_observe();
-        spin_result
     }
 
     fn check_executor(&self) -> Result<()> {
@@ -230,7 +270,6 @@ impl Ros2Bridge {
                 &route.mapper,
                 &route.ros_topic,
                 route.ros_qos,
-                Arc::clone(&self.drop_stats),
                 Arc::clone(&route.health),
             ) {
                 Ok(sub) => route.sub = Some(sub),

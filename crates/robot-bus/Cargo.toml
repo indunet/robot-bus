@@ -131,6 +131,10 @@ path = "tests/console/main.rs"
 required-features = ["console-api"]
 
 [[test]]
+name = "ros2_conformance"
+path = "tests/ros2_conformance.rs"
+
+[[test]]
 name = "ws_reliability"
 path = "tests/ws_reliability.rs"
 required-features = ["ws", "console-api"]

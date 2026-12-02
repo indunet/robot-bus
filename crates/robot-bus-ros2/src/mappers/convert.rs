@@ -1,5 +1,31 @@
 //! Field conversions between typed ROS IDL structs and bus protobuf messages.
 
+/// Reject a bus payload whose repeated field cannot fill a fixed-size ROS array.
+///
+/// ROS `T[N]` fields have no way to carry a different length. Silently padding or
+/// truncating (e.g. a 6-element covariance becoming 36 numbers with the tail zeroed)
+/// produces valid-looking but wrong messages, so mappers call this before converting.
+pub fn check_len(field: &str, actual: usize, expected: usize) -> robot_bus::errors::Result<()> {
+    if actual == expected {
+        Ok(())
+    } else {
+        Err(robot_bus::errors::BusError::Protocol(format!(
+            "{field}: expected exactly {expected} elements, got {actual}"
+        )))
+    }
+}
+
+/// Like [`check_len`] for bounded ROS sequences (`T[<=N]`).
+pub fn check_max_len(field: &str, actual: usize, max: usize) -> robot_bus::errors::Result<()> {
+    if actual <= max {
+        Ok(())
+    } else {
+        Err(robot_bus::errors::BusError::Protocol(format!(
+            "{field}: expected at most {max} elements, got {actual}"
+        )))
+    }
+}
+
 pub fn from_ros_string(s: impl ToString) -> String {
     s.to_string()
 }
@@ -245,6 +271,21 @@ mod tests {
         let bytes = i8_seq_to_bytes(src.clone());
         assert_eq!(bytes, vec![0, 1, 255, 100, 128, 127]);
         assert_eq!(bytes_to_i8_seq(bytes), src);
+    }
+
+    #[test]
+    fn fixed_length_is_enforced() {
+        assert!(check_len("m.f", 9, 9).is_ok());
+        let err = check_len("m.f", 6, 9).unwrap_err().to_string();
+        assert!(err.contains("m.f") && err.contains("exactly 9") && err.contains("got 6"));
+        assert!(check_len("m.f", 0, 9).is_err());
+    }
+
+    #[test]
+    fn bounded_length_is_enforced() {
+        assert!(check_max_len("m.f", 0, 3).is_ok());
+        assert!(check_max_len("m.f", 3, 3).is_ok());
+        assert!(check_max_len("m.f", 4, 3).is_err());
     }
 
     #[test]

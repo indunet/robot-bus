@@ -6,9 +6,9 @@ pub(crate) fn polygon_instance_to_bus(
     msg: ros_env::geometry_msgs::msg::PolygonInstance,
 ) -> robot_bus::geometry_msgs::msg::v1::PolygonInstance {
     robot_bus::geometry_msgs::msg::v1::PolygonInstance {
-        polygon: Some(
-            crate::mappers::geometry_msgs::polygon::polygon_to_bus(msg.polygon),
-        ),
+        polygon: Some(crate::mappers::geometry_msgs::polygon::polygon_to_bus(
+            msg.polygon,
+        )),
         id: msg.id,
     }
 }

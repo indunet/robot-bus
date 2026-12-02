@@ -434,7 +434,8 @@ import robot_bus
 from robot_bus.ros2_bridge import (
     Ros2Bridge,
     StdMsgsStringMapper,
-    TopicQos,
+    BusQos,
+    RosQos,
     TriggerServiceMapper,
 )
 
@@ -443,13 +444,13 @@ assert robot_bus.ros2_available()
 bridge = (
     Ros2Bridge.new("ros_bridge")
     .bus_tcp("localhost")
-    .from_ros("/chatter", TopicQos.default())
-    .to_bus("/chatter", TopicQos.bus())
+    .from_ros("/chatter", RosQos.default())
+    .to_bus("/chatter", BusQos.stream())
     .mapper(StdMsgsStringMapper())
     .add()
     .service()
-    .from_ros("/reset", TopicQos.default())
-    .to_bus("/reset", TopicQos.bus())
+    .from_ros("/reset", RosQos.default())
+    .to_bus("/reset", BusQos.stream())
     .mapper(TriggerServiceMapper())
     .add()
     .build()

@@ -1,4 +1,4 @@
-"""Per-bridge drop counters and per-route health for ROS↔bus topic wire."""
+"""Per-route health counters for the ROS↔bus topic wire (bridge totals are derived)."""
 
 from __future__ import annotations
 
@@ -6,6 +6,8 @@ import logging
 import threading
 import time
 from typing import Any, Callable, Optional
+
+from .constants import IDLE_GRACE_S, SNAPSHOT_INTERVAL_S  # noqa: F401
 
 LOG = logging.getLogger("robot_bus.ros2_bridge")
 
@@ -15,28 +17,20 @@ except ImportError:  # pragma: no cover - protobuf always present in this packag
     ProtobufDecodeError = ()  # type: ignore[misc, assignment]
 
 WARN_INTERVAL_S = 1.0
-IDLE_GRACE_S = 15.0
-SNAPSHOT_INTERVAL_S = 1.0
 
 
 def unix_ms() -> int:
     return int(time.time() * 1000)
 
 
-class DropStats:
-    __slots__ = ("convert_fail", "decode_fail", "publish_fail")
-
-    def __init__(self) -> None:
-        self.convert_fail = 0
-        self.decode_fail = 0
-        self.publish_fail = 0
-
-    def snapshot(self) -> dict[str, int]:
-        return {
-            "convert_fail": self.convert_fail,
-            "decode_fail": self.decode_fail,
-            "publish_fail": self.publish_fail,
-        }
+def sum_drops(routes: Any) -> dict[str, int]:
+    """Bridge-wide topic drops, summed from per-route health (single source of truth)."""
+    total = {"convert_fail": 0, "decode_fail": 0, "publish_fail": 0}
+    for health in routes:
+        total["convert_fail"] += health.convert_fail
+        total["decode_fail"] += health.decode_fail
+        total["publish_fail"] += health.publish_fail
+    return total
 
 
 class RouteHealth:
@@ -134,7 +128,6 @@ class RouteHealth:
 
 
 def forward_ros_to_bus(
-    stats: DropStats,
     topic: str,
     convert: Callable[[Any], bytes],
     publish: Callable[[bytes], Any],
@@ -146,7 +139,6 @@ def forward_ros_to_bus(
     try:
         payload = convert(msg)
     except Exception as err:  # noqa: BLE001
-        stats.convert_fail += 1
         if health is not None:
             health.record_convert_fail()
         if health is None or health.should_log_warn():
@@ -155,7 +147,6 @@ def forward_ros_to_bus(
     try:
         publish(payload)
     except Exception as err:  # noqa: BLE001
-        stats.publish_fail += 1
         if health is not None:
             health.record_publish_fail()
         if health is None or health.should_log_warn():
@@ -166,7 +157,6 @@ def forward_ros_to_bus(
 
 
 def forward_bus_to_ros(
-    stats: DropStats,
     topic: str,
     convert: Callable[[bytes], Any],
     publish: Callable[[Any], Any],
@@ -179,13 +169,11 @@ def forward_bus_to_ros(
         ros_msg = convert(payload)
     except Exception as err:  # noqa: BLE001
         if ProtobufDecodeError and isinstance(err, ProtobufDecodeError):
-            stats.decode_fail += 1
             if health is not None:
                 health.record_decode_fail()
             if health is None or health.should_log_warn():
                 LOG.warning("bus→ros %s decode: %s", topic, err)
         else:
-            stats.convert_fail += 1
             if health is not None:
                 health.record_convert_fail()
             if health is None or health.should_log_warn():
@@ -194,7 +182,6 @@ def forward_bus_to_ros(
     try:
         publish(ros_msg)
     except Exception as err:  # noqa: BLE001
-        stats.publish_fail += 1
         if health is not None:
             health.record_publish_fail()
         if health is None or health.should_log_warn():

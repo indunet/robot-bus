@@ -27,6 +27,7 @@ inline ::geometry_msgs::msg::v1::PoseWithCovariance pose_with_covariance_to_bus(
 inline ::geometry_msgs::msg::PoseWithCovariance pose_with_covariance_to_ros(const ::geometry_msgs::msg::v1::PoseWithCovariance &bus) {
   ::geometry_msgs::msg::PoseWithCovariance out;
   out.pose = ::robot_bus::ros2_bridge_mappers::geometry_msgs::pose_to_ros(bus.pose());
+  ::robot_bus::ros2_bridge_mappers::check_len("geometry_msgs/PoseWithCovariance.covariance", static_cast<std::size_t>(bus.covariance().size()), 36);
   ::robot_bus::ros2_bridge_mappers::copy_seq(out.covariance, bus.covariance());
   return out;
 }

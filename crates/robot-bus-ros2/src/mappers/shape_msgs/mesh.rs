@@ -2,7 +2,9 @@
 
 use crate::mapper::TypedTopicMapper;
 
-pub(crate) fn mesh_to_bus(msg: ros_env::shape_msgs::msg::Mesh) -> robot_bus::shape_msgs::msg::v1::Mesh {
+pub(crate) fn mesh_to_bus(
+    msg: ros_env::shape_msgs::msg::Mesh,
+) -> robot_bus::shape_msgs::msg::v1::Mesh {
     robot_bus::shape_msgs::msg::v1::Mesh {
         triangles: msg
             .triangles
@@ -17,7 +19,19 @@ pub(crate) fn mesh_to_bus(msg: ros_env::shape_msgs::msg::Mesh) -> robot_bus::sha
     }
 }
 
-pub(crate) fn mesh_to_ros(bus: robot_bus::shape_msgs::msg::v1::Mesh) -> ros_env::shape_msgs::msg::Mesh {
+/// Rejects payloads that do not fit this message's fixed-size ROS arrays.
+pub(crate) fn mesh_check(
+    bus: &robot_bus::shape_msgs::msg::v1::Mesh,
+) -> robot_bus::errors::Result<()> {
+    for item in &bus.triangles {
+        crate::mappers::shape_msgs::mesh_triangle::mesh_triangle_check(item)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn mesh_to_ros(
+    bus: robot_bus::shape_msgs::msg::v1::Mesh,
+) -> ros_env::shape_msgs::msg::Mesh {
     ros_env::shape_msgs::msg::Mesh {
         triangles: bus
             .triangles
@@ -44,6 +58,7 @@ impl TypedTopicMapper for ShapeMsgsMeshMapper {
     }
 
     fn bus_to_ros(&self, msg: Self::Bus) -> robot_bus::errors::Result<Self::Ros> {
+        mesh_check(&msg)?;
         Ok(mesh_to_ros(msg))
     }
 }

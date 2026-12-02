@@ -5,6 +5,18 @@ from __future__ import annotations
 import array
 
 
+def check_len(field: str, actual: int, expected: int) -> None:
+    """Reject a payload that cannot fill a fixed-size ROS array (`T[N]`)."""
+    if actual != expected:
+        raise ValueError(f"{field}: expected exactly {expected} elements, got {actual}")
+
+
+def check_max_len(field: str, actual: int, max_len: int) -> None:
+    """Reject a payload that exceeds a bounded ROS sequence (`T[<=N]`)."""
+    if actual > max_len:
+        raise ValueError(f"{field}: expected at most {max_len} elements, got {actual}")
+
+
 def i8_seq_to_bytes(data) -> bytes:
     """Bulk `int8[]` → proto `bytes` (no per-cell Python ints)."""
     if isinstance(data, (bytes, bytearray, memoryview)):

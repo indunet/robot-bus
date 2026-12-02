@@ -30,6 +30,7 @@ def accel_with_covariance_to_ros(bus):
 
     out = RosMsg()
     out.accel = accel_to_ros(bus.accel)
+    _convert.check_len("geometry_msgs/AccelWithCovariance.covariance", len(bus.covariance), 36)
     out.covariance = list(bus.covariance)
     return out
 

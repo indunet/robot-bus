@@ -23,11 +23,9 @@ pub fn should_enable_ros_subscription(
 }
 
 /// How long a lazy bridge waits for `/robot_bus/topics` or `/robot_bus/topic_demand`
-/// before treating the broker as `--no-console` and falling back to eager.
-///
-/// Longer than the console's 1 Hz snapshot so a live console is not mistaken
-/// for `--no-console` during startup.
-pub const CONSOLE_DETECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+/// before treating the broker as `--no-console` (longer than the console's 1 Hz
+/// snapshot so a live console is not mistaken for it during startup).
+pub use crate::constants::CONSOLE_DETECT_TIMEOUT;
 
 #[cfg(test)]
 mod tests {

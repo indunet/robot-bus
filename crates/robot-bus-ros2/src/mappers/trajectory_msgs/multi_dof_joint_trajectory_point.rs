@@ -22,9 +22,7 @@ pub(crate) fn multi_dof_joint_trajectory_point_to_bus(
             .map(crate::mappers::geometry_msgs::twist::twist_to_bus)
             .collect(),
         time_from_start: Some(
-            crate::mappers::builtin_interfaces::duration::duration_to_bus(
-                msg.time_from_start,
-            ),
+            crate::mappers::builtin_interfaces::duration::duration_to_bus(msg.time_from_start),
         ),
     }
 }

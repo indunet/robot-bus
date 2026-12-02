@@ -6,12 +6,15 @@ from typing import Any
 
 from .config import (
     ACTION_CALL_TIMEOUT,
+    ACTION_CONCURRENCY,
     SERVICE_CALL_TIMEOUT,
+    SERVICE_CONCURRENCY,
     Direction,
     Ros2BridgeBuilder,
-    TopicQos,
-    _require_bus_best_effort,
-    _require_topic_qos,
+    BusQos,
+    RosQos,
+    _require_bus_qos,
+    _require_ros_qos,
 )
 from ..registry import resolve_mapper
 
@@ -19,24 +22,22 @@ class Service:
     def __init__(self, parent: Ros2BridgeBuilder) -> None:
         self._parent = parent
 
-    def from_ros(self, ros_service: str, ros_qos: TopicQos) -> "ServiceFromRos":
-        return ServiceFromRos(self._parent, ros_service, _require_topic_qos(ros_qos, "from_ros"))
+    def from_ros(self, ros_service: str, ros_qos: RosQos) -> "ServiceFromRos":
+        return ServiceFromRos(self._parent, ros_service, _require_ros_qos(ros_qos, "from_ros"))
 
-    def from_bus(self, bus_service: str, bus_qos: TopicQos) -> "ServiceFromBus":
-        qos = _require_topic_qos(bus_qos, "from_bus")
-        _require_bus_best_effort(qos)
+    def from_bus(self, bus_service: str, bus_qos: BusQos) -> "ServiceFromBus":
+        qos = _require_bus_qos(bus_qos, "from_bus")
         return ServiceFromBus(self._parent, bus_service, qos)
 
 
 class ServiceFromRos:
-    def __init__(self, parent: Ros2BridgeBuilder, ros_service: str, ros_qos: TopicQos) -> None:
+    def __init__(self, parent: Ros2BridgeBuilder, ros_service: str, ros_qos: RosQos) -> None:
         self._parent = parent
         self._ros_service = ros_service
         self._ros_qos = ros_qos
 
-    def to_bus(self, bus_service: str, bus_qos: TopicQos) -> "ServicePair":
-        qos = _require_topic_qos(bus_qos, "to_bus")
-        _require_bus_best_effort(qos)
+    def to_bus(self, bus_service: str, bus_qos: BusQos) -> "ServicePair":
+        qos = _require_bus_qos(bus_qos, "to_bus")
         return ServicePair(
             self._parent,
             self._ros_service,
@@ -48,17 +49,17 @@ class ServiceFromRos:
 
 
 class ServiceFromBus:
-    def __init__(self, parent: Ros2BridgeBuilder, bus_service: str, bus_qos: TopicQos) -> None:
+    def __init__(self, parent: Ros2BridgeBuilder, bus_service: str, bus_qos: BusQos) -> None:
         self._parent = parent
         self._bus_service = bus_service
         self._bus_qos = bus_qos
 
-    def to_ros(self, ros_service: str, ros_qos: TopicQos) -> "ServicePair":
+    def to_ros(self, ros_service: str, ros_qos: RosQos) -> "ServicePair":
         return ServicePair(
             self._parent,
             ros_service,
             self._bus_service,
-            _require_topic_qos(ros_qos, "to_ros"),
+            _require_ros_qos(ros_qos, "to_ros"),
             self._bus_qos,
             Direction.BusToRos2,
         )
@@ -70,8 +71,8 @@ class ServicePair:
         parent: Ros2BridgeBuilder,
         ros_service: str,
         bus_service: str,
-        ros_qos: TopicQos,
-        bus_qos: TopicQos,
+        ros_qos: RosQos,
+        bus_qos: BusQos,
         direction: Direction,
     ) -> None:
         self._parent = parent
@@ -102,8 +103,8 @@ class ServiceReady:
         bus_service: str,
         mapper: Any,
         direction: Direction,
-        ros_qos: TopicQos,
-        bus_qos: TopicQos,
+        ros_qos: RosQos,
+        bus_qos: BusQos,
     ) -> None:
         self._parent = parent
         self._ros_service = ros_service
@@ -113,9 +114,15 @@ class ServiceReady:
         self._ros_qos = ros_qos
         self._bus_qos = bus_qos
         self._timeout = SERVICE_CALL_TIMEOUT
+        self._concurrency = SERVICE_CONCURRENCY
 
     def timeout(self, timeout_secs: float) -> "ServiceReady":
         self._timeout = timeout_secs
+        return self
+
+    def concurrency(self, n: int) -> "ServiceReady":
+        """Calls bridged in parallel on this route (each slot owns a bus client)."""
+        self._concurrency = max(1, int(n))
         return self
 
     def add(self) -> Ros2BridgeBuilder:
@@ -126,6 +133,7 @@ class ServiceReady:
                 "mapper": self._mapper,
                 "direction": self._direction,
                 "timeout": self._timeout,
+                "concurrency": self._concurrency,
                 "ros_qos": self._ros_qos,
                 "bus_qos": self._bus_qos,
             }
@@ -137,24 +145,22 @@ class Action:
     def __init__(self, parent: Ros2BridgeBuilder) -> None:
         self._parent = parent
 
-    def from_ros(self, ros_action: str, ros_qos: TopicQos) -> "ActionFromRos":
-        return ActionFromRos(self._parent, ros_action, _require_topic_qos(ros_qos, "from_ros"))
+    def from_ros(self, ros_action: str, ros_qos: RosQos) -> "ActionFromRos":
+        return ActionFromRos(self._parent, ros_action, _require_ros_qos(ros_qos, "from_ros"))
 
-    def from_bus(self, bus_action: str, bus_qos: TopicQos) -> "ActionFromBus":
-        qos = _require_topic_qos(bus_qos, "from_bus")
-        _require_bus_best_effort(qos)
+    def from_bus(self, bus_action: str, bus_qos: BusQos) -> "ActionFromBus":
+        qos = _require_bus_qos(bus_qos, "from_bus")
         return ActionFromBus(self._parent, bus_action, qos)
 
 
 class ActionFromRos:
-    def __init__(self, parent: Ros2BridgeBuilder, ros_action: str, ros_qos: TopicQos) -> None:
+    def __init__(self, parent: Ros2BridgeBuilder, ros_action: str, ros_qos: RosQos) -> None:
         self._parent = parent
         self._ros_action = ros_action
         self._ros_qos = ros_qos
 
-    def to_bus(self, bus_action: str, bus_qos: TopicQos) -> "ActionPair":
-        qos = _require_topic_qos(bus_qos, "to_bus")
-        _require_bus_best_effort(qos)
+    def to_bus(self, bus_action: str, bus_qos: BusQos) -> "ActionPair":
+        qos = _require_bus_qos(bus_qos, "to_bus")
         return ActionPair(
             self._parent,
             self._ros_action,
@@ -166,17 +172,17 @@ class ActionFromRos:
 
 
 class ActionFromBus:
-    def __init__(self, parent: Ros2BridgeBuilder, bus_action: str, bus_qos: TopicQos) -> None:
+    def __init__(self, parent: Ros2BridgeBuilder, bus_action: str, bus_qos: BusQos) -> None:
         self._parent = parent
         self._bus_action = bus_action
         self._bus_qos = bus_qos
 
-    def to_ros(self, ros_action: str, ros_qos: TopicQos) -> "ActionPair":
+    def to_ros(self, ros_action: str, ros_qos: RosQos) -> "ActionPair":
         return ActionPair(
             self._parent,
             ros_action,
             self._bus_action,
-            _require_topic_qos(ros_qos, "to_ros"),
+            _require_ros_qos(ros_qos, "to_ros"),
             self._bus_qos,
             Direction.BusToRos2,
         )
@@ -188,8 +194,8 @@ class ActionPair:
         parent: Ros2BridgeBuilder,
         ros_action: str,
         bus_action: str,
-        ros_qos: TopicQos,
-        bus_qos: TopicQos,
+        ros_qos: RosQos,
+        bus_qos: BusQos,
         direction: Direction,
     ) -> None:
         self._parent = parent
@@ -220,8 +226,8 @@ class ActionReady:
         bus_action: str,
         mapper: Any,
         direction: Direction,
-        ros_qos: TopicQos,
-        bus_qos: TopicQos,
+        ros_qos: RosQos,
+        bus_qos: BusQos,
     ) -> None:
         self._parent = parent
         self._ros_action = ros_action
@@ -231,9 +237,15 @@ class ActionReady:
         self._ros_qos = ros_qos
         self._bus_qos = bus_qos
         self._timeout = ACTION_CALL_TIMEOUT
+        self._concurrency = ACTION_CONCURRENCY
 
     def timeout(self, timeout_secs: float) -> "ActionReady":
         self._timeout = timeout_secs
+        return self
+
+    def concurrency(self, n: int) -> "ActionReady":
+        """Goals bridged in parallel on this route (each slot owns a bus client)."""
+        self._concurrency = max(1, int(n))
         return self
 
     def add(self) -> Ros2BridgeBuilder:
@@ -244,6 +256,7 @@ class ActionReady:
                 "mapper": self._mapper,
                 "direction": self._direction,
                 "timeout": self._timeout,
+                "concurrency": self._concurrency,
                 "ros_qos": self._ros_qos,
                 "bus_qos": self._bus_qos,
             }

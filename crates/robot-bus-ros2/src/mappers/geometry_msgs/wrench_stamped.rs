@@ -7,7 +7,9 @@ pub(crate) fn wrench_stamped_to_bus(
 ) -> robot_bus::geometry_msgs::msg::v1::WrenchStamped {
     robot_bus::geometry_msgs::msg::v1::WrenchStamped {
         header: Some(crate::mappers::std_msgs::header::header_to_bus(msg.header)),
-        wrench: Some(crate::mappers::geometry_msgs::wrench::wrench_to_bus(msg.wrench)),
+        wrench: Some(crate::mappers::geometry_msgs::wrench::wrench_to_bus(
+            msg.wrench,
+        )),
     }
 }
 
@@ -15,9 +17,7 @@ pub(crate) fn wrench_stamped_to_ros(
     bus: robot_bus::geometry_msgs::msg::v1::WrenchStamped,
 ) -> ros_env::geometry_msgs::msg::WrenchStamped {
     ros_env::geometry_msgs::msg::WrenchStamped {
-        header: crate::mappers::std_msgs::header::header_to_ros(
-            bus.header.unwrap_or_default(),
-        ),
+        header: crate::mappers::std_msgs::header::header_to_ros(bus.header.unwrap_or_default()),
         wrench: crate::mappers::geometry_msgs::wrench::wrench_to_ros(
             bus.wrench.unwrap_or_default(),
         ),

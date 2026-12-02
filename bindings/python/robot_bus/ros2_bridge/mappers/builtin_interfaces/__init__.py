@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from .time import BuiltinInterfacesTimeMapper
 from .duration import BuiltinInterfacesDurationMapper
+from .time import BuiltinInterfacesTimeMapper
 
 __all__ = [
-    "BuiltinInterfacesTimeMapper",
     "BuiltinInterfacesDurationMapper",
+    "BuiltinInterfacesTimeMapper",
 ]

@@ -2,8 +2,14 @@
 
 from __future__ import annotations
 
+from robot_bus.ros2_bridge.mapper_base import ServiceMapper
+from robot_bus.std_srvs.srv.v1 import TriggerRequest, TriggerResponse
 
-class TriggerServiceMapper:
+
+class TriggerServiceMapper(ServiceMapper):
+    bus_req = TriggerRequest
+    bus_resp = TriggerResponse
+
     def type_name(self) -> str:
         return "std_srvs/srv/Trigger"
 
@@ -12,30 +18,23 @@ class TriggerServiceMapper:
 
         return Trigger
 
-    def ros_req_to_bus(self, _req) -> bytes:
-        from robot_bus.std_srvs.srv.v1 import TriggerRequest
+    def ros_req_to_bus(self, _req) -> TriggerRequest:
+        return TriggerRequest()
 
-        return TriggerRequest().SerializeToString()
-
-    def bus_req_to_ros(self, _payload: bytes):
+    def bus_req_to_ros(self, _req: TriggerRequest):
         from std_srvs.srv import Trigger
 
         return Trigger.Request()
 
-    def ros_resp_to_bus(self, resp) -> bytes:
-        from robot_bus.std_srvs.srv.v1 import TriggerResponse
+    def ros_resp_to_bus(self, resp) -> TriggerResponse:
+        return TriggerResponse(success=bool(resp.success), message=str(resp.message))
 
-        return TriggerResponse(success=bool(resp.success), message=str(resp.message)).SerializeToString()
-
-    def bus_resp_to_ros(self, payload: bytes):
-        from robot_bus.std_srvs.srv.v1 import TriggerResponse
+    def bus_resp_to_ros(self, resp: TriggerResponse):
         from std_srvs.srv import Trigger
 
-        bus = TriggerResponse()
-        bus.ParseFromString(payload)
         out = Trigger.Response()
-        out.success = bus.success
-        out.message = bus.message
+        out.success = resp.success
+        out.message = resp.message
         return out
 
     def error_response(self, message: str):

@@ -19,9 +19,7 @@ pub(crate) fn pose_array_to_ros(
     bus: robot_bus::geometry_msgs::msg::v1::PoseArray,
 ) -> ros_env::geometry_msgs::msg::PoseArray {
     ros_env::geometry_msgs::msg::PoseArray {
-        header: crate::mappers::std_msgs::header::header_to_ros(
-            bus.header.unwrap_or_default(),
-        ),
+        header: crate::mappers::std_msgs::header::header_to_ros(bus.header.unwrap_or_default()),
         poses: bus
             .poses
             .into_iter()

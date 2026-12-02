@@ -8,9 +8,7 @@ pub(crate) fn polygon_instance_stamped_to_bus(
     robot_bus::geometry_msgs::msg::v1::PolygonInstanceStamped {
         header: Some(crate::mappers::std_msgs::header::header_to_bus(msg.header)),
         polygon: Some(
-            crate::mappers::geometry_msgs::polygon_instance::polygon_instance_to_bus(
-                msg.polygon,
-            ),
+            crate::mappers::geometry_msgs::polygon_instance::polygon_instance_to_bus(msg.polygon),
         ),
     }
 }
@@ -19,13 +17,10 @@ pub(crate) fn polygon_instance_stamped_to_ros(
     bus: robot_bus::geometry_msgs::msg::v1::PolygonInstanceStamped,
 ) -> ros_env::geometry_msgs::msg::PolygonInstanceStamped {
     ros_env::geometry_msgs::msg::PolygonInstanceStamped {
-        header: crate::mappers::std_msgs::header::header_to_ros(
-            bus.header.unwrap_or_default(),
+        header: crate::mappers::std_msgs::header::header_to_ros(bus.header.unwrap_or_default()),
+        polygon: crate::mappers::geometry_msgs::polygon_instance::polygon_instance_to_ros(
+            bus.polygon.unwrap_or_default(),
         ),
-        polygon:
-            crate::mappers::geometry_msgs::polygon_instance::polygon_instance_to_ros(
-                bus.polygon.unwrap_or_default(),
-            ),
     }
 }
 

@@ -10,6 +10,11 @@ just perf-ros2-bridge
 cargo run --release -p robot-bus-ros2-perf --bin ros2_bridge_perf
 ```
 
+> **No before/after numbers yet.** The reports are still "sampling pending". The bridge refactor
+> (`ClientPool` / `.concurrency(n)` replacing the per-route RPC mutex, blocking `Deadline`, action
+> thread pool) was never benchmarked against the old code. Run this harness on a ROS host with
+> `ROS2_BRIDGE_PERF_ONLY` unset, and compare Service / Action rows with `.concurrency(1)` vs the default.
+
 Writes [`docs/zh/ros2-bridge-perf-report.md`](../../docs/zh/ros2-bridge-perf-report.md) and the English twin.
 
 | Variable | Default | Meaning |

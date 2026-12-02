@@ -1,0 +1,12 @@
+# Bridge RPC failure -> RESULT error body ("<prefix>\0<message>").
+# Runners: Rust (crates/robot-bus/tests/ros2_conformance.rs), Python
+# (bindings/python/tests/test_ros2_bridge_conformance.py), C++ (bindings/cpp/tests/ros2_bridge_conformance.cpp).
+# `body` writes the NUL separator as the two characters \0.
+suite: rpc_error_body
+cases:
+  - { name: timeout,           status: timeout,   message: "call timed out",   body: 'RPC_TIMEOUT\0call timed out' }
+  - { name: cancelled,         status: cancelled, message: "goal-1",           body: 'CANCELLED\0goal-1' }
+  - { name: rejected,          status: rejected,  message: "not accepted",     body: 'ACTION_REJECTED\0not accepted' }
+  - { name: aborted,           status: aborted,   message: "robot fault",       body: 'ACTION_ABORTED\0robot fault' }
+  - { name: failed,            status: failed,    message: "bus is gone",       body: 'RPC_FAILED\0bus is gone' }
+  - { name: unknown_is_failed, status: exploded,  message: "?",                 body: 'RPC_FAILED\0?' }

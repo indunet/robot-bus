@@ -30,9 +30,7 @@ pub(crate) fn multi_dof_joint_state_to_ros(
     bus: robot_bus::sensor_msgs::msg::v1::MultiDofJointState,
 ) -> ros_env::sensor_msgs::msg::MultiDOFJointState {
     ros_env::sensor_msgs::msg::MultiDOFJointState {
-        header: crate::mappers::std_msgs::header::header_to_ros(
-            bus.header.unwrap_or_default(),
-        ),
+        header: crate::mappers::std_msgs::header::header_to_ros(bus.header.unwrap_or_default()),
         joint_names: crate::mappers::convert::ros_string_seq(bus.joint_names),
         transforms: bus
             .transforms

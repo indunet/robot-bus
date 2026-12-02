@@ -7,9 +7,7 @@ pub(crate) fn int16_multi_array_to_bus(
 ) -> robot_bus::std_msgs::msg::v1::Int16MultiArray {
     robot_bus::std_msgs::msg::v1::Int16MultiArray {
         layout: Some(
-            crate::mappers::std_msgs::multi_array_layout::multi_array_layout_to_bus(
-                msg.layout,
-            ),
+            crate::mappers::std_msgs::multi_array_layout::multi_array_layout_to_bus(msg.layout),
         ),
         data: crate::mappers::convert::i32_seq(msg.data),
     }
@@ -19,10 +17,9 @@ pub(crate) fn int16_multi_array_to_ros(
     bus: robot_bus::std_msgs::msg::v1::Int16MultiArray,
 ) -> ros_env::std_msgs::msg::Int16MultiArray {
     ros_env::std_msgs::msg::Int16MultiArray {
-        layout:
-            crate::mappers::std_msgs::multi_array_layout::multi_array_layout_to_ros(
-                bus.layout.unwrap_or_default(),
-            ),
+        layout: crate::mappers::std_msgs::multi_array_layout::multi_array_layout_to_ros(
+            bus.layout.unwrap_or_default(),
+        ),
         data: crate::mappers::convert::FromI32Seq::from_i32_seq(bus.data),
     }
 }

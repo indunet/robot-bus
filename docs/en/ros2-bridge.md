@@ -2,6 +2,8 @@ English | [中文](../zh/ros2-bridge.md)
 
 # ROS2 Bridge (`ros2_bridge`)
 
+> Upgrading from the previous API? See the [migration guide](ros2-bridge-migration.md).
+
 Use this optional in-process bridge to connect selected topics, services, and actions to an existing **ROS 2** system. Native Robot Bus applications do not need the bridge, and bridging does not require a browser. To try WebSocket and ROS 2 bridging together, see the [browser lab](ros2-web.md).
 
 ## Architecture: native per language
@@ -51,50 +53,50 @@ cargo run --bin robot_bus_broker    # or python -m robot_bus.broker
 
 ## Unified contract
 
-Each topic, service, and action endpoint is a **name + `TopicQos`**:
+Each topic, service, and action endpoint is a **name + QoS**. ROS endpoints take a `RosQos`, bus endpoints a `BusQos`:
 
 ```text
-.from_ros(ros_name, TopicQos).to_bus(bus_name, TopicQos).mapper(...).lazy()?.add()
-.from_bus(bus_name, TopicQos).to_ros(ros_name, TopicQos).mapper(...).add()
-.service().from_ros(ros_name, TopicQos).to_bus(bus_name, TopicQos).mapper(...).timeout()?.add()
-.service().from_bus(bus_name, TopicQos).to_ros(ros_name, TopicQos).mapper(...).timeout()?.add()
-.action().from_ros(ros_name, TopicQos).to_bus(bus_name, TopicQos).mapper(...).timeout()?.add()
-.action().from_bus(bus_name, TopicQos).to_ros(ros_name, TopicQos).mapper(...).timeout()?.add()
+.from_ros(ros_name, RosQos).to_bus(bus_name, BusQos).mapper(...).lazy()?.add()
+.from_bus(bus_name, BusQos).to_ros(ros_name, RosQos).mapper(...).add()
+.service().from_ros(ros_name, RosQos).to_bus(bus_name, BusQos).mapper(...).timeout()?.concurrency()?.add()
+.service().from_bus(bus_name, BusQos).to_ros(ros_name, RosQos).mapper(...).timeout()?.concurrency()?.add()
+.action().from_ros(ros_name, RosQos).to_bus(bus_name, BusQos).mapper(...).timeout()?.concurrency()?.add()
+.action().from_bus(bus_name, BusQos).to_ros(ros_name, RosQos).mapper(...).timeout()?.concurrency()?.add()
 ```
 
-Prefer named `TopicQos` presets (`default()`, `sensor_data()`, `latched()`, `bus()`; C++ uses `ros_default()` because `default` is a keyword). Custom depth still uses `keep_last(n).reliable()` / `.best_effort()`. ROS endpoints accept either reliability; **bus** endpoints (topic, service, action) must be `.best_effort()` (no DDS reliability) — so `default()` / `latched()` are rejected on bus. Direction is the `from_ros → to_bus` / `from_bus → to_ros` chain. For services and actions this is the **request / goal direction**: `from_ros → to_bus` exposes a ROS proxy server backed by a bus server; `from_bus → to_ros` exposes a bus proxy server backed by a ROS server. Responses, feedback, and results travel back to the caller. **`both` is not allowed**. Typical ROS service QoS (matching `services_default`) is `TopicQos.default()`. Typical bus RPC QoS is `TopicQos.bus()` (depth → DEALER HWM). Action applies the ROS profile to goal / result / cancel services and the feedback topic; the status topic stays the ROS action-status default.
+Prefer the named `RosQos` presets (`default()`, `sensor_data()`, `latched()`; C++ uses `ros_default()` because `default` is a keyword) on ROS endpoints and `BusQos.stream()` / `BusQos.depth(n)` on bus endpoints. Custom ROS depth uses `RosQos.keep_last(n).reliable()` / `.best_effort()`. A bus endpoint has no reliability or durability to choose, so `BusQos` carries only a depth, and a ROS QoS passed to a bus endpoint is rejected (compile error in Rust / C++, `TypeError` in Python). Direction is the `from_ros → to_bus` / `from_bus → to_ros` chain. For services and actions this is the **request / goal direction**: `from_ros → to_bus` exposes a ROS proxy server backed by a bus server; `from_bus → to_ros` exposes a bus proxy server backed by a ROS server. Responses, feedback, and results travel back to the caller. **`both` is not allowed**. Typical ROS service QoS (matching `services_default`) is `RosQos.default()`. Typical bus RPC QoS is `BusQos.stream()` (depth → DEALER HWM). Action applies the ROS profile to goal / result / cancel services and the feedback topic; the status topic stays the ROS action-status default.
 
 Mount several topics on one bridge by `.add()` then starting the next route. A second topic is another `.from_ros` / `.from_bus`, **not** `.service()` / `.action()` (those switch kind). Directions may mix.
 
 ```python
-.from_ros("/chatter", TopicQos.default())
-.to_bus("/chatter", TopicQos.bus())
+.from_ros("/chatter", RosQos.default())
+.to_bus("/chatter", BusQos.stream())
 .mapper(StdMsgsStringMapper())
 .add()
-.from_ros("/pose", TopicQos.default())
-.to_bus("/pose", TopicQos.bus())
+.from_ros("/pose", RosQos.default())
+.to_bus("/pose", BusQos.stream())
 .mapper(GeometryMsgsPoseStampedMapper())
 .add()
 ```
 
 ```rust
-.from_ros("/chatter", TopicQos::default())
-.to_bus("/chatter", TopicQos::bus())
+.from_ros("/chatter", RosQos::default())
+.to_bus("/chatter", BusQos::stream())
 .mapper(StdMsgsStringMapper)
 .add()?
-.from_ros("/pose", TopicQos::default())
-.to_bus("/pose", TopicQos::bus())
+.from_ros("/pose", RosQos::default())
+.to_bus("/pose", BusQos::stream())
 .mapper(GeometryMsgsPoseStampedMapper)
 .add()?
 ```
 
 ```cpp
-.from_ros("/chatter", robot_bus::TopicQos::ros_default())
-.to_bus("/chatter", robot_bus::TopicQos::bus())
+.from_ros("/chatter", robot_bus::RosQos::ros_default())
+.to_bus("/chatter", robot_bus::BusQos::stream())
 .mapper(robot_bus::StdMsgsStringMapper{})
 .add()
-.from_ros("/pose", robot_bus::TopicQos::ros_default())
-.to_bus("/pose", robot_bus::TopicQos::bus())
+.from_ros("/pose", robot_bus::RosQos::ros_default())
+.to_bus("/pose", robot_bus::BusQos::stream())
 .mapper(robot_bus::GeometryMsgsPoseStampedMapper{})
 .add()
 ```
@@ -107,24 +109,24 @@ Mount several topics on one bridge by `.add()` then starting the next route. A s
 Default is eager: `.from_ros(...).to_bus(...).mapper(...).add()` creates the ROS subscription at `build()`. Use `.lazy()` only on high-bandwidth ROS2→bus topics (camera, lidar) so the ROS graph has no bridge subscriber until a robot-bus subscriber exists.
 
 ```rust
-.from_ros("/camera/image", TopicQos::sensor_data())
-.to_bus("/camera/image", TopicQos::sensor_data())
+.from_ros("/camera/image", RosQos::sensor_data())
+.to_bus("/camera/image", BusQos::stream())
 .mapper(SensorMsgsImageMapper)
 .lazy()
 .add()?
 ```
 
 ```python
-.from_ros("/camera/image", TopicQos.sensor_data())
-.to_bus("/camera/image", TopicQos.sensor_data())
+.from_ros("/camera/image", RosQos.sensor_data())
+.to_bus("/camera/image", BusQos.stream())
 .mapper(SensorMsgsImageMapper())
 .lazy()
 .add()
 ```
 
 ```cpp
-.from_ros("/camera/image", robot_bus::TopicQos::sensor_data())
-.to_bus("/camera/image", robot_bus::TopicQos::sensor_data())
+.from_ros("/camera/image", robot_bus::RosQos::sensor_data())
+.to_bus("/camera/image", robot_bus::BusQos::stream())
 .mapper(robot_bus::SensorMsgsImageMapper{})
 .lazy()
 .add()
@@ -142,25 +144,24 @@ The broker publishes immediate [`TopicDemand`](../../proto/robot_bus_interfaces/
 
 C++ custom mappers that only override `attach` (entities stuffed into `keep_alive`) cannot tear the ROS subscription down; `.lazy().add()` throws. Use `TypedTopicMapper`.
 
-### TopicQos
+### RosQos and BusQos
 
-Same type in all three languages. Pass one copy per endpoint (depth / reliability may differ). Usual routes use named presets; custom depth still uses `keep_last(n).reliable()` / `.best_effort()`.
+ROS and bus endpoints do not share a QoS type: DDS-style reliability / durability exist only on the ROS side, the bus only has a queue depth. Pass one value per endpoint (depth may differ). `.add()` never fails; every route is validated together in `build()`.
 
 | Preset | Value | Matches / use |
 |--|--|--|
-| `TopicQos.default()` (C++: `ros_default()`) | KeepLast 10, reliable, volatile | Ordinary topics, services, actions. ROS `qos_profile_default` / `ServicesQoS`. **Not** ROS `SystemDefaultsQoS`. |
-| `TopicQos.sensor_data()` | KeepLast 5, best effort, volatile | Camera, lidar, IMU. ROS `SensorDataQoS`. |
-| `TopicQos.latched()` | KeepLast 1, reliable, transient local | `/tf_static` and other latched ROS topics. |
-| `TopicQos.bus()` | KeepLast 8, best effort | All bus endpoints. |
+| `RosQos.default()` (C++: `ros_default()`) | KeepLast 10, reliable, volatile | Ordinary topics, services, actions. ROS `qos_profile_default` / `ServicesQoS`. **Not** ROS `SystemDefaultsQoS`. |
+| `RosQos.sensor_data()` | KeepLast 5, best effort, volatile | Camera, lidar, IMU. ROS `SensorDataQoS`. |
+| `RosQos.latched()` | KeepLast 1, reliable, transient local | `/tf_static` and other latched ROS topics. |
+| `BusQos.stream()` | depth 8 | Default for every bus endpoint. |
+| `BusQos.depth(n)` | depth `n` (min 1) | Native topic subscription queue and publisher / RPC HWM. |
 
-- **ROS** (`from_ros` / `to_ros`): preset or `keep_last`. Same `TopicQos` on topic, service, and action ROS endpoints. C++ uses `.durability_volatile()` to unset latch (`volatile` is a keyword).
-- **bus** (`from_bus` / `to_bus`): depth controls native topic subscription queues and publisher/RPC HWM; must be `.best_effort()` (`sensor_data()` / `bus()` / custom). Bridge routes apply durability on the ROS side. Native applications can opt into [topic retention](rust-api.md#high-water-mark-hwm-and-qos).
-
-You can mix a preset on one end and `keep_last` on the other.
+- **ROS** (`from_ros` / `to_ros`): `RosQos` preset or `keep_last(n).reliable()` / `.best_effort()`, optionally `.transient_local()`. C++ uses `.durability_volatile()` to unset latch (`volatile` is a keyword). The same `RosQos` type serves topic, service, and action ROS endpoints.
+- **bus** (`from_bus` / `to_bus`): `BusQos`. The depth controls native topic subscription queues and publisher / RPC HWM. Bridge routes apply durability on the ROS side. Native applications can opt into [topic retention](rust-api.md#high-water-mark-hwm-and-qos).
 
 ### Built-in mappers (core distro only)
 
-**Topic mappers share one catalog across Rust / Python / C++** (~125 types from Humble/Jazzy common interface packages): Rust `src/ros2_bridge/mappers/`, Python `from robot_bus.ros2_bridge import GeometryMsgsPoseStampedMapper`, C++ `#include <robot_bus/ros2_bridge.hpp>` (umbrella `ros2_bridge_topic_mappers.hpp`). Package allowlist: `CORE_BRIDGE_PACKAGES` in `scripts/generate_topic_mappers.py`. After changing protos, re-run `just gen-topic-mappers`. Mount with `.mapper(GeometryMsgsPoseStampedMapper())` (Python) / `.mapper(GeometryMsgsPoseStampedMapper{})` (C++; same attach path as custom mappers; `TopicBuiltin` stays String/Image only).
+**Topic mappers share one catalog across Rust / Python / C++** (~125 types from Humble/Jazzy common interface packages): Rust `crates/robot-bus-ros2/src/mappers/`, Python `from robot_bus.ros2_bridge import GeometryMsgsPoseStampedMapper`, C++ `#include <robot_bus/ros2_bridge.hpp>` (umbrella `ros2_bridge_topic_mappers.hpp`). Package allowlist: `CORE_BRIDGE_PACKAGES` in `scripts/generate_topic_mappers.py`. After changing protos, re-run `just gen-topic-mappers`. Mount with `.mapper(GeometryMsgsPoseStampedMapper())` (Python) / `.mapper(GeometryMsgsPoseStampedMapper{})` (C++; same attach path as custom mappers; `TopicBuiltin` stays String/Image only).
 
 **Not bridge builtins:** `nav2_msgs` / `control_msgs` / `foxglove_msgs` / `apriltag_msgs`. Matching **protos may remain** for bus-native APIs; ROS↔bus conversion requires a user TypedTopicMapper. Installing those apt packages later does **not** enable bridge mappers automatically.
 
@@ -175,14 +176,14 @@ Service / action remain hand-written builtins (no generated srv/action catalogs)
 | Service | `SetBoolServiceMapper` | `std_srvs/srv/SetBool` |
 | Action | `FibonacciActionMapper` (needs the `demo` feature) | `example_interfaces/action/Fibonacci` |
 
-Rust also exposes `lookup_topic_mapper` / `registered_topic_types` for the core set only.
+Rust exposes `registered_topic_types` (the builtin type names) for diagnostics; there is no string-keyed lookup of mappers, mount the concrete mapper type instead.
 
 **In Python you can pass the ROS type name** instead of the mapper class, for topics, services and actions. The `msg` / `srv` / `action` segment is optional and the type name is case-insensitive. A typo gets an error listing close matches.
 
 ```python
-.from_ros("/imu", TopicQos.sensor_data()).to_bus("/imu", TopicQos.bus())
+.from_ros("/imu", RosQos.sensor_data()).to_bus("/imu", BusQos.stream())
 .mapper("sensor_msgs/msg/Imu").add()
-.service().from_bus("/reset", TopicQos.bus()).to_ros("/reset", TopicQos.default())
+.service().from_bus("/reset", BusQos.stream()).to_ros("/reset", RosQos.default())
 .mapper("std_srvs/srv/Trigger").add()
 ```
 
@@ -263,49 +264,49 @@ To contribute a type into this repo’s built-in set: add the file under [`proto
 
 ### Python: custom Service mapper
 
-The bridge calls: `ros_srv_type()`, `ros_req_to_bus` / `bus_req_to_ros`, `ros_resp_to_bus` / `bus_resp_to_ros`.
+Subclass `ServiceMapper`, set the protobuf classes `bus_req` / `bus_resp`, and implement `ros_srv_type()`, `ros_req_to_bus` / `bus_req_to_ros`, `ros_resp_to_bus` / `bus_resp_to_ros`. Each conversion takes and returns messages, never `bytes`; override `error_response(message)` if the response type can express failure.
 
 Full runnable file: [`examples/ros2_bridge/python/custom_add_two_ints.py`](../../examples/ros2_bridge/python/custom_add_two_ints.py).
 
 ```python
 from example_interfaces.srv import AddTwoInts
 from robot_bus.example_interfaces.srv.v1 import add_two_ints_pb2 as pb
-from robot_bus.ros2_bridge import Direction, Ros2Bridge
+from robot_bus.ros2_bridge import BusQos, Ros2Bridge, RosQos, ServiceMapper
 
-class AddTwoIntsServiceMapper:
+class AddTwoIntsServiceMapper(ServiceMapper):
+    # The bridge owns the bytes: a mapper converts ROS <-> protobuf only.
+    bus_req = pb.AddTwoIntsRequest
+    bus_resp = pb.AddTwoIntsResponse
+
     def type_name(self) -> str:
         return "example_interfaces/srv/AddTwoInts"
 
     def ros_srv_type(self):
         return AddTwoInts
 
-    def ros_req_to_bus(self, req) -> bytes:
-        return pb.AddTwoIntsRequest(a=int(req.a), b=int(req.b)).SerializeToString()
+    def ros_req_to_bus(self, req) -> pb.AddTwoIntsRequest:
+        return pb.AddTwoIntsRequest(a=int(req.a), b=int(req.b))
 
-    def bus_req_to_ros(self, payload: bytes):
-        bus = pb.AddTwoIntsRequest()
-        bus.ParseFromString(payload)
+    def bus_req_to_ros(self, req: pb.AddTwoIntsRequest):
         out = AddTwoInts.Request()
-        out.a = int(bus.a)
-        out.b = int(bus.b)
+        out.a = int(req.a)
+        out.b = int(req.b)
         return out
 
-    def ros_resp_to_bus(self, resp) -> bytes:
-        return pb.AddTwoIntsResponse(sum=int(resp.sum)).SerializeToString()
+    def ros_resp_to_bus(self, resp) -> pb.AddTwoIntsResponse:
+        return pb.AddTwoIntsResponse(sum=int(resp.sum))
 
-    def bus_resp_to_ros(self, payload: bytes):
-        bus = pb.AddTwoIntsResponse()
-        bus.ParseFromString(payload)
+    def bus_resp_to_ros(self, resp: pb.AddTwoIntsResponse):
         out = AddTwoInts.Response()
-        out.sum = int(bus.sum)
+        out.sum = int(resp.sum)
         return out
 
 bridge = (
     Ros2Bridge.new("bridge")
     .bus_tcp("localhost")
     .service()
-    .from_ros("/examples/add_two_ints", TopicQos.default())
-    .to_bus("/examples/add_two_ints", TopicQos.bus())
+    .from_ros("/examples/add_two_ints", RosQos.default())
+    .to_bus("/examples/add_two_ints", BusQos.stream())
     .mapper(AddTwoIntsServiceMapper())
     .timeout(5.0)
     .add()
@@ -313,7 +314,7 @@ bridge = (
 )
 ```
 
-Action: same flow — three proto messages (Goal / Feedback / Result), then `ros_action_type()` + six-way conversion (see [`mappers/fibonacci.py`](../../bindings/python/robot_bus/ros2_bridge/mappers/fibonacci.py)).
+Action: same flow — three proto messages (Goal / Feedback / Result), subclass `ActionMapper` with `bus_goal` / `bus_feedback` / `bus_result`, then `ros_action_type()` + six-way conversion (see [`mappers/fibonacci.py`](../../bindings/python/robot_bus/ros2_bridge/mappers/fibonacci.py)).
 
 To refer to a custom mapper by type name elsewhere (or from a future config file), register it once. This works the same for topic, service and action mappers:
 
@@ -322,8 +323,8 @@ from robot_bus.ros2_bridge import register_mapper
 
 register_mapper("example_interfaces/srv/AddTwoInts", AddTwoIntsServiceMapper)
 
-.service().from_ros("/examples/add_two_ints", TopicQos.default())
-.to_bus("/examples/add_two_ints", TopicQos.bus())
+.service().from_ros("/examples/add_two_ints", RosQos.default())
+.to_bus("/examples/add_two_ints", BusQos.stream())
 .mapper("example_interfaces/srv/AddTwoInts").add()
 ```
 
@@ -335,7 +336,6 @@ After `include!` of the generated code, encode/decode with prost types.
 Runnable: [`examples/ros2_bridge/rust/custom_add_two_ints.rs`](../../examples/ros2_bridge/rust/custom_add_two_ints.rs).
 
 ```rust
-use prost::Message as ProstMessage;
 use ros_env::example_interfaces::srv as ros_srv;
 use robot_bus::example_interfaces::srv::v1::{AddTwoIntsRequest, AddTwoIntsResponse};
 use robot_bus_ros2::TypedServiceMapper;
@@ -345,31 +345,32 @@ struct AddTwoIntsServiceMapper;
 
 impl TypedServiceMapper for AddTwoIntsServiceMapper {
     type Ros = ros_srv::AddTwoInts;
+    // The bus side is a prost message; the library encodes and decodes the bytes.
+    type BusReq = AddTwoIntsRequest;
+    type BusResp = AddTwoIntsResponse;
 
     fn type_name(&self) -> &str {
         "example_interfaces/srv/AddTwoInts"
     }
 
-    fn ros_req_to_bus(&self, req: &ros_srv::AddTwoInts_Request) -> robot_bus::Result<Vec<u8>> {
-        Ok(AddTwoIntsRequest { a: req.a, b: req.b }.encode_to_vec())
+    fn ros_req_to_bus(&self, req: &ros_srv::AddTwoInts_Request) -> robot_bus::Result<AddTwoIntsRequest> {
+        Ok(AddTwoIntsRequest { a: req.a, b: req.b })
     }
 
-    fn bus_req_to_ros(&self, payload: &[u8]) -> robot_bus::Result<ros_srv::AddTwoInts_Request> {
-        let bus = AddTwoIntsRequest::decode(payload)?;
-        Ok(ros_srv::AddTwoInts_Request { a: bus.a, b: bus.b })
+    fn bus_req_to_ros(&self, req: &AddTwoIntsRequest) -> robot_bus::Result<ros_srv::AddTwoInts_Request> {
+        Ok(ros_srv::AddTwoInts_Request { a: req.a, b: req.b })
     }
 
-    fn ros_resp_to_bus(&self, resp: &ros_srv::AddTwoInts_Response) -> robot_bus::Result<Vec<u8>> {
-        Ok(AddTwoIntsResponse { sum: resp.sum }.encode_to_vec())
+    fn ros_resp_to_bus(&self, resp: &ros_srv::AddTwoInts_Response) -> robot_bus::Result<AddTwoIntsResponse> {
+        Ok(AddTwoIntsResponse { sum: resp.sum })
     }
 
-    fn bus_resp_to_ros(&self, payload: &[u8]) -> robot_bus::Result<ros_srv::AddTwoInts_Response> {
-        let bus = AddTwoIntsResponse::decode(payload)?;
-        Ok(ros_srv::AddTwoInts_Response { sum: bus.sum })
+    fn bus_resp_to_ros(&self, resp: &AddTwoIntsResponse) -> robot_bus::Result<ros_srv::AddTwoInts_Response> {
+        Ok(ros_srv::AddTwoInts_Response { sum: resp.sum })
     }
 }
 
-// .service().from_ros("/examples/add_two_ints", TopicQos::default()).to_bus("/examples/add_two_ints", TopicQos::bus())
+// .service().from_ros("/examples/add_two_ints", RosQos::default()).to_bus("/examples/add_two_ints", BusQos::stream())
 //     .mapper(AddTwoIntsServiceMapper)
 //     .add()?
 ```
@@ -415,43 +416,39 @@ struct AddTwoIntsServiceMapper
     return "example_interfaces/srv/AddTwoInts";
   }
 
-  std::vector<uint8_t> ros_req_to_bus(const Request &req) const {
-    example_interfaces::srv::v1::AddTwoIntsRequest bus;
+  using BusReq = example_interfaces::srv::v1::AddTwoIntsRequest;
+  using BusResp = example_interfaces::srv::v1::AddTwoIntsResponse;
+
+  // The library encodes / decodes the bytes; the mapper only converts ROS <-> protobuf.
+  BusReq ros_req_to_bus(const Request &req) const {
+    BusReq bus;
     bus.set_a(req.a);
     bus.set_b(req.b);
-    std::string bytes;
-    bus.SerializeToString(&bytes);
-    return {bytes.begin(), bytes.end()};
+    return bus;
   }
 
-  Request bus_req_to_ros(robot_bus::BytesView body) const {
-    example_interfaces::srv::v1::AddTwoIntsRequest bus;
-    bus.ParseFromArray(body.data, static_cast<int>(body.size));
+  Request bus_req_to_ros(const BusReq &bus) const {
     Request out;
     out.a = bus.a();
     out.b = bus.b();
     return out;
   }
 
-  std::vector<uint8_t> ros_resp_to_bus(const Response &resp) const {
-    example_interfaces::srv::v1::AddTwoIntsResponse bus;
+  BusResp ros_resp_to_bus(const Response &resp) const {
+    BusResp bus;
     bus.set_sum(resp.sum);
-    std::string bytes;
-    bus.SerializeToString(&bytes);
-    return {bytes.begin(), bytes.end()};
+    return bus;
   }
 
-  Response bus_resp_to_ros(robot_bus::BytesView body) const {
-    example_interfaces::srv::v1::AddTwoIntsResponse bus;
-    bus.ParseFromArray(body.data, static_cast<int>(body.size));
+  Response bus_resp_to_ros(const BusResp &bus) const {
     Response out;
     out.sum = bus.sum();
     return out;
   }
 };
 
-// .service().from_ros("/examples/add_two_ints", robot_bus::TopicQos::ros_default())
-//     .to_bus("/examples/add_two_ints", robot_bus::TopicQos::bus())
+// .service().from_ros("/examples/add_two_ints", robot_bus::RosQos::ros_default())
+//     .to_bus("/examples/add_two_ints", robot_bus::BusQos::stream())
 //     .mapper(std::make_shared<AddTwoIntsServiceMapper>())
 //     .add()
 ```
@@ -462,23 +459,23 @@ Topic / Action: same “proto first, then mapper” flow. `TypedTopicMapper` / `
 
 ## Rust (`rclrs`)
 
-The dynamic RPC experiment with `rclrs` 0.8 found that registering a service or action with the executor by ROS type name would require access to private wait-set registration and node handles. The Rust bridge therefore creates these entities with concrete ROS types. For a custom interface, implement `TypedServiceMapper` or `TypedActionMapper`. The public `ros2_bridge::dynamic_rpc` module records the outcome of the experiment.
+The dynamic RPC experiment with `rclrs` 0.8 found that registering a service or action with the executor by ROS type name would require access to private wait-set registration and node handles. The Rust bridge therefore creates these entities with concrete ROS types. For a custom interface, implement `TypedServiceMapper` or `TypedActionMapper`.
 
 ```rust
 use robot_bus_ros2::{
-    Ros2Bridge, StdMsgsStringMapper, TopicQos, TriggerServiceMapper,
+    BusQos, Ros2Bridge, RosQos, StdMsgsStringMapper, TriggerServiceMapper,
 };
 
 fn main() -> robot_bus::Result<()> {
     let mut bridge = Ros2Bridge::new("ros_bridge")
         .bus_tcp("localhost")
-        .from_ros("/chatter", TopicQos::default())
-            .to_bus("/chatter", TopicQos::bus())
+        .from_ros("/chatter", RosQos::default())
+            .to_bus("/chatter", BusQos::stream())
             .mapper(StdMsgsStringMapper)
             .add()?
         .service()
-            .from_ros("/reset", TopicQos::default())
-            .to_bus("/reset", TopicQos::bus())
+            .from_ros("/reset", RosQos::default())
+            .to_bus("/reset", BusQos::stream())
             .mapper(TriggerServiceMapper)
             .timeout(std::time::Duration::from_secs(3))
             .add()?
@@ -530,7 +527,8 @@ import robot_bus
 from robot_bus.ros2_bridge import (
     Ros2Bridge,
     StdMsgsStringMapper,
-    TopicQos,
+    BusQos,
+    RosQos,
     TriggerServiceMapper,
 )
 
@@ -539,13 +537,13 @@ assert robot_bus.ros2_available()  # import rclpy succeeds
 bridge = (
     Ros2Bridge.new("ros_bridge")
     .bus_tcp("localhost")
-    .from_ros("/chatter", TopicQos.default())
-    .to_bus("/chatter", TopicQos.bus())
+    .from_ros("/chatter", RosQos.default())
+    .to_bus("/chatter", BusQos.stream())
     .mapper(StdMsgsStringMapper())
     .add()
     .service()
-    .from_ros("/reset", TopicQos.default())
-    .to_bus("/reset", TopicQos.bus())
+    .from_ros("/reset", RosQos.default())
+    .to_bus("/reset", BusQos.stream())
     .mapper(TriggerServiceMapper())
     .add()
     .build()
@@ -568,13 +566,13 @@ bridge.run()  # Ctrl+C / SIGTERM to stop
 
 auto bridge = robot_bus::Ros2Bridge::New("ros_bridge")
     .bus_tcp("localhost")
-    .from_ros("/chatter", robot_bus::TopicQos::ros_default())
-    .to_bus("/chatter", robot_bus::TopicQos::bus())
+    .from_ros("/chatter", robot_bus::RosQos::ros_default())
+    .to_bus("/chatter", robot_bus::BusQos::stream())
     .mapper(robot_bus::StdMsgsStringMapper{})
     .add()
     .service()
-    .from_ros("/reset", robot_bus::TopicQos::ros_default())
-    .to_bus("/reset", robot_bus::TopicQos::bus())
+    .from_ros("/reset", robot_bus::RosQos::ros_default())
+    .to_bus("/reset", robot_bus::BusQos::stream())
     .mapper(robot_bus::TriggerServiceMapper{})
     .add()
     .build();

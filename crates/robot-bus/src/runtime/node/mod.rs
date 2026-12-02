@@ -684,6 +684,16 @@ mod tests {
     use crate::runtime::SingleThreadedExecutor;
 
     #[test]
+    fn spin_once_on_empty_node_is_typed_nothing_registered() {
+        // Callers (e.g. the ROS 2 bridge) match this variant instead of the message text.
+        let mut node = Node::new("empty");
+        assert!(matches!(
+            node.spin_once(Some(std::time::Duration::from_millis(1))),
+            Err(BusError::NothingRegistered)
+        ));
+    }
+
+    #[test]
     fn node_local_parameters() {
         let mut node = Node::new("pilot");
         let declared = node

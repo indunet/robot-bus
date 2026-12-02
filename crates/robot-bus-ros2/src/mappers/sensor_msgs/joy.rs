@@ -2,7 +2,9 @@
 
 use crate::mapper::TypedTopicMapper;
 
-pub(crate) fn joy_to_bus(msg: ros_env::sensor_msgs::msg::Joy) -> robot_bus::sensor_msgs::msg::v1::Joy {
+pub(crate) fn joy_to_bus(
+    msg: ros_env::sensor_msgs::msg::Joy,
+) -> robot_bus::sensor_msgs::msg::v1::Joy {
     robot_bus::sensor_msgs::msg::v1::Joy {
         header: Some(crate::mappers::std_msgs::header::header_to_bus(msg.header)),
         axes: crate::mappers::convert::f32_seq(msg.axes),
@@ -10,11 +12,11 @@ pub(crate) fn joy_to_bus(msg: ros_env::sensor_msgs::msg::Joy) -> robot_bus::sens
     }
 }
 
-pub(crate) fn joy_to_ros(bus: robot_bus::sensor_msgs::msg::v1::Joy) -> ros_env::sensor_msgs::msg::Joy {
+pub(crate) fn joy_to_ros(
+    bus: robot_bus::sensor_msgs::msg::v1::Joy,
+) -> ros_env::sensor_msgs::msg::Joy {
     ros_env::sensor_msgs::msg::Joy {
-        header: crate::mappers::std_msgs::header::header_to_ros(
-            bus.header.unwrap_or_default(),
-        ),
+        header: crate::mappers::std_msgs::header::header_to_ros(bus.header.unwrap_or_default()),
         axes: bus.axes,
         buttons: crate::mappers::convert::FromI32Seq::from_i32_seq(bus.buttons),
     }

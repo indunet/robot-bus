@@ -7,7 +7,7 @@ import threading
 import unittest
 from unittest.mock import Mock, patch
 
-from robot_bus.ros2_bridge import Direction, TopicQos
+from robot_bus.ros2_bridge import BusQos, Direction, RosQos
 from robot_bus.ros2_bridge.builder import bridge as runtime
 
 
@@ -22,6 +22,19 @@ class RosFuture(Future):
         if not self.done():
             raise AssertionError("result() called before completion")
         return super().result(timeout=0)
+
+
+class Raw:
+    """Stand-in protobuf message wrapping bytes (the bridge only needs (de)serialisation)."""
+
+    def __init__(self, data=b""):
+        self.data = data
+
+    def SerializeToString(self):
+        return self.data
+
+    def ParseFromString(self, payload):
+        self.data = payload
 
 
 def ready(value):
@@ -43,13 +56,18 @@ class RpcWaitTests(unittest.TestCase):
         self.mapper = SimpleNamespace(
             type_name=lambda: "test/Rpc",
             ros_srv_type=lambda: object,
-            bus_req_to_ros=lambda payload: payload,
-            ros_resp_to_bus=lambda response: response,
+            bus_req=Raw,
+            bus_resp=Raw,
+            bus_goal=Raw,
+            bus_feedback=Raw,
+            bus_result=Raw,
+            bus_req_to_ros=lambda msg: msg.data,
+            ros_resp_to_bus=lambda response: Raw(response),
             error_response=lambda message: message.encode(),
             ros_action_type=lambda: SimpleNamespace(Result=lambda: b"default-result"),
-            bus_goal_to_ros=lambda payload: payload,
-            ros_result_to_bus=lambda result: result,
-            ros_feedback_to_bus=lambda feedback: feedback,
+            bus_goal_to_ros=lambda msg: msg.data,
+            ros_result_to_bus=lambda result: Raw(result),
+            ros_feedback_to_bus=lambda feedback: Raw(feedback),
         )
 
     def route(self, timeout):
@@ -60,8 +78,8 @@ class RpcWaitTests(unittest.TestCase):
             bus_service="/service",
             ros_action="/action",
             bus_action="/action",
-            ros_qos=TopicQos.default(),
-            bus_qos=TopicQos.bus(),
+            ros_qos=RosQos.default(),
+            bus_qos=BusQos.stream(),
             timeout=timeout,
         )
 
@@ -89,6 +107,26 @@ class RpcWaitTests(unittest.TestCase):
         timer = threading.Timer(0.02, future.set_result, args=(value,))
         timer.start()
         self.addCleanup(timer.join)
+
+    def test_service_mapper_base_defaults_to_no_error_response(self):
+        from robot_bus.ros2_bridge import ServiceMapper
+
+        class Concrete(ServiceMapper):
+            bus_req = bus_resp = Raw
+
+            def type_name(self):
+                return "test/Rpc"
+
+            def ros_srv_type(self):
+                return object
+
+            ros_req_to_bus = bus_req_to_ros = ros_resp_to_bus = bus_resp_to_ros = (
+                lambda self, x: x
+            )
+
+        self.assertIsNone(Concrete().error_response("boom"))
+        with self.assertRaises(TypeError):
+            ServiceMapper()
 
     def test_wait_ready_with_zero_timeout(self):
         self.assertEqual(runtime._wait_ros_future(ready(b"ready"), 0), b"ready")
@@ -132,8 +170,9 @@ class RpcWaitTests(unittest.TestCase):
         mapper = SimpleNamespace(
             type_name=lambda: "test/Rpc",
             ros_srv_type=lambda: object,
-            ros_req_to_bus=lambda request: b"req",
-            bus_resp_to_ros=lambda payload: payload,
+            bus_resp=Raw,
+            ros_req_to_bus=lambda request: Raw(b"req"),
+            bus_resp_to_ros=lambda msg: msg.data,
             **mapper_overrides,
         )
         route = dict(self.route(0.5), mapper=mapper, direction=Direction.Ros2ToBus)
@@ -165,23 +204,18 @@ class RpcWaitTests(unittest.TestCase):
         inner.assert_called_once_with("real", "hdr")
 
     def test_ros_service_failure_uses_error_response_when_present(self):
-        class Resp:  # rclpy-style message: _copy_msg copies declared fields
+        class Resp:  # rclpy-style response message
             def __init__(self, success=True, message=""):
                 self.success, self.message = success, message
-
-            def get_fields_and_field_types(self):
-                return {"success": "boolean", "message": "string"}
 
         callback, _, _ = self.ros_to_bus_callback(
             TimeoutError("timed out"),
             error_response=lambda message: Resp(False, message),
         )
-        response = Resp()
         with self.assertLogs("robot_bus.ros2_bridge", "WARNING"):
-            result = callback(object(), response)
-        self.assertIs(result, response)
-        self.assertFalse(response.success)
-        self.assertIn("timed out", response.message)
+            result = callback(object(), Resp())
+        self.assertFalse(result.success)
+        self.assertIn("timed out", result.message)
 
     def test_broken_error_response_falls_back_to_no_reply(self):
         def broken(_message):
@@ -204,8 +238,7 @@ class RpcWaitTests(unittest.TestCase):
         callback, _, _ = self.ros_to_bus_callback(None)
         self.bridge._bus.create_client.return_value.call.side_effect = None
         self.bridge._bus.create_client.return_value.call.return_value = b"ok"
-        response = SimpleNamespace(data=b"")
-        self.assertIs(callback(object(), response), response)
+        self.assertEqual(callback(object(), SimpleNamespace(data=b"")), b"ok")
 
     def test_action_already_ready(self):
         handle = Mock()

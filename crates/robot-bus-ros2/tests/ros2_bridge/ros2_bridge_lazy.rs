@@ -11,7 +11,7 @@ use robot_bus::RobotBusBroker;
 use robot_bus::std_msgs::msg::v1::String as BusString;
 use robot_bus::{Node, NodeOptions};
 use robot_bus_ros2::CONSOLE_DETECT_TIMEOUT;
-use robot_bus_ros2::{Ros2Bridge, StdMsgsStringMapper, TopicQos, TypedTopicMapper};
+use robot_bus_ros2::{BusQos, Ros2Bridge, RosQos, StdMsgsStringMapper, TypedTopicMapper};
 
 fn node_options_from_broker(broker: &RobotBusBroker) -> NodeOptions {
     NodeOptions {
@@ -32,12 +32,12 @@ fn console_on_config() -> robot_bus::RobotBusConfig {
     config
 }
 
-fn ros_qos() -> TopicQos {
-    TopicQos::keep_last(10).reliable()
+fn ros_qos() -> RosQos {
+    RosQos::keep_last(10).reliable()
 }
 
-fn bus_qos() -> TopicQos {
-    TopicQos::keep_last(8).best_effort()
+fn bus_qos() -> BusQos {
+    BusQos::stream()
 }
 
 fn drain_bridge(bridge: &mut Ros2Bridge, n: usize) {
@@ -70,7 +70,6 @@ fn eager_has_ros_subscription_at_build() {
         .to_bus(&topic, bus_qos())
         .mapper(StdMsgsStringMapper)
         .add()
-        .expect("add")
         .build()
         .expect("build");
 
@@ -96,7 +95,6 @@ fn lazy_waits_for_bus_subscriber_then_tears_down() {
         .mapper(StdMsgsStringMapper)
         .lazy()
         .add()
-        .expect("add")
         .build()
         .expect("build");
 
@@ -169,13 +167,11 @@ fn lazy_and_eager_routes_independent_at_runtime() {
         .to_bus(&eager, bus_qos())
         .mapper(StdMsgsStringMapper)
         .add()
-        .unwrap()
         .from_ros(&lazy, ros_qos())
         .to_bus(&lazy, bus_qos())
         .mapper(StdMsgsStringMapper)
         .lazy()
         .add()
-        .unwrap()
         .build()
         .expect("build");
 
@@ -202,7 +198,6 @@ fn no_console_lazy_falls_back_eager() {
         .mapper(StdMsgsStringMapper)
         .lazy()
         .add()
-        .expect("add")
         .build()
         .expect("build");
 
@@ -211,6 +206,49 @@ fn no_console_lazy_falls_back_eager() {
         &mut bridge,
         CONSOLE_DETECT_TIMEOUT + Duration::from_secs(1),
         |b| b.has_ros_subscription(&topic),
+    );
+
+    broker.stop().expect("stop");
+}
+
+/// A bridge with only ROS→bus routes has nothing for the bus node to poll. `spin_once`
+/// must still wait out the caller's timeout (instead of returning immediately and
+/// leaving the caller's loop to burn a core) and must not clamp it to one slice.
+#[test]
+fn publish_only_bridge_spin_once_waits_for_timeout() {
+    let _guard = lock_brokers();
+    let broker = RobotBusBroker::start(ephemeral_robot_bus_config()).expect("broker");
+    let opts = node_options_from_broker(&broker);
+    let topic = format!("/spin_wait_{}", std::process::id());
+
+    let mut bridge = Ros2Bridge::new(format!("spin_wait_bridge_{}", std::process::id()))
+        .bus_options(opts)
+        .from_ros(&topic, ros_qos())
+        .to_bus(&topic, bus_qos())
+        .mapper(StdMsgsStringMapper)
+        .add()
+        .build()
+        .expect("build");
+
+    let started = std::time::Instant::now();
+    let mut calls = 0u32;
+    while started.elapsed() < Duration::from_millis(300) {
+        bridge
+            .spin_once(Duration::from_millis(50))
+            .expect("spin_once");
+        calls += 1;
+    }
+    // ~6 calls expected; a hot loop would make thousands.
+    assert!(calls <= 12, "spin_once returned early {calls} times in 300ms");
+
+    let long = std::time::Instant::now();
+    bridge
+        .spin_once(Duration::from_millis(200))
+        .expect("spin_once");
+    assert!(
+        long.elapsed() >= Duration::from_millis(180),
+        "spin_once(200ms) returned after {:?}",
+        long.elapsed()
     );
 
     broker.stop().expect("stop");
@@ -230,7 +268,6 @@ fn lazy_forwards_after_bus_subscribe() {
         .mapper(StdMsgsStringMapper)
         .lazy()
         .add()
-        .expect("add")
         .build()
         .expect("build");
 

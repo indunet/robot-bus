@@ -40,8 +40,8 @@ struct TopicRouteSpec {
   TopicBuiltin builtin = TopicBuiltin::StdMsgsString;
   std::shared_ptr<TopicMapper> custom;
   bool lazy = false;
-  TopicQos ros_qos = TopicQos::ros_default();
-  TopicQos bus_qos = TopicQos::bus();
+  RosQos ros_qos = RosQos::ros_default();
+  BusQos bus_qos = BusQos::stream();
   bool is_custom() const { return static_cast<bool>(custom); }
 };
 
@@ -50,10 +50,11 @@ struct ServiceRouteSpec {
   std::string bus_service;
   Direction direction = Direction::Ros2ToBus;
   double timeout_secs = kServiceCallTimeoutSecs;
+  std::size_t concurrency = kServiceConcurrency;
   ServiceBuiltin builtin = ServiceBuiltin::Trigger;
   std::shared_ptr<ServiceMapper> custom;
-  TopicQos ros_qos = TopicQos::ros_default();
-  TopicQos bus_qos = TopicQos::bus();
+  RosQos ros_qos = RosQos::ros_default();
+  BusQos bus_qos = BusQos::stream();
   std::shared_ptr<RouteHealth> health;
   bool is_custom() const { return static_cast<bool>(custom); }
 };
@@ -63,10 +64,11 @@ struct ActionRouteSpec {
   std::string bus_action;
   Direction direction = Direction::Ros2ToBus;
   double timeout_secs = kActionCallTimeoutSecs;
+  std::size_t concurrency = kActionConcurrency;
   ActionBuiltin builtin = ActionBuiltin::Fibonacci;
   std::shared_ptr<ActionMapper> custom;
-  TopicQos ros_qos = TopicQos::ros_default();
-  TopicQos bus_qos = TopicQos::bus();
+  RosQos ros_qos = RosQos::ros_default();
+  BusQos bus_qos = BusQos::stream();
   std::shared_ptr<RouteHealth> health;
   bool is_custom() const { return static_cast<bool>(custom); }
 };
@@ -88,6 +90,7 @@ struct BuilderState {
   std::vector<TopicRouteSpec> routes;
   std::vector<ServiceRouteSpec> services;
   std::vector<ActionRouteSpec> actions;
+  RosContextPolicy ros_context = RosContextPolicy::Shared;
 };
 
 }  // namespace detail
@@ -96,7 +99,7 @@ struct BuilderState {
 class Ros2BridgeFromRos {
  public:
   Ros2BridgeFromRos(std::shared_ptr<detail::BuilderState> state, std::string ros_topic,
-                    TopicQos ros_qos)
+                    RosQos ros_qos)
       : state_(std::move(state)), ros_topic_(std::move(ros_topic)), ros_qos_(ros_qos) {}
 
   Ros2BridgeFromRos(const Ros2BridgeFromRos &) = delete;
@@ -104,19 +107,19 @@ class Ros2BridgeFromRos {
   Ros2BridgeFromRos(Ros2BridgeFromRos &&) noexcept = default;
   Ros2BridgeFromRos &operator=(Ros2BridgeFromRos &&) noexcept = default;
 
-  Ros2BridgeFromRosToBus to_bus(std::string bus_topic, TopicQos bus_qos) &&;
+  Ros2BridgeFromRosToBus to_bus(std::string bus_topic, BusQos bus_qos) &&;
 
  private:
   std::shared_ptr<detail::BuilderState> state_;
   std::string ros_topic_;
-  TopicQos ros_qos_;
+  RosQos ros_qos_;
 };
 
 /// After `to_bus`: only `mapper`.
 class Ros2BridgeFromRosToBus {
  public:
   Ros2BridgeFromRosToBus(std::shared_ptr<detail::BuilderState> state, std::string ros_topic,
-                         TopicQos ros_qos, std::string bus_topic, TopicQos bus_qos)
+                         RosQos ros_qos, std::string bus_topic, BusQos bus_qos)
       : state_(std::move(state)),
         ros_topic_(std::move(ros_topic)),
         ros_qos_(ros_qos),
@@ -137,16 +140,16 @@ class Ros2BridgeFromRosToBus {
  private:
   std::shared_ptr<detail::BuilderState> state_;
   std::string ros_topic_;
-  TopicQos ros_qos_;
+  RosQos ros_qos_;
   std::string bus_topic_;
-  TopicQos bus_qos_;
+  BusQos bus_qos_;
 };
 
 /// ROS2→bus: `lazy()` / `add()`.
 class Ros2BridgeRos2ToBusReady {
  public:
   Ros2BridgeRos2ToBusReady(std::shared_ptr<detail::BuilderState> state, std::string ros_topic,
-                           TopicQos ros_qos, std::string bus_topic, TopicQos bus_qos,
+                           RosQos ros_qos, std::string bus_topic, BusQos bus_qos,
                            detail::TopicBuiltin builtin, std::shared_ptr<TopicMapper> custom)
       : state_(std::move(state)),
         ros_topic_(std::move(ros_topic)),
@@ -171,9 +174,9 @@ class Ros2BridgeRos2ToBusReady {
  private:
   std::shared_ptr<detail::BuilderState> state_;
   std::string ros_topic_;
-  TopicQos ros_qos_;
+  RosQos ros_qos_;
   std::string bus_topic_;
-  TopicQos bus_qos_;
+  BusQos bus_qos_;
   detail::TopicBuiltin builtin_ = detail::TopicBuiltin::StdMsgsString;
   std::shared_ptr<TopicMapper> custom_;
   bool lazy_ = false;
@@ -183,7 +186,7 @@ class Ros2BridgeRos2ToBusReady {
 class Ros2BridgeFromBus {
  public:
   Ros2BridgeFromBus(std::shared_ptr<detail::BuilderState> state, std::string bus_topic,
-                    TopicQos bus_qos)
+                    BusQos bus_qos)
       : state_(std::move(state)), bus_topic_(std::move(bus_topic)), bus_qos_(bus_qos) {}
 
   Ros2BridgeFromBus(const Ros2BridgeFromBus &) = delete;
@@ -191,18 +194,18 @@ class Ros2BridgeFromBus {
   Ros2BridgeFromBus(Ros2BridgeFromBus &&) noexcept = default;
   Ros2BridgeFromBus &operator=(Ros2BridgeFromBus &&) noexcept = default;
 
-  Ros2BridgeFromBusToRos to_ros(std::string ros_topic, TopicQos ros_qos) &&;
+  Ros2BridgeFromBusToRos to_ros(std::string ros_topic, RosQos ros_qos) &&;
 
  private:
   std::shared_ptr<detail::BuilderState> state_;
   std::string bus_topic_;
-  TopicQos bus_qos_;
+  BusQos bus_qos_;
 };
 
 class Ros2BridgeFromBusToRos {
  public:
   Ros2BridgeFromBusToRos(std::shared_ptr<detail::BuilderState> state, std::string ros_topic,
-                         TopicQos ros_qos, std::string bus_topic, TopicQos bus_qos)
+                         RosQos ros_qos, std::string bus_topic, BusQos bus_qos)
       : state_(std::move(state)),
         ros_topic_(std::move(ros_topic)),
         ros_qos_(ros_qos),
@@ -223,15 +226,15 @@ class Ros2BridgeFromBusToRos {
  private:
   std::shared_ptr<detail::BuilderState> state_;
   std::string ros_topic_;
-  TopicQos ros_qos_;
+  RosQos ros_qos_;
   std::string bus_topic_;
-  TopicQos bus_qos_;
+  BusQos bus_qos_;
 };
 
 class Ros2BridgeBusToRosReady {
  public:
   Ros2BridgeBusToRosReady(std::shared_ptr<detail::BuilderState> state, std::string ros_topic,
-                          TopicQos ros_qos, std::string bus_topic, TopicQos bus_qos,
+                          RosQos ros_qos, std::string bus_topic, BusQos bus_qos,
                           detail::TopicBuiltin builtin, std::shared_ptr<TopicMapper> custom)
       : state_(std::move(state)),
         ros_topic_(std::move(ros_topic)),
@@ -251,9 +254,9 @@ class Ros2BridgeBusToRosReady {
  private:
   std::shared_ptr<detail::BuilderState> state_;
   std::string ros_topic_;
-  TopicQos ros_qos_;
+  RosQos ros_qos_;
   std::string bus_topic_;
-  TopicQos bus_qos_;
+  BusQos bus_qos_;
   detail::TopicBuiltin builtin_ = detail::TopicBuiltin::StdMsgsString;
   std::shared_ptr<TopicMapper> custom_;
 };
@@ -281,8 +284,8 @@ class Ros2BridgeService {
   Ros2BridgeService(Ros2BridgeService &&) noexcept = default;
   Ros2BridgeService &operator=(Ros2BridgeService &&) noexcept = default;
 
-  Ros2BridgeServiceFromRos from_ros(std::string ros_service, TopicQos ros_qos) &&;
-  Ros2BridgeServiceFromBus from_bus(std::string bus_service, TopicQos bus_qos) &&;
+  Ros2BridgeServiceFromRos from_ros(std::string ros_service, RosQos ros_qos) &&;
+  Ros2BridgeServiceFromBus from_bus(std::string bus_service, BusQos bus_qos) &&;
 
  private:
   std::shared_ptr<detail::BuilderState> state_;
@@ -291,7 +294,7 @@ class Ros2BridgeService {
 class Ros2BridgeServiceFromRos {
  public:
   Ros2BridgeServiceFromRos(std::shared_ptr<detail::BuilderState> state, std::string ros_service,
-                           TopicQos ros_qos)
+                           RosQos ros_qos)
       : state_(std::move(state)), ros_service_(std::move(ros_service)), ros_qos_(ros_qos) {}
 
   Ros2BridgeServiceFromRos(const Ros2BridgeServiceFromRos &) = delete;
@@ -299,18 +302,18 @@ class Ros2BridgeServiceFromRos {
   Ros2BridgeServiceFromRos(Ros2BridgeServiceFromRos &&) noexcept = default;
   Ros2BridgeServiceFromRos &operator=(Ros2BridgeServiceFromRos &&) noexcept = default;
 
-  Ros2BridgeServicePair to_bus(std::string bus_service, TopicQos bus_qos) &&;
+  Ros2BridgeServicePair to_bus(std::string bus_service, BusQos bus_qos) &&;
 
  private:
   std::shared_ptr<detail::BuilderState> state_;
   std::string ros_service_;
-  TopicQos ros_qos_;
+  RosQos ros_qos_;
 };
 
 class Ros2BridgeServiceFromBus {
  public:
   Ros2BridgeServiceFromBus(std::shared_ptr<detail::BuilderState> state, std::string bus_service,
-                           TopicQos bus_qos)
+                           BusQos bus_qos)
       : state_(std::move(state)), bus_service_(std::move(bus_service)), bus_qos_(bus_qos) {}
 
   Ros2BridgeServiceFromBus(const Ros2BridgeServiceFromBus &) = delete;
@@ -318,18 +321,18 @@ class Ros2BridgeServiceFromBus {
   Ros2BridgeServiceFromBus(Ros2BridgeServiceFromBus &&) noexcept = default;
   Ros2BridgeServiceFromBus &operator=(Ros2BridgeServiceFromBus &&) noexcept = default;
 
-  Ros2BridgeServicePair to_ros(std::string ros_service, TopicQos ros_qos) &&;
+  Ros2BridgeServicePair to_ros(std::string ros_service, RosQos ros_qos) &&;
 
  private:
   std::shared_ptr<detail::BuilderState> state_;
   std::string bus_service_;
-  TopicQos bus_qos_;
+  BusQos bus_qos_;
 };
 
 class Ros2BridgeServicePair {
  public:
   Ros2BridgeServicePair(std::shared_ptr<detail::BuilderState> state, std::string ros_service,
-                        std::string bus_service, TopicQos ros_qos, TopicQos bus_qos,
+                        std::string bus_service, RosQos ros_qos, BusQos bus_qos,
                         Direction direction)
       : state_(std::move(state)),
         ros_service_(std::move(ros_service)),
@@ -351,16 +354,16 @@ class Ros2BridgeServicePair {
   std::shared_ptr<detail::BuilderState> state_;
   std::string ros_service_;
   std::string bus_service_;
-  TopicQos ros_qos_;
-  TopicQos bus_qos_;
+  RosQos ros_qos_;
+  BusQos bus_qos_;
   Direction direction_;
 };
 
 class Ros2BridgeServiceReady {
  public:
   Ros2BridgeServiceReady(std::shared_ptr<detail::BuilderState> state, std::string ros_service,
-                         std::string bus_service, Direction direction, TopicQos ros_qos,
-                         TopicQos bus_qos, detail::ServiceBuiltin builtin,
+                         std::string bus_service, Direction direction, RosQos ros_qos,
+                         BusQos bus_qos, detail::ServiceBuiltin builtin,
                          std::shared_ptr<ServiceMapper> custom)
       : state_(std::move(state)),
         ros_service_(std::move(ros_service)),
@@ -381,6 +384,13 @@ class Ros2BridgeServiceReady {
     return std::move(*this);
   }
 
+  /// Calls bridged in parallel on this route (default `kServiceConcurrency`). Each slot
+  /// owns its own bus client; calls beyond it wait for a free slot.
+  Ros2BridgeServiceReady &&concurrency(std::size_t n) && {
+    concurrency_ = n == 0 ? 1 : n;
+    return std::move(*this);
+  }
+
   Ros2BridgeBuilder add() &&;
 
  private:
@@ -388,9 +398,10 @@ class Ros2BridgeServiceReady {
   std::string ros_service_;
   std::string bus_service_;
   Direction direction_;
-  TopicQos ros_qos_ = TopicQos::ros_default();
-  TopicQos bus_qos_ = TopicQos::bus();
+  RosQos ros_qos_ = RosQos::ros_default();
+  BusQos bus_qos_ = BusQos::stream();
   double timeout_secs_ = kServiceCallTimeoutSecs;
+  std::size_t concurrency_ = kServiceConcurrency;
   detail::ServiceBuiltin builtin_ = detail::ServiceBuiltin::Trigger;
   std::shared_ptr<ServiceMapper> custom_;
 };
@@ -406,8 +417,8 @@ class Ros2BridgeAction {
   Ros2BridgeAction(Ros2BridgeAction &&) noexcept = default;
   Ros2BridgeAction &operator=(Ros2BridgeAction &&) noexcept = default;
 
-  Ros2BridgeActionFromRos from_ros(std::string ros_action, TopicQos ros_qos) &&;
-  Ros2BridgeActionFromBus from_bus(std::string bus_action, TopicQos bus_qos) &&;
+  Ros2BridgeActionFromRos from_ros(std::string ros_action, RosQos ros_qos) &&;
+  Ros2BridgeActionFromBus from_bus(std::string bus_action, BusQos bus_qos) &&;
 
  private:
   std::shared_ptr<detail::BuilderState> state_;
@@ -416,7 +427,7 @@ class Ros2BridgeAction {
 class Ros2BridgeActionFromRos {
  public:
   Ros2BridgeActionFromRos(std::shared_ptr<detail::BuilderState> state, std::string ros_action,
-                          TopicQos ros_qos)
+                          RosQos ros_qos)
       : state_(std::move(state)), ros_action_(std::move(ros_action)), ros_qos_(ros_qos) {}
 
   Ros2BridgeActionFromRos(const Ros2BridgeActionFromRos &) = delete;
@@ -424,18 +435,18 @@ class Ros2BridgeActionFromRos {
   Ros2BridgeActionFromRos(Ros2BridgeActionFromRos &&) noexcept = default;
   Ros2BridgeActionFromRos &operator=(Ros2BridgeActionFromRos &&) noexcept = default;
 
-  Ros2BridgeActionPair to_bus(std::string bus_action, TopicQos bus_qos) &&;
+  Ros2BridgeActionPair to_bus(std::string bus_action, BusQos bus_qos) &&;
 
  private:
   std::shared_ptr<detail::BuilderState> state_;
   std::string ros_action_;
-  TopicQos ros_qos_;
+  RosQos ros_qos_;
 };
 
 class Ros2BridgeActionFromBus {
  public:
   Ros2BridgeActionFromBus(std::shared_ptr<detail::BuilderState> state, std::string bus_action,
-                          TopicQos bus_qos)
+                          BusQos bus_qos)
       : state_(std::move(state)), bus_action_(std::move(bus_action)), bus_qos_(bus_qos) {}
 
   Ros2BridgeActionFromBus(const Ros2BridgeActionFromBus &) = delete;
@@ -443,18 +454,18 @@ class Ros2BridgeActionFromBus {
   Ros2BridgeActionFromBus(Ros2BridgeActionFromBus &&) noexcept = default;
   Ros2BridgeActionFromBus &operator=(Ros2BridgeActionFromBus &&) noexcept = default;
 
-  Ros2BridgeActionPair to_ros(std::string ros_action, TopicQos ros_qos) &&;
+  Ros2BridgeActionPair to_ros(std::string ros_action, RosQos ros_qos) &&;
 
  private:
   std::shared_ptr<detail::BuilderState> state_;
   std::string bus_action_;
-  TopicQos bus_qos_;
+  BusQos bus_qos_;
 };
 
 class Ros2BridgeActionPair {
  public:
   Ros2BridgeActionPair(std::shared_ptr<detail::BuilderState> state, std::string ros_action,
-                       std::string bus_action, TopicQos ros_qos, TopicQos bus_qos,
+                       std::string bus_action, RosQos ros_qos, BusQos bus_qos,
                        Direction direction)
       : state_(std::move(state)),
         ros_action_(std::move(ros_action)),
@@ -468,23 +479,25 @@ class Ros2BridgeActionPair {
   Ros2BridgeActionPair(Ros2BridgeActionPair &&) noexcept = default;
   Ros2BridgeActionPair &operator=(Ros2BridgeActionPair &&) noexcept = default;
 
+#ifdef ROBOT_BUS_FIBONACCI_MAPPER
   Ros2BridgeActionReady mapper(FibonacciActionMapper) &&;
+#endif
   Ros2BridgeActionReady mapper(std::shared_ptr<ActionMapper> mapper) &&;
 
  private:
   std::shared_ptr<detail::BuilderState> state_;
   std::string ros_action_;
   std::string bus_action_;
-  TopicQos ros_qos_;
-  TopicQos bus_qos_;
+  RosQos ros_qos_;
+  BusQos bus_qos_;
   Direction direction_;
 };
 
 class Ros2BridgeActionReady {
  public:
   Ros2BridgeActionReady(std::shared_ptr<detail::BuilderState> state, std::string ros_action,
-                        std::string bus_action, Direction direction, TopicQos ros_qos,
-                        TopicQos bus_qos, detail::ActionBuiltin builtin,
+                        std::string bus_action, Direction direction, RosQos ros_qos,
+                        BusQos bus_qos, detail::ActionBuiltin builtin,
                         std::shared_ptr<ActionMapper> custom)
       : state_(std::move(state)),
         ros_action_(std::move(ros_action)),
@@ -505,6 +518,12 @@ class Ros2BridgeActionReady {
     return std::move(*this);
   }
 
+  /// Goals bridged in parallel on this route (default `kActionConcurrency`).
+  Ros2BridgeActionReady &&concurrency(std::size_t n) && {
+    concurrency_ = n == 0 ? 1 : n;
+    return std::move(*this);
+  }
+
   Ros2BridgeBuilder add() &&;
 
  private:
@@ -512,9 +531,10 @@ class Ros2BridgeActionReady {
   std::string ros_action_;
   std::string bus_action_;
   Direction direction_;
-  TopicQos ros_qos_ = TopicQos::ros_default();
-  TopicQos bus_qos_ = TopicQos::bus();
+  RosQos ros_qos_ = RosQos::ros_default();
+  BusQos bus_qos_ = BusQos::stream();
   double timeout_secs_ = kActionCallTimeoutSecs;
+  std::size_t concurrency_ = kActionConcurrency;
   detail::ActionBuiltin builtin_ = detail::ActionBuiltin::Fibonacci;
   std::shared_ptr<ActionMapper> custom_;
 };
@@ -547,6 +567,12 @@ class Ros2BridgeBuilder {
     return std::move(*this);
   }
 
+  /// Who owns the rclcpp context (`Shared` by default).
+  Ros2BridgeBuilder &&ros_context(RosContextPolicy policy) && {
+    state_->ros_context = policy;
+    return std::move(*this);
+  }
+
   Ros2BridgeBuilder &&bus_ipc_at(const std::string &dir) && {
     state_->bus.kind = detail::BusTransportKind::IpcAt;
     state_->bus.ipc_path = dir;
@@ -564,13 +590,12 @@ class Ros2BridgeBuilder {
     return std::move(*this);
   }
 
-  Ros2BridgeFromRos from_ros(std::string ros_topic, TopicQos ros_qos) && {
+  Ros2BridgeFromRos from_ros(std::string ros_topic, RosQos ros_qos) && {
     auto state = std::move(state_);
     return Ros2BridgeFromRos(std::move(state), std::move(ros_topic), ros_qos);
   }
 
-  Ros2BridgeFromBus from_bus(std::string bus_topic, TopicQos bus_qos) && {
-    require_bus_best_effort(bus_qos);
+  Ros2BridgeFromBus from_bus(std::string bus_topic, BusQos bus_qos) && {
     auto state = std::move(state_);
     return Ros2BridgeFromBus(std::move(state), std::move(bus_topic), bus_qos);
   }
@@ -609,8 +634,7 @@ class Ros2BridgeBuilder {
 
 
 inline Ros2BridgeFromRosToBus Ros2BridgeFromRos::to_bus(std::string bus_topic,
-                                                       TopicQos bus_qos) && {
-  require_bus_best_effort(bus_qos);
+                                                       BusQos bus_qos) && {
   return Ros2BridgeFromRosToBus(std::move(state_), std::move(ros_topic_), ros_qos_,
                                 std::move(bus_topic), bus_qos);
 }
@@ -657,7 +681,7 @@ inline Ros2BridgeBuilder Ros2BridgeRos2ToBusReady::add() && {
 }
 
 inline Ros2BridgeFromBusToRos Ros2BridgeFromBus::to_ros(std::string ros_topic,
-                                                       TopicQos ros_qos) && {
+                                                       RosQos ros_qos) && {
   return Ros2BridgeFromBusToRos(std::move(state_), std::move(ros_topic), ros_qos,
                                 std::move(bus_topic_), bus_qos_);
 }
@@ -699,25 +723,23 @@ inline Ros2BridgeBuilder Ros2BridgeBusToRosReady::add() && {
 }
 
 inline Ros2BridgeServiceFromRos Ros2BridgeService::from_ros(std::string ros_service,
-                                                            TopicQos ros_qos) && {
+                                                            RosQos ros_qos) && {
   return Ros2BridgeServiceFromRos(std::move(state_), std::move(ros_service), ros_qos);
 }
 
 inline Ros2BridgeServiceFromBus Ros2BridgeService::from_bus(std::string bus_service,
-                                                            TopicQos bus_qos) && {
-  require_bus_best_effort(bus_qos);
+                                                            BusQos bus_qos) && {
   return Ros2BridgeServiceFromBus(std::move(state_), std::move(bus_service), bus_qos);
 }
 
 inline Ros2BridgeServicePair Ros2BridgeServiceFromRos::to_bus(std::string bus_service,
-                                                             TopicQos bus_qos) && {
-  require_bus_best_effort(bus_qos);
+                                                             BusQos bus_qos) && {
   return Ros2BridgeServicePair(std::move(state_), std::move(ros_service_), std::move(bus_service),
                                ros_qos_, bus_qos, Direction::Ros2ToBus);
 }
 
 inline Ros2BridgeServicePair Ros2BridgeServiceFromBus::to_ros(std::string ros_service,
-                                                             TopicQos ros_qos) && {
+                                                             RosQos ros_qos) && {
   return Ros2BridgeServicePair(std::move(state_), std::move(ros_service), std::move(bus_service_),
                                ros_qos, bus_qos_, Direction::BusToRos2);
 }
@@ -750,6 +772,7 @@ inline Ros2BridgeBuilder Ros2BridgeServiceReady::add() && {
   spec.bus_service = std::move(bus_service_);
   spec.direction = direction_;
   spec.timeout_secs = timeout_secs_;
+  spec.concurrency = concurrency_;
   spec.builtin = builtin_;
   spec.custom = std::move(custom_);
   spec.ros_qos = ros_qos_;
@@ -759,34 +782,34 @@ inline Ros2BridgeBuilder Ros2BridgeServiceReady::add() && {
 }
 
 inline Ros2BridgeActionFromRos Ros2BridgeAction::from_ros(std::string ros_action,
-                                                         TopicQos ros_qos) && {
+                                                         RosQos ros_qos) && {
   return Ros2BridgeActionFromRos(std::move(state_), std::move(ros_action), ros_qos);
 }
 
 inline Ros2BridgeActionFromBus Ros2BridgeAction::from_bus(std::string bus_action,
-                                                         TopicQos bus_qos) && {
-  require_bus_best_effort(bus_qos);
+                                                         BusQos bus_qos) && {
   return Ros2BridgeActionFromBus(std::move(state_), std::move(bus_action), bus_qos);
 }
 
 inline Ros2BridgeActionPair Ros2BridgeActionFromRos::to_bus(std::string bus_action,
-                                                           TopicQos bus_qos) && {
-  require_bus_best_effort(bus_qos);
+                                                           BusQos bus_qos) && {
   return Ros2BridgeActionPair(std::move(state_), std::move(ros_action_), std::move(bus_action),
                               ros_qos_, bus_qos, Direction::Ros2ToBus);
 }
 
 inline Ros2BridgeActionPair Ros2BridgeActionFromBus::to_ros(std::string ros_action,
-                                                           TopicQos ros_qos) && {
+                                                           RosQos ros_qos) && {
   return Ros2BridgeActionPair(std::move(state_), std::move(ros_action), std::move(bus_action_),
                               ros_qos, bus_qos_, Direction::BusToRos2);
 }
 
+#ifdef ROBOT_BUS_FIBONACCI_MAPPER
 inline Ros2BridgeActionReady Ros2BridgeActionPair::mapper(FibonacciActionMapper) && {
   return Ros2BridgeActionReady(std::move(state_), std::move(ros_action_), std::move(bus_action_),
                                direction_, ros_qos_, bus_qos_, detail::ActionBuiltin::Fibonacci,
                                nullptr);
 }
+#endif
 
 inline Ros2BridgeActionReady Ros2BridgeActionPair::mapper(
     std::shared_ptr<ActionMapper> mapper) && {
@@ -804,6 +827,7 @@ inline Ros2BridgeBuilder Ros2BridgeActionReady::add() && {
   spec.bus_action = std::move(bus_action_);
   spec.direction = direction_;
   spec.timeout_secs = timeout_secs_;
+  spec.concurrency = concurrency_;
   spec.builtin = builtin_;
   spec.custom = std::move(custom_);
   spec.ros_qos = ros_qos_;

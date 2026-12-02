@@ -2,6 +2,8 @@
 
 #include <robot_bus/ros2_bridge_qos.hpp>
 
+#include <memory>
+
 namespace robot_bus {
 
 /// Topic codec. Builtins are ZSTs; custom mappers override `attach` (ROS2 builds).
@@ -34,7 +36,9 @@ class ServiceMapper {
 };
 
 /// Action codec. Custom: override `attach` with concrete action types.
-class ActionMapper {
+/// Always owned by a `shared_ptr` (the builder guarantees it): bridged action goals run on
+/// worker threads and keep the mapper alive through `shared_from_this()`.
+class ActionMapper : public std::enable_shared_from_this<ActionMapper> {
  public:
   virtual ~ActionMapper() = default;
   virtual const char *type_name() const = 0;
@@ -59,10 +63,12 @@ struct SetBoolServiceMapper : ServiceMapper {
   const char *type_name() const override { return "std_srvs/srv/SetBool"; }
 };
 
-/// Builtin: `example_interfaces/action/Fibonacci`.
+#ifdef ROBOT_BUS_FIBONACCI_MAPPER
+/// Demo builtin: `example_interfaces/action/Fibonacci` (needs `ROBOT_BUS_ROS2_DEMO` on ROS builds).
 struct FibonacciActionMapper : ActionMapper {
   const char *type_name() const override { return "example_interfaces/action/Fibonacci"; }
 };
+#endif
 
 }  // namespace robot_bus
 

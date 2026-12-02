@@ -44,8 +44,11 @@ def camera_info_to_ros(bus):
     out.width = bus.width
     out.distortion_model = str(bus.distortion_model)
     out.d = list(bus.d)
+    _convert.check_len("sensor_msgs/CameraInfo.k", len(bus.k), 9)
     out.k = list(bus.k)
+    _convert.check_len("sensor_msgs/CameraInfo.r", len(bus.r), 9)
     out.r = list(bus.r)
+    _convert.check_len("sensor_msgs/CameraInfo.p", len(bus.p), 12)
     out.p = list(bus.p)
     out.binning_x = bus.binning_x
     out.binning_y = bus.binning_y

@@ -39,10 +39,13 @@ inline ::sensor_msgs::msg::Imu imu_to_ros(const ::sensor_msgs::msg::v1::Imu &bus
   ::sensor_msgs::msg::Imu out;
   out.header = ::robot_bus::ros2_bridge_mappers::std_msgs::header_to_ros(bus.header());
   out.orientation = ::robot_bus::ros2_bridge_mappers::geometry_msgs::quaternion_to_ros(bus.orientation());
+  ::robot_bus::ros2_bridge_mappers::check_len("sensor_msgs/Imu.orientation_covariance", static_cast<std::size_t>(bus.orientation_covariance().size()), 9);
   ::robot_bus::ros2_bridge_mappers::copy_seq(out.orientation_covariance, bus.orientation_covariance());
   out.angular_velocity = ::robot_bus::ros2_bridge_mappers::geometry_msgs::vector3_to_ros(bus.angular_velocity());
+  ::robot_bus::ros2_bridge_mappers::check_len("sensor_msgs/Imu.angular_velocity_covariance", static_cast<std::size_t>(bus.angular_velocity_covariance().size()), 9);
   ::robot_bus::ros2_bridge_mappers::copy_seq(out.angular_velocity_covariance, bus.angular_velocity_covariance());
   out.linear_acceleration = ::robot_bus::ros2_bridge_mappers::geometry_msgs::vector3_to_ros(bus.linear_acceleration());
+  ::robot_bus::ros2_bridge_mappers::check_len("sensor_msgs/Imu.linear_acceleration_covariance", static_cast<std::size_t>(bus.linear_acceleration_covariance().size()), 9);
   ::robot_bus::ros2_bridge_mappers::copy_seq(out.linear_acceleration_covariance, bus.linear_acceleration_covariance());
   return out;
 }

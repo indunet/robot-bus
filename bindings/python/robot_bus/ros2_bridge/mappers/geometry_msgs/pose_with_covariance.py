@@ -30,6 +30,7 @@ def pose_with_covariance_to_ros(bus):
 
     out = RosMsg()
     out.pose = pose_to_ros(bus.pose)
+    _convert.check_len("geometry_msgs/PoseWithCovariance.covariance", len(bus.covariance), 36)
     out.covariance = list(bus.covariance)
     return out
 

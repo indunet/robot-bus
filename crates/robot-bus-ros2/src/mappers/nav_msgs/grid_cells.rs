@@ -21,9 +21,7 @@ pub(crate) fn grid_cells_to_ros(
     bus: robot_bus::nav_msgs::msg::v1::GridCells,
 ) -> ros_env::nav_msgs::msg::GridCells {
     ros_env::nav_msgs::msg::GridCells {
-        header: crate::mappers::std_msgs::header::header_to_ros(
-            bus.header.unwrap_or_default(),
-        ),
+        header: crate::mappers::std_msgs::header::header_to_ros(bus.header.unwrap_or_default()),
         cell_width: bus.cell_width,
         cell_height: bus.cell_height,
         cells: bus

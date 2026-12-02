@@ -10,6 +10,9 @@ option(ROBOT_BUS_BUILD_TESTS "Build C++ smoke tests" ON)
 option(ROBOT_BUS_BUILD_MSGS "Build librobot_bus_msgs from generated protobufs" ON)
 # Build native rclcpp Ros2Bridge library (does NOT enable cargo --features ros2).
 option(ROBOT_BUS_ROS2 "Enable native C++ ROS 2 bridge (rclcpp)" OFF)
+option(ROBOT_BUS_ROS2_DEMO
+  "With ROBOT_BUS_ROS2: also build the example_interfaces demo (Fibonacci mapper, examples, tests); needs ros-<distro>-example-interfaces"
+  ON)
 
 # Prefer protobuf's CMake package config so Abseil INTERFACE deps propagate
 # (ABSL_CONSUME_DLL / PROTOBUF_USE_DLLS on Windows shared builds). CMake's
@@ -264,7 +267,9 @@ if(ROBOT_BUS_ROS2)
   find_package(geometry_msgs REQUIRED)
   find_package(nav_msgs REQUIRED)
   find_package(std_srvs REQUIRED)
-  find_package(example_interfaces REQUIRED)
+  if(ROBOT_BUS_ROS2_DEMO)
+    find_package(example_interfaces REQUIRED)
+  endif()
   find_package(builtin_interfaces REQUIRED)
   find_package(action_msgs REQUIRED)
   find_package(diagnostic_msgs REQUIRED)
@@ -281,6 +286,9 @@ if(ROBOT_BUS_ROS2)
     src/ros2_bridge_wire.cpp)
   add_library(robot_bus::ros2_bridge ALIAS robot_bus_ros2_bridge)
   target_compile_definitions(robot_bus_ros2_bridge PUBLIC ROBOT_BUS_HAS_ROS2)
+  if(ROBOT_BUS_ROS2_DEMO)
+    target_compile_definitions(robot_bus_ros2_bridge PUBLIC ROBOT_BUS_HAS_ROS2_DEMO)
+  endif()
   target_include_directories(robot_bus_ros2_bridge
     PUBLIC
       $<BUILD_INTERFACE:${ROBOT_BUS_INCLUDE_DIR}>
@@ -297,7 +305,6 @@ if(ROBOT_BUS_ROS2)
       ${geometry_msgs_TARGETS}
       ${nav_msgs_TARGETS}
       ${std_srvs_TARGETS}
-      ${example_interfaces_TARGETS}
       ${builtin_interfaces_TARGETS}
       ${action_msgs_TARGETS}
       ${diagnostic_msgs_TARGETS}
@@ -307,10 +314,17 @@ if(ROBOT_BUS_ROS2)
       ${trajectory_msgs_TARGETS}
       ${unique_identifier_msgs_TARGETS}
       ${visualization_msgs_TARGETS})
+  if(ROBOT_BUS_ROS2_DEMO)
+    target_link_libraries(robot_bus_ros2_bridge PUBLIC ${example_interfaces_TARGETS})
+  endif()
   # ament packages export modern targets via *_TARGETS; fall back to older names.
-  foreach(_pkg std_msgs sensor_msgs geometry_msgs nav_msgs std_srvs example_interfaces
+  set(_ros2_pkgs std_msgs sensor_msgs geometry_msgs nav_msgs std_srvs
                builtin_interfaces action_msgs diagnostic_msgs shape_msgs stereo_msgs
                tf2_msgs trajectory_msgs unique_identifier_msgs visualization_msgs)
+  if(ROBOT_BUS_ROS2_DEMO)
+    list(APPEND _ros2_pkgs example_interfaces)
+  endif()
+  foreach(_pkg ${_ros2_pkgs})
     if(TARGET ${_pkg}::${_pkg})
       target_link_libraries(robot_bus_ros2_bridge PUBLIC ${_pkg}::${_pkg})
     endif()
@@ -338,7 +352,8 @@ if(ROBOT_BUS_BUILD_TESTS)
     typed_api
     interop_peer
     ros2_bridge_stub
-    ros2_bridge_diagnostics)
+    ros2_bridge_diagnostics
+    ros2_bridge_conformance)  # run via `just test-ros2-conformance` (needs exported TSV)
 
   set(ROBOT_BUS_TEST_TARGETS)
   foreach(t ${ROBOT_BUS_TEST_SOURCES})
@@ -353,11 +368,18 @@ if(ROBOT_BUS_BUILD_TESTS)
   endforeach()
   if(ROBOT_BUS_ROS2)
     # Real rclcpp integration; needs a sourced ROS 2 (not part of the stub-only CI build).
-    add_executable(ros2_bridge_service_failure tests/ros2_bridge_service_failure.cpp)
-    target_include_directories(ros2_bridge_service_failure PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
-    target_link_libraries(ros2_bridge_service_failure PRIVATE robot_bus robot_bus_msgs robot_bus_ros2_bridge)
-    add_dependencies(ros2_bridge_service_failure robot_bus_ffi_build)
-    list(APPEND ROBOT_BUS_TEST_TARGETS ros2_bridge_service_failure)
+    if(ROBOT_BUS_ROS2_DEMO)  # uses example_interfaces/AddTwoInts
+      add_executable(ros2_bridge_service_failure tests/ros2_bridge_service_failure.cpp)
+      target_include_directories(ros2_bridge_service_failure PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+      target_link_libraries(ros2_bridge_service_failure PRIVATE robot_bus robot_bus_msgs robot_bus_ros2_bridge)
+      add_dependencies(ros2_bridge_service_failure robot_bus_ffi_build)
+      list(APPEND ROBOT_BUS_TEST_TARGETS ros2_bridge_service_failure)
+    endif()
+    add_executable(ros2_bridge_rpc_isolation tests/ros2_bridge_rpc_isolation.cpp)
+    target_include_directories(ros2_bridge_rpc_isolation PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    target_link_libraries(ros2_bridge_rpc_isolation PRIVATE robot_bus robot_bus_msgs robot_bus_ros2_bridge)
+    add_dependencies(ros2_bridge_rpc_isolation robot_bus_ffi_build)
+    list(APPEND ROBOT_BUS_TEST_TARGETS ros2_bridge_rpc_isolation)
   endif()
   add_custom_target(cpp_tests DEPENDS ${ROBOT_BUS_TEST_TARGETS})
 endif()
@@ -384,7 +406,7 @@ if(ROBOT_BUS_BUILD_EXAMPLES)
       RUNTIME_OUTPUT_DIRECTORY "${ROBOT_BUS_EXAMPLES_ROOT}/build")
     list(APPEND ROBOT_BUS_EXAMPLE_TARGETS ${target_name})
   endforeach()
-  if(ROBOT_BUS_ROS2)
+  if(ROBOT_BUS_ROS2 AND ROBOT_BUS_ROS2_DEMO)  # examples use example_interfaces
     add_executable(ros2_bridge_builtin
       "${ROBOT_BUS_EXAMPLES_ROOT}/ros2_bridge/cpp/builtin.cpp")
     target_link_libraries(ros2_bridge_builtin PRIVATE

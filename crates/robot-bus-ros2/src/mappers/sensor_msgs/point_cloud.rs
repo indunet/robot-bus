@@ -24,9 +24,7 @@ pub(crate) fn point_cloud_to_ros(
     bus: robot_bus::sensor_msgs::msg::v1::PointCloud,
 ) -> ros_env::sensor_msgs::msg::PointCloud {
     ros_env::sensor_msgs::msg::PointCloud {
-        header: crate::mappers::std_msgs::header::header_to_ros(
-            bus.header.unwrap_or_default(),
-        ),
+        header: crate::mappers::std_msgs::header::header_to_ros(bus.header.unwrap_or_default()),
         points: bus
             .points
             .into_iter()

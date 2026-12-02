@@ -8,9 +8,7 @@ pub(crate) fn interactive_marker_control_to_bus(
     robot_bus::visualization_msgs::msg::v1::InteractiveMarkerControl {
         name: crate::mappers::convert::from_ros_string(msg.name),
         orientation: Some(
-            crate::mappers::geometry_msgs::quaternion::quaternion_to_bus(
-                msg.orientation,
-            ),
+            crate::mappers::geometry_msgs::quaternion::quaternion_to_bus(msg.orientation),
         ),
         orientation_mode: msg.orientation_mode.into(),
         interaction_mode: msg.interaction_mode.into(),

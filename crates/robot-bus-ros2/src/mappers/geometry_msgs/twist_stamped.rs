@@ -7,7 +7,9 @@ pub(crate) fn twist_stamped_to_bus(
 ) -> robot_bus::geometry_msgs::msg::v1::TwistStamped {
     robot_bus::geometry_msgs::msg::v1::TwistStamped {
         header: Some(crate::mappers::std_msgs::header::header_to_bus(msg.header)),
-        twist: Some(crate::mappers::geometry_msgs::twist::twist_to_bus(msg.twist)),
+        twist: Some(crate::mappers::geometry_msgs::twist::twist_to_bus(
+            msg.twist,
+        )),
     }
 }
 
@@ -15,12 +17,8 @@ pub(crate) fn twist_stamped_to_ros(
     bus: robot_bus::geometry_msgs::msg::v1::TwistStamped,
 ) -> ros_env::geometry_msgs::msg::TwistStamped {
     ros_env::geometry_msgs::msg::TwistStamped {
-        header: crate::mappers::std_msgs::header::header_to_ros(
-            bus.header.unwrap_or_default(),
-        ),
-        twist: crate::mappers::geometry_msgs::twist::twist_to_ros(
-            bus.twist.unwrap_or_default(),
-        ),
+        header: crate::mappers::std_msgs::header::header_to_ros(bus.header.unwrap_or_default()),
+        twist: crate::mappers::geometry_msgs::twist::twist_to_ros(bus.twist.unwrap_or_default()),
     }
 }
 

@@ -8,6 +8,7 @@ mod config;
 mod rpc;
 mod specs;
 mod topic;
+mod validate;
 mod wire;
 
 #[cfg(test)]
@@ -18,15 +19,17 @@ use std::sync::Arc;
 use super::mapper::{ActionMapper, ServiceMapper, TopicMapper};
 
 pub use bridge::Ros2Bridge;
-pub use config::Ros2BridgeBuilder;
+pub use config::{Ros2BridgeBuilder, RosContextPolicy};
 pub use rpc::{
     Action, ActionFromBus, ActionFromRos, ActionPair, ActionReady, Service, ServiceFromBus,
     ServiceFromRos, ServicePair, ServiceReady,
 };
 pub use specs::{ACTION_CALL_TIMEOUT, SERVICE_CALL_TIMEOUT};
-pub use topic::{BusToRos2Ready, FromBus, FromBusToRos, FromRos, FromRosToBus, Ros2ToBusReady};
+pub use topic::{
+    BusToRos2Ready, FromBus, FromBusToRos, FromRos, FromRosToBus, Ros2ToBusReady, Topic,
+};
 
-pub use super::mapper::TopicQos;
+pub use super::mapper::{BusQos, RosQos};
 
 /// Console / log label: `type_name()` if set, else the Rust type's last path segment.
 pub(crate) fn topic_mapper_label(mapper: &dyn TopicMapper, rust_name: &str) -> String {

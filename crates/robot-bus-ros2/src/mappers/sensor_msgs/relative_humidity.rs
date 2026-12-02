@@ -16,9 +16,7 @@ pub(crate) fn relative_humidity_to_ros(
     bus: robot_bus::sensor_msgs::msg::v1::RelativeHumidity,
 ) -> ros_env::sensor_msgs::msg::RelativeHumidity {
     ros_env::sensor_msgs::msg::RelativeHumidity {
-        header: crate::mappers::std_msgs::header::header_to_ros(
-            bus.header.unwrap_or_default(),
-        ),
+        header: crate::mappers::std_msgs::header::header_to_ros(bus.header.unwrap_or_default()),
         relative_humidity: bus.relative_humidity,
         variance: bus.variance,
     }

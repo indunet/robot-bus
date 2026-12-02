@@ -25,18 +25,13 @@ pub(crate) fn disparity_image_to_ros(
     bus: robot_bus::stereo_msgs::msg::v1::DisparityImage,
 ) -> ros_env::stereo_msgs::msg::DisparityImage {
     ros_env::stereo_msgs::msg::DisparityImage {
-        header: crate::mappers::std_msgs::header::header_to_ros(
-            bus.header.unwrap_or_default(),
-        ),
-        image: crate::mappers::sensor_msgs::image::image_to_ros(
-            bus.image.unwrap_or_default(),
-        ),
+        header: crate::mappers::std_msgs::header::header_to_ros(bus.header.unwrap_or_default()),
+        image: crate::mappers::sensor_msgs::image::image_to_ros(bus.image.unwrap_or_default()),
         f: bus.f,
         t: bus.t,
-        valid_window:
-            crate::mappers::sensor_msgs::region_of_interest::region_of_interest_to_ros(
-                bus.valid_window.unwrap_or_default(),
-            ),
+        valid_window: crate::mappers::sensor_msgs::region_of_interest::region_of_interest_to_ros(
+            bus.valid_window.unwrap_or_default(),
+        ),
         min_disparity: bus.min_disparity,
         max_disparity: bus.max_disparity,
         delta_d: bus.delta_d,

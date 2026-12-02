@@ -6,6 +6,8 @@
 
 #include <example_interfaces/srv/add_two_ints.hpp>
 #include <rclcpp/rclcpp.hpp>
+#include <robot_bus/std_srvs/srv/v1/set_bool.pb.h>
+#include <robot_bus/std_srvs/srv/v1/trigger.pb.h>
 #include <std_srvs/srv/trigger.hpp>
 
 #include "harness.hpp"
@@ -20,25 +22,27 @@ namespace {
 
 using AddTwoInts = example_interfaces::srv::AddTwoInts;
 
-/// Response has no failure field and the mapper has no `error_response`.
+/// Response has no failure field and the mapper has no `error_response`. The bus side is
+/// irrelevant here (the bus service does not exist), so reuse std_srvs messages as carriers.
 struct AddNoErrorResponse : robot_bus::TypedServiceMapper<AddNoErrorResponse, AddTwoInts> {
+  using BusReq = std_srvs::srv::v1::SetBoolRequest;
+  using BusResp = std_srvs::srv::v1::TriggerResponse;
   const char *type_name() const override { return "example_interfaces/srv/AddTwoInts"; }
 
-  std::vector<uint8_t> ros_req_to_bus(const Request &req) const {
-    std::vector<uint8_t> out(16);
-    std::memcpy(out.data(), &req.a, 8);
-    std::memcpy(out.data() + 8, &req.b, 8);
+  BusReq ros_req_to_bus(const Request &req) const {
+    BusReq out;
+    out.set_data(req.a != 0 || req.b != 0);
     return out;
   }
-  Request bus_req_to_ros(robot_bus::BytesView) const { return Request{}; }
-  std::vector<uint8_t> ros_resp_to_bus(const Response &resp) const {
-    std::vector<uint8_t> out(8);
-    std::memcpy(out.data(), &resp.sum, 8);
+  Request bus_req_to_ros(const BusReq &) const { return Request{}; }
+  BusResp ros_resp_to_bus(const Response &resp) const {
+    BusResp out;
+    out.set_message(std::to_string(resp.sum));
     return out;
   }
-  Response bus_resp_to_ros(robot_bus::BytesView body) const {
+  Response bus_resp_to_ros(const BusResp &body) const {
     Response out;
-    if (body.size >= 8) std::memcpy(&out.sum, body.data, 8);
+    out.sum = std::stoll(body.message());
     return out;
   }
 };
@@ -65,8 +69,8 @@ int main() {
   rclcpp::init(0, nullptr);
   auto bus = TestBus::start();
 
-  const auto ros_qos = robot_bus::TopicQos::ros_default();
-  const auto bus_qos = robot_bus::TopicQos::bus();
+  const auto ros_qos = robot_bus::RosQos::ros_default();
+  const auto bus_qos = robot_bus::BusQos::stream();
   const std::string pid = std::to_string(::getpid());
   const std::string trig_name = "/cpp_fail_trigger_" + pid;
   const std::string add_name = "/cpp_fail_add_" + pid;

@@ -39,8 +39,8 @@ No YAML and no type-name-string route mounting — only `.mapper(concrete object
 
 auto bridge = robot_bus::Ros2Bridge::New("ros_bridge")
     .bus_tcp("localhost")
-    .from_ros("/chatter", robot_bus::TopicQos::ros_default())
-    .to_bus("/chatter", robot_bus::TopicQos::bus())
+    .from_ros("/chatter", robot_bus::RosQos::ros_default())
+    .to_bus("/chatter", robot_bus::BusQos::stream())
     .mapper(robot_bus::StdMsgsStringMapper{})
     .add()
     .build();

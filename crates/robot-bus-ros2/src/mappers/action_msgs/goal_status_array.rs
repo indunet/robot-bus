@@ -14,6 +14,16 @@ pub(crate) fn goal_status_array_to_bus(
     }
 }
 
+/// Rejects payloads that do not fit this message's fixed-size ROS arrays.
+pub(crate) fn goal_status_array_check(
+    bus: &robot_bus::action_msgs::msg::v1::GoalStatusArray,
+) -> robot_bus::errors::Result<()> {
+    for item in &bus.status_list {
+        crate::mappers::action_msgs::goal_status::goal_status_check(item)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn goal_status_array_to_ros(
     bus: robot_bus::action_msgs::msg::v1::GoalStatusArray,
 ) -> ros_env::action_msgs::msg::GoalStatusArray {
@@ -38,6 +48,7 @@ impl TypedTopicMapper for ActionMsgsGoalStatusArrayMapper {
     }
 
     fn bus_to_ros(&self, msg: Self::Bus) -> robot_bus::errors::Result<Self::Ros> {
+        goal_status_array_check(&msg)?;
         Ok(goal_status_array_to_ros(msg))
     }
 }

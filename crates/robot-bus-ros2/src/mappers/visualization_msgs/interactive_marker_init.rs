@@ -8,7 +8,11 @@ pub(crate) fn interactive_marker_init_to_bus(
     robot_bus::visualization_msgs::msg::v1::InteractiveMarkerInit {
         server_id: crate::mappers::convert::from_ros_string(msg.server_id),
         seq_num: msg.seq_num,
-        markers: msg.markers.into_iter().map(crate::mappers::visualization_msgs::interactive_marker::interactive_marker_to_bus).collect(),
+        markers: msg
+            .markers
+            .into_iter()
+            .map(crate::mappers::visualization_msgs::interactive_marker::interactive_marker_to_bus)
+            .collect(),
     }
 }
 
@@ -18,7 +22,11 @@ pub(crate) fn interactive_marker_init_to_ros(
     ros_env::visualization_msgs::msg::InteractiveMarkerInit {
         server_id: crate::mappers::convert::to_ros_string(bus.server_id),
         seq_num: bus.seq_num,
-        markers: bus.markers.into_iter().map(crate::mappers::visualization_msgs::interactive_marker::interactive_marker_to_ros).collect(),
+        markers: bus
+            .markers
+            .into_iter()
+            .map(crate::mappers::visualization_msgs::interactive_marker::interactive_marker_to_ros)
+            .collect(),
     }
 }
 

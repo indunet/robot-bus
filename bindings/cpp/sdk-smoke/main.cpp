@@ -30,8 +30,8 @@ int main() {
 #ifdef ROBOT_BUS_HAS_ROS2
   auto bridge = robot_bus::Ros2Bridge::New("sdk_smoke_bridge")
                     .bus_ipc()
-                    .from_ros("/sdk_smoke_chatter", robot_bus::TopicQos::ros_default())
-                    .to_bus("/sdk_smoke_chatter", robot_bus::TopicQos::bus())
+                    .from_ros("/sdk_smoke_chatter", robot_bus::RosQos::ros_default())
+                    .to_bus("/sdk_smoke_chatter", robot_bus::BusQos::stream())
                     .mapper(robot_bus::StdMsgsStringMapper{})
                     .add()
                     .build();

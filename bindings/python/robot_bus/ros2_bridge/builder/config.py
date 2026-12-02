@@ -2,20 +2,34 @@
 
 from __future__ import annotations
 
-from enum import IntEnum
+from enum import Enum, IntEnum
 from typing import Any, Callable, Optional
 
 import robot_bus
 
-SERVICE_CALL_TIMEOUT = 5.0
-ACTION_CALL_TIMEOUT = 30.0
-CONSOLE_DETECT_TIMEOUT = 2.0
-TOPIC_DEMAND = "/robot_bus/topic_demand"
-TOPICS_SNAPSHOT = "/robot_bus/topics"
-BRIDGES = "/robot_bus/bridges"
-EVENTS = "/robot_bus/events"
-IDLE_GRACE_S = 15.0
-SNAPSHOT_INTERVAL_S = 1.0
+from .constants import (  # noqa: F401  (generated; re-exported for the builder modules)
+    ACTION_CALL_TIMEOUT,
+    ACTION_CONCURRENCY,
+    BRIDGES,
+    CONSOLE_DETECT_TIMEOUT,
+    EVENTS,
+    IDLE_GRACE_S,
+    SERVICE_CALL_TIMEOUT,
+    SERVICE_CONCURRENCY,
+    SNAPSHOT_INTERVAL_S,
+    TOPIC_DEMAND,
+    TOPICS_SNAPSHOT,
+)
+
+
+class RosContextPolicy(Enum):
+    """Who owns the process-wide ``rclpy`` context."""
+
+    #: Use the current context; initialise one if there is none, never shut it down (default).
+    SHARED = "shared"
+    #: Initialise the context if needed and shut it down when the bridge closes (only when
+    #: this bridge initialised it).
+    OWNED = "owned"
 
 
 class Direction(IntEnum):
@@ -23,63 +37,62 @@ class Direction(IntEnum):
     BusToRos2 = 1
 
 
-class TopicQosKeepLast:
+class RosQosKeepLast:
     def __init__(self, depth: int) -> None:
-        self._depth = int(depth)
+        self._depth = _non_negative_depth(depth)
 
-    def reliable(self) -> "TopicQos":
-        return TopicQos(self._depth, False)
+    def reliable(self) -> "RosQos":
+        return RosQos(self._depth, False)
 
-    def best_effort(self) -> "TopicQos":
-        return TopicQos(self._depth, True)
+    def best_effort(self) -> "RosQos":
+        return RosQos(self._depth, True)
 
 
-class TopicQos:
-    """KeepLast depth plus reliability and optional ROS durability.
+def _non_negative_depth(depth: int) -> int:
+    depth = int(depth)
+    if depth < 0:
+        raise ValueError(f"QoS depth must be >= 0, got {depth}")
+    return depth
 
-    Same type on ROS and bus endpoints for topics, services, and actions.
-    ROS honors depth + reliability + durability. Bus uses depth as ZMQ HWM
-    and must be ``.best_effort()`` (no DDS reliability); durability is ignored
-    on bus.
 
-    Usual routes use named presets (``sensor_data``, ``default``, ``latched``,
-    ``bus``). Custom depth still uses ``keep_last(n).reliable()`` /
-    ``.best_effort()``.
+class RosQos:
+    """QoS of a **ROS** endpoint: KeepLast depth, reliability and durability.
+
+    Bus endpoints use :class:`BusQos` instead: the bus has no DDS reliability or
+    durability, so those knobs do not exist there.
+
+    Usual routes use named presets (``sensor_data``, ``default``, ``latched``).
+    Custom depth still uses ``keep_last(n).reliable()`` / ``.best_effort()``.
     """
 
     def __init__(
         self, depth: int, best_effort: bool, transient_local: bool = False
     ) -> None:
-        self._depth = int(depth)
+        self._depth = _non_negative_depth(depth)
         self._best_effort = bool(best_effort)
         self._transient_local = bool(transient_local)
 
     @staticmethod
-    def keep_last(depth: int) -> TopicQosKeepLast:
-        return TopicQosKeepLast(depth)
+    def keep_last(depth: int) -> RosQosKeepLast:
+        return RosQosKeepLast(depth)
 
     @staticmethod
-    def sensor_data() -> "TopicQos":
+    def sensor_data() -> "RosQos":
         """ROS ``SensorDataQoS``: KeepLast 5, best effort, volatile."""
-        return TopicQos.keep_last(5).best_effort()
+        return RosQos.keep_last(5).best_effort()
 
     @staticmethod
-    def default() -> "TopicQos":
+    def default() -> "RosQos":
         """ROS ``qos_profile_default`` / ``ServicesQoS``: KeepLast 10, reliable, volatile.
 
         Not ROS ``SystemDefaultsQoS`` (RMW/DDS vendor defaults).
         """
-        return TopicQos.keep_last(10).reliable()
+        return RosQos.keep_last(10).reliable()
 
     @staticmethod
-    def latched() -> "TopicQos":
+    def latched() -> "RosQos":
         """Latched ROS topics such as ``/tf_static``: KeepLast 1, reliable, transient local."""
-        return TopicQos.keep_last(1).reliable().transient_local()
-
-    @staticmethod
-    def bus() -> "TopicQos":
-        """Typical bus endpoint: KeepLast 8 (STREAM HWM), best effort."""
-        return TopicQos.keep_last(8).best_effort()
+        return RosQos.keep_last(1).reliable().transient_local()
 
     @property
     def depth(self) -> int:
@@ -101,13 +114,13 @@ class TopicQos:
     def is_volatile(self) -> bool:
         return not self._transient_local
 
-    def transient_local(self) -> "TopicQos":
+    def transient_local(self) -> "RosQos":
         """ROS ``TRANSIENT_LOCAL`` (latch), e.g. ``/tf_static``."""
-        return TopicQos(self._depth, self._best_effort, True)
+        return RosQos(self._depth, self._best_effort, True)
 
-    def volatile(self) -> "TopicQos":
+    def volatile(self) -> "RosQos":
         """ROS ``VOLATILE`` (default). New subscribers only see later samples."""
-        return TopicQos(self._depth, self._best_effort, False)
+        return RosQos(self._depth, self._best_effort, False)
 
     def console_label(self) -> str:
         rel = "best_effort" if self._best_effort else "reliable"
@@ -117,13 +130,54 @@ class TopicQos:
         return s
 
     def __eq__(self, other: object) -> bool:
-        if not isinstance(other, TopicQos):
+        if not isinstance(other, RosQos):
             return NotImplemented
         return (
             self._depth == other._depth
             and self._best_effort == other._best_effort
             and self._transient_local == other._transient_local
         )
+
+
+class BusQos:
+    """QoS of a **bus** endpoint: only the KeepLast depth (the ZMQ high-water mark).
+
+    There is no reliability or durability to choose, so a bus endpoint cannot be
+    configured with something the transport does not provide.
+    """
+
+    STREAM_DEPTH = 8
+
+    def __init__(self, depth: int) -> None:
+        self._depth = max(1, int(depth))
+
+    @staticmethod
+    def stream() -> "BusQos":
+        """Typical streaming endpoint: KeepLast 8 (STREAM high-water mark)."""
+        return BusQos(BusQos.STREAM_DEPTH)
+
+    @staticmethod
+    def depth(n: int) -> "BusQos":  # type: ignore[override]
+        """KeepLast ``n`` (clamped to at least 1)."""
+        return BusQos(n)
+
+    @property
+    def hwm(self) -> int:
+        return self._depth
+
+    def console_label(self) -> str:
+        return f"keep_last({self._depth}).best_effort"
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, BusQos):
+            return NotImplemented
+        return self._depth == other._depth
+
+    def __hash__(self) -> int:
+        return hash(self._depth)
+
+    def __repr__(self) -> str:
+        return f"BusQos.depth({self._depth})"
 
 
 def should_enable_ros_subscription(
@@ -138,30 +192,8 @@ def should_enable_ros_subscription(
     return subscribers > 0
 
 
-def _ros_qos(qos: TopicQos) -> Any:
-    from rclpy.qos import (
-        DurabilityPolicy,
-        HistoryPolicy,
-        QoSProfile,
-        ReliabilityPolicy,
-    )
-
-    profile = QoSProfile(
-        history=HistoryPolicy.KEEP_LAST,
-        depth=max(int(qos.depth), 0),
-    )
-    profile.reliability = (
-        ReliabilityPolicy.BEST_EFFORT if qos.is_best_effort else ReliabilityPolicy.RELIABLE
-    )
-    profile.durability = (
-        DurabilityPolicy.TRANSIENT_LOCAL
-        if qos.is_transient_local
-        else DurabilityPolicy.VOLATILE
-    )
-    return profile
-
-
-def _ros_service_qos(qos: TopicQos) -> Any:
+def _ros_qos_profile(qos: RosQos, services: bool = False) -> Any:
+    """rclpy ``QoSProfile`` for a ROS endpoint; ``services`` starts from the services default."""
     from rclpy.qos import (
         DurabilityPolicy,
         HistoryPolicy,
@@ -170,10 +202,19 @@ def _ros_service_qos(qos: TopicQos) -> Any:
         qos_profile_services_default,
     )
 
-    base = qos_profile_services_default
+    extra: dict[str, Any] = {}
+    if services:
+        base = qos_profile_services_default
+        extra = dict(
+            lifespan=base.lifespan,
+            deadline=base.deadline,
+            liveliness=base.liveliness,
+            liveliness_lease_duration=base.liveliness_lease_duration,
+            avoid_ros_namespace_conventions=base.avoid_ros_namespace_conventions,
+        )
     return QoSProfile(
         history=HistoryPolicy.KEEP_LAST,
-        depth=max(int(qos.depth), 0),
+        depth=qos.depth,
         reliability=(
             ReliabilityPolicy.BEST_EFFORT if qos.is_best_effort else ReliabilityPolicy.RELIABLE
         ),
@@ -182,28 +223,30 @@ def _ros_service_qos(qos: TopicQos) -> Any:
             if qos.is_transient_local
             else DurabilityPolicy.VOLATILE
         ),
-        lifespan=base.lifespan,
-        deadline=base.deadline,
-        liveliness=base.liveliness,
-        liveliness_lease_duration=base.liveliness_lease_duration,
-        avoid_ros_namespace_conventions=base.avoid_ros_namespace_conventions,
+        **extra,
     )
 
 
-def _require_topic_qos(qos: Any, who: str) -> TopicQos:
-    if not isinstance(qos, TopicQos):
+def _ros_qos(qos: RosQos) -> Any:
+    return _ros_qos_profile(qos)
+
+
+def _ros_service_qos(qos: RosQos) -> Any:
+    return _ros_qos_profile(qos, services=True)
+
+
+def _require_ros_qos(qos: Any, who: str) -> RosQos:
+    if not isinstance(qos, RosQos):
         raise TypeError(
-            f"{who} requires TopicQos (preset or keep_last(n).reliable() / .best_effort())"
+            f"{who} requires RosQos (preset or keep_last(n).reliable() / .best_effort())"
         )
     return qos
 
 
-def _require_bus_best_effort(qos: TopicQos) -> None:
-    if qos.is_reliable:
-        raise ValueError(
-            "ros2 bridge: bus TopicQos must be .best_effort() "
-            "(bus has no DDS reliability)"
-        )
+def _require_bus_qos(qos: Any, who: str) -> BusQos:
+    if not isinstance(qos, BusQos):
+        raise TypeError(f"{who} requires BusQos (BusQos.stream() or BusQos.depth(n))")
+    return qos
 
 
 def _topic_supports_lazy(mapper: Any) -> bool:
@@ -255,7 +298,6 @@ class TopicWireContext:
         keep_alive: list,
         qos: Any = 10,
         bus_qos_depth: Optional[int] = None,
-        drop_stats: Any = None,
         health: Any = None,
     ) -> None:
         self.ros_node = ros_node
@@ -266,7 +308,6 @@ class TopicWireContext:
         self.keep_alive = keep_alive
         self.qos = qos
         self.bus_qos_depth = bus_qos_depth
-        self.drop_stats = drop_stats
         self.health = health
 
     def retain(self, obj: Any) -> None:
@@ -342,6 +383,14 @@ class Ros2BridgeBuilder:
         self._routes: list[dict[str, Any]] = []
         self._services: list[dict[str, Any]] = []
         self._actions: list[dict[str, Any]] = []
+        self._ros_context = RosContextPolicy.SHARED
+
+    def ros_context(self, policy: RosContextPolicy) -> "Ros2BridgeBuilder":
+        """Choose who owns the ``rclpy`` context (``RosContextPolicy.SHARED`` by default)."""
+        if not isinstance(policy, RosContextPolicy):
+            raise TypeError("ros_context requires a RosContextPolicy")
+        self._ros_context = policy
+        return self
 
     def bus_tcp(self, host: str = "localhost") -> "Ros2BridgeBuilder":
         self._bus_factory = lambda n, h=host: robot_bus.Node.tcp(n, h)
@@ -372,15 +421,16 @@ class Ros2BridgeBuilder:
         self._bus_factory = factory
         return self
 
-    def from_ros(self, ros_topic: str, ros_qos: TopicQos) -> "FromRos":
-        from .topic import FromRos
-        return FromRos(self, ros_topic, _require_topic_qos(ros_qos, "from_ros"))
+    def topic(self) -> "Topic":
+        """Start a topic route; symmetric with :meth:`service` and :meth:`action`."""
+        from .topic import Topic
+        return Topic(self)
 
-    def from_bus(self, bus_topic: str, bus_qos: TopicQos) -> "FromBus":
-        qos = _require_topic_qos(bus_qos, "from_bus")
-        _require_bus_best_effort(qos)
-        from .topic import FromBus
-        return FromBus(self, bus_topic, qos)
+    def from_ros(self, ros_topic: str, ros_qos: RosQos) -> "FromRos":
+        return self.topic().from_ros(ros_topic, ros_qos)
+
+    def from_bus(self, bus_topic: str, bus_qos: BusQos) -> "FromBus":
+        return self.topic().from_bus(bus_topic, bus_qos)
 
     def service(self) -> "Service":
         from .rpc import Service
@@ -390,10 +440,69 @@ class Ros2BridgeBuilder:
         from .rpc import Action
         return Action(self)
 
-    def build(self) -> "Ros2Bridge":
+    def problems(self) -> list[str]:
+        """Everything wrong with the configured routes (empty list when valid)."""
+        problems: list[str] = []
         if not self._routes and not self._services and not self._actions:
+            problems.append("Ros2Bridge requires at least one topic route, service, or action")
+
+        # Each bus/ROS topic is bridged in one direction only (otherwise the bridge
+        # would re-publish its own output), and a bus topic has one ROS source.
+        seen: set[tuple] = set()
+        bus_dirs: dict[str, Direction] = {}
+        ros_dirs: dict[str, Direction] = {}
+        bus_sources: dict[str, str] = {}
+        for r in self._routes:
+            key = (r["ros_topic"], r["bus_topic"], r["direction"])
+            if key in seen:
+                problems.append(
+                    f"topic route {direction_label(r['direction'])} "
+                    f"{r['ros_topic']} ↔ {r['bus_topic']} is added twice"
+                )
+            seen.add(key)
+            prev = bus_dirs.setdefault(r["bus_topic"], r["direction"])
+            if prev != r["direction"]:
+                problems.append(
+                    f"bus topic '{r['bus_topic']}' is bridged in both directions (feedback loop)"
+                )
+            prev = ros_dirs.setdefault(r["ros_topic"], r["direction"])
+            if prev != r["direction"]:
+                problems.append(
+                    f"ROS topic '{r['ros_topic']}' is bridged in both directions (feedback loop)"
+                )
+            if r["direction"] == Direction.Ros2ToBus:
+                other = bus_sources.setdefault(r["bus_topic"], r["ros_topic"])
+                if other != r["ros_topic"]:
+                    problems.append(
+                        f"bus topic '{r['bus_topic']}' is fed by two ROS topics "
+                        f"('{other}' and '{r['ros_topic']}')"
+                    )
+            if r["lazy"] and not _topic_supports_lazy(r["mapper"]):
+                problems.append(
+                    f"topic route {r['bus_topic']}: .lazy() is not supported for this custom "
+                    "TopicMapper (attach-only); implement ros_msg_type/ros_to_bus"
+                )
+
+        # Whichever side the bridge *serves* must be unique: two servers cannot share a name.
+        served: set[tuple] = set()
+        for kind, rows, ros_key, bus_key in (
+            ("service", self._services, "ros_service", "bus_service"),
+            ("action", self._actions, "ros_action", "bus_action"),
+        ):
+            for r in rows:
+                side, name = (
+                    ("ROS", r[ros_key]) if r["direction"] == Direction.Ros2ToBus else ("bus", r[bus_key])
+                )
+                if (kind, side, name) in served:
+                    problems.append(f"{side} {kind} '{name}' is served by two routes")
+                served.add((kind, side, name))
+        return problems
+
+    def build(self) -> "Ros2Bridge":
+        problems = self.problems()
+        if problems:
             raise ValueError(
-                "Ros2Bridge requires at least one topic route, service, or action"
+                "invalid ros2 bridge configuration:\n  - " + "\n  - ".join(problems)
             )
         from .bridge import Ros2Bridge
         return Ros2Bridge._from_builder(self)

@@ -25,6 +25,7 @@ inline ::shape_msgs::msg::v1::MeshTriangle mesh_triangle_to_bus(const ::shape_ms
 
 inline ::shape_msgs::msg::MeshTriangle mesh_triangle_to_ros(const ::shape_msgs::msg::v1::MeshTriangle &bus) {
   ::shape_msgs::msg::MeshTriangle out;
+  ::robot_bus::ros2_bridge_mappers::check_len("shape_msgs/MeshTriangle.vertex_indices", static_cast<std::size_t>(bus.vertex_indices().size()), 3);
   ::robot_bus::ros2_bridge_mappers::copy_seq(out.vertex_indices, bus.vertex_indices());
   return out;
 }

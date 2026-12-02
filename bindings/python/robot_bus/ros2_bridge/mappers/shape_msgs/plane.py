@@ -27,6 +27,7 @@ def plane_to_ros(bus):
     from shape_msgs.msg import Plane as RosMsg
 
     out = RosMsg()
+    _convert.check_len("shape_msgs/Plane.coef", len(bus.coef), 4)
     out.coef = list(bus.coef)
     return out
 

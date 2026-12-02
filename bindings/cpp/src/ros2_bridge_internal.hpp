@@ -21,12 +21,6 @@ using detail::BuilderState;
 using detail::ServiceRouteSpec;
 using detail::TopicRouteSpec;
 
-constexpr double kConsoleDetectTimeoutSecs = 2.0;
-constexpr double kIdleGraceSecs = 15.0;
-constexpr const char *kTopicDemand = "/robot_bus/topic_demand";
-constexpr const char *kTopicsSnapshot = "/robot_bus/topics";
-constexpr const char *kBridges = "/robot_bus/bridges";
-constexpr const char *kEvents = "/robot_bus/events";
 
 using CreateRosSub = std::function<rclcpp::SubscriptionBase::SharedPtr()>;
 
@@ -49,7 +43,8 @@ struct LazyTopic {
   rclcpp::SubscriptionBase::SharedPtr sub;
 };
 
-Node make_bus_node(const BuilderState &state);
+/// `suffix` distinguishes the topic node (`_bus`) from the RPC node (`_rpc`).
+Node make_bus_node(const BuilderState &state, const char *suffix);
 
 bool should_enable_ros_subscription(bool lazy, std::optional<bool> console_live,
                                     uint32_t subscribers);

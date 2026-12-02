@@ -12,7 +12,7 @@ import threading
 
 import robot_bus
 from robot_bus.ros2_bridge import (
-    FibonacciActionMapper, Ros2Bridge, StdMsgsStringMapper, TopicQos,
+    FibonacciActionMapper, Ros2Bridge, StdMsgsStringMapper, BusQos, RosQos,
     TriggerServiceMapper,
 )
 
@@ -21,7 +21,7 @@ PREFIX = "/ros2_web"
 
 
 def build_bridge(api_url):
-    ros, bus = TopicQos.default(), TopicQos.bus()
+    ros, bus = RosQos.default(), BusQos.stream()
     builder = Ros2Bridge.new("ros2_web_bridge").bus_discover(api_url, timeout=10)
     builder = (builder.from_ros(PREFIX + "/status", ros)
                .to_bus(PREFIX + "/status", bus).mapper(StdMsgsStringMapper()).add())

@@ -6,11 +6,21 @@ pub(crate) fn goal_status_to_bus(
     msg: ros_env::action_msgs::msg::GoalStatus,
 ) -> robot_bus::action_msgs::msg::v1::GoalStatus {
     robot_bus::action_msgs::msg::v1::GoalStatus {
-        goal_info: Some(
-            crate::mappers::action_msgs::goal_info::goal_info_to_bus(msg.goal_info),
-        ),
+        goal_info: Some(crate::mappers::action_msgs::goal_info::goal_info_to_bus(
+            msg.goal_info,
+        )),
         status: i32::from(msg.status),
     }
+}
+
+/// Rejects payloads that do not fit this message's fixed-size ROS arrays.
+pub(crate) fn goal_status_check(
+    bus: &robot_bus::action_msgs::msg::v1::GoalStatus,
+) -> robot_bus::errors::Result<()> {
+    if let Some(item) = &bus.goal_info {
+        crate::mappers::action_msgs::goal_info::goal_info_check(item)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn goal_status_to_ros(
@@ -36,6 +46,7 @@ impl TypedTopicMapper for ActionMsgsGoalStatusMapper {
     }
 
     fn bus_to_ros(&self, msg: Self::Bus) -> robot_bus::errors::Result<Self::Ros> {
+        goal_status_check(&msg)?;
         Ok(goal_status_to_ros(msg))
     }
 }

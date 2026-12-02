@@ -23,9 +23,7 @@ pub(crate) fn laser_scan_to_ros(
     bus: robot_bus::sensor_msgs::msg::v1::LaserScan,
 ) -> ros_env::sensor_msgs::msg::LaserScan {
     ros_env::sensor_msgs::msg::LaserScan {
-        header: crate::mappers::std_msgs::header::header_to_ros(
-            bus.header.unwrap_or_default(),
-        ),
+        header: crate::mappers::std_msgs::header::header_to_ros(bus.header.unwrap_or_default()),
         angle_min: bus.angle_min,
         angle_max: bus.angle_max,
         angle_increment: bus.angle_increment,

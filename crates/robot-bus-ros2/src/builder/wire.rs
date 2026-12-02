@@ -5,24 +5,26 @@ use std::sync::mpsc::Sender;
 
 use prost::Message;
 
+use crate::drop_stats::RouteHealth;
+use crate::mapper::{
+    ActionWireContext, BusQos, Direction, RosQos, ServiceWireContext, TopicMapper, TopicWireContext,
+};
 use robot_bus::console_topics;
 use robot_bus::errors::Result;
 use robot_bus::robot_bus_interfaces::msg::v1::{TopicDemand, TopicStatsList};
-use crate::drop_stats::{DropStats, RouteHealth};
-use crate::mapper::{
-    ActionWireContext, Direction, ServiceWireContext, TopicMapper, TopicQos, TopicWireContext,
+use robot_bus::runtime::{
+    MessageCallback, Node, QosProfile, SubscriptionHandle, TopicPublisherRaw,
 };
-use robot_bus::runtime::{MessageCallback, Node, QosProfile, SubscriptionHandle, TopicPublisherRaw};
 
 use super::specs::{ActionRouteSpec, DemandEvent, LazyRos2ToBus, RouteSpec, ServiceRouteSpec};
 
 pub(super) fn create_ros2_to_bus_publisher(
     bus_node: &mut Node,
     bus_topic: &str,
-    qos: TopicQos,
+    qos: BusQos,
 ) -> Result<TopicPublisherRaw> {
     let pub_ =
-        bus_node.create_publisher_raw_with_qos(bus_topic, QosProfile::keep_last(qos.depth()))?;
+        bus_node.create_publisher_raw_with_qos(bus_topic, QosProfile::keep_last(qos.hwm()))?;
     if let Err(e) = pub_.set_send_timeout_ms(0) {
         log::warn!("ros→bus {bus_topic} send timeout: {e}");
     }
@@ -34,18 +36,10 @@ pub(super) fn create_ros2_to_bus_sub(
     bus_pub: TopicPublisherRaw,
     mapper: &Arc<dyn TopicMapper>,
     ros_topic: &str,
-    qos: TopicQos,
-    drop_stats: Arc<DropStats>,
+    qos: RosQos,
     route_health: Arc<RouteHealth>,
 ) -> Result<Box<dyn Any + Send + Sync>> {
-    mapper.create_ros2_to_bus_subscription(
-        ros_node,
-        bus_pub,
-        ros_topic,
-        qos,
-        drop_stats,
-        route_health,
-    )
+    mapper.create_ros2_to_bus_subscription(ros_node, bus_pub, ros_topic, qos, route_health)
 }
 
 pub(super) fn subscribe_demand(
@@ -90,7 +84,6 @@ pub(super) fn wire_route(
     route: &RouteSpec,
     ros_subs: &mut Vec<Box<dyn Any + Send + Sync>>,
     ros_entities: &mut Vec<Box<dyn Any + Send + Sync>>,
-    drop_stats: Arc<DropStats>,
     route_health: Arc<RouteHealth>,
 ) -> Result<()> {
     let mapper = Arc::clone(&route.mapper);
@@ -109,7 +102,6 @@ pub(super) fn wire_route(
                 ros_qos,
                 bus_qos,
                 ros_entities,
-                drop_stats,
                 route_health,
             })?;
         }
@@ -134,7 +126,6 @@ pub(super) fn wire_route(
                     &mapper,
                     &ros_topic,
                     ros_qos,
-                    drop_stats,
                     route_health,
                 )?;
                 ros_subs.push(sub);
@@ -160,6 +151,7 @@ pub(super) fn wire_service_route(
         bus_service: route.bus_service.as_str(),
         direction: route.direction,
         timeout: route.timeout,
+        concurrency: route.concurrency,
         ros_qos: route.ros_qos,
         bus_qos: route.bus_qos,
         ros_entities,
@@ -181,6 +173,7 @@ pub(super) fn wire_action_route(
         bus_action: route.bus_action.as_str(),
         direction: route.direction,
         timeout: route.timeout,
+        concurrency: route.concurrency,
         ros_qos: route.ros_qos,
         bus_qos: route.bus_qos,
         ros_entities,

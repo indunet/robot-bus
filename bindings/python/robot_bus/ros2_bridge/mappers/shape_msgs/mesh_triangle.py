@@ -27,6 +27,7 @@ def mesh_triangle_to_ros(bus):
     from shape_msgs.msg import MeshTriangle as RosMsg
 
     out = RosMsg()
+    _convert.check_len("shape_msgs/MeshTriangle.vertex_indices", len(bus.vertex_indices), 3)
     out.vertex_indices = list(bus.vertex_indices)
     return out
 

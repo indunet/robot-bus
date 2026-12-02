@@ -6,9 +6,9 @@ pub(crate) fn map_meta_data_to_bus(
     msg: ros_env::nav_msgs::msg::MapMetaData,
 ) -> robot_bus::nav_msgs::msg::v1::MapMetaData {
     robot_bus::nav_msgs::msg::v1::MapMetaData {
-        map_load_time: Some(
-            crate::mappers::builtin_interfaces::time::time_to_bus(msg.map_load_time),
-        ),
+        map_load_time: Some(crate::mappers::builtin_interfaces::time::time_to_bus(
+            msg.map_load_time,
+        )),
         resolution: msg.resolution,
         width: msg.width.into(),
         height: msg.height.into(),
@@ -26,9 +26,7 @@ pub(crate) fn map_meta_data_to_ros(
         resolution: bus.resolution,
         width: bus.width as _,
         height: bus.height as _,
-        origin: crate::mappers::geometry_msgs::pose::pose_to_ros(
-            bus.origin.unwrap_or_default(),
-        ),
+        origin: crate::mappers::geometry_msgs::pose::pose_to_ros(bus.origin.unwrap_or_default()),
     }
 }
 

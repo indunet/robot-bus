@@ -16,12 +16,8 @@ pub(crate) fn interactive_marker_pose_to_ros(
     bus: robot_bus::visualization_msgs::msg::v1::InteractiveMarkerPose,
 ) -> ros_env::visualization_msgs::msg::InteractiveMarkerPose {
     ros_env::visualization_msgs::msg::InteractiveMarkerPose {
-        header: crate::mappers::std_msgs::header::header_to_ros(
-            bus.header.unwrap_or_default(),
-        ),
-        pose: crate::mappers::geometry_msgs::pose::pose_to_ros(
-            bus.pose.unwrap_or_default(),
-        ),
+        header: crate::mappers::std_msgs::header::header_to_ros(bus.header.unwrap_or_default()),
+        pose: crate::mappers::geometry_msgs::pose::pose_to_ros(bus.pose.unwrap_or_default()),
         name: crate::mappers::convert::to_ros_string(bus.name),
     }
 }

@@ -13,33 +13,27 @@
 //! object). Custom service/action codecs implement [`TypedServiceMapper`] /
 //! [`TypedActionMapper`]. Override [`TopicMapper::create_ros2_to_bus_subscription`]
 //! / [`ServiceMapper::attach`] / [`ActionMapper::attach`] only for advanced wiring.
-//! String-based dynamic service/action create remains unavailable in rclrs
-//! (see [`dynamic_rpc`]).
+//! String-based dynamic service/action creation is not possible with rclrs (wait-set
+//! registration is crate-private), so every service/action needs a typed mapper.
 
 mod drop_stats;
 mod lazy_subscribe;
 
+mod block;
 mod builder;
+mod client_pool;
+mod constants;
 mod deadline;
-/// Recorded outcome of the Rust bridge dynamic service/action experiment.
-pub mod dynamic_rpc;
 mod mapper;
 mod observe;
-mod spin;
-mod typed_rpc;
 mod typed_wire;
 /// Typed ROS IDL bindings (std_srvs) for the bridge.
 pub mod vendor;
 
 pub mod mappers;
 
-/// Library-owned typed service/action attach helpers.
+/// Library-owned typed wiring entry points (for hand-written `attach`).
 pub mod typed_service {
-    #[cfg(feature = "demo")]
-    pub use super::typed_rpc::attach_fibonacci;
-    pub use super::typed_rpc::{
-        attach_builtin_action, attach_builtin_service, attach_set_bool, attach_trigger,
-    };
     pub use super::typed_wire::{
         attach_typed_bus_to_ros, create_typed_ros2_to_bus_sub, wire_typed_action,
         wire_typed_service,
@@ -50,15 +44,15 @@ pub use builder::{
     ACTION_CALL_TIMEOUT, Action, ActionFromBus, ActionFromRos, ActionPair, ActionReady,
     BusToRos2Ready, FromBus, FromBusToRos, FromRos, FromRosToBus, IntoActionMapper,
     IntoServiceMapper, IntoTopicMapper, Ros2Bridge, Ros2BridgeBuilder, Ros2ToBusReady,
-    SERVICE_CALL_TIMEOUT, Service, ServiceFromBus, ServiceFromRos, ServicePair, ServiceReady,
+    RosContextPolicy, SERVICE_CALL_TIMEOUT, Service, ServiceFromBus, ServiceFromRos, ServicePair,
+    ServiceReady, Topic,
 };
-pub use drop_stats::{DropStats, DropStatsSnapshot, RouteHealth, RpcStats};
+pub use drop_stats::{DropStatsSnapshot, RouteHealth, RpcStats};
 pub use lazy_subscribe::{CONSOLE_DETECT_TIMEOUT, should_enable_ros_subscription};
 pub use mapper::{
-    ActionMapper, ActionWireContext, Direction, ServiceMapper, ServiceWireContext, TopicDurability,
-    TopicMapper, TopicQos, TopicQosKeepLast, TopicReliability, TopicWireContext, TypedActionMapper,
-    TypedServiceMapper, TypedTopicMapper, lookup_topic_mapper, lookup_topic_mapper_arc,
-    registered_topic_types,
+    ActionMapper, ActionWireContext, BusQos, Direction, RosDurability, RosQos, RosQosKeepLast,
+    RosReliability, ServiceMapper, ServiceWireContext, TopicMapper, TopicWireContext,
+    TypedActionMapper, TypedServiceMapper, TypedTopicMapper, registered_topic_types,
 };
 #[cfg(feature = "demo")]
 pub use mappers::action_bridges::FibonacciActionMapper;

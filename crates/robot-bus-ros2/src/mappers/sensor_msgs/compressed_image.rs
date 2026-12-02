@@ -16,9 +16,7 @@ pub(crate) fn compressed_image_to_ros(
     bus: robot_bus::sensor_msgs::msg::v1::CompressedImage,
 ) -> ros_env::sensor_msgs::msg::CompressedImage {
     ros_env::sensor_msgs::msg::CompressedImage {
-        header: crate::mappers::std_msgs::header::header_to_ros(
-            bus.header.unwrap_or_default(),
-        ),
+        header: crate::mappers::std_msgs::header::header_to_ros(bus.header.unwrap_or_default()),
         format: crate::mappers::convert::to_ros_string(bus.format),
         data: crate::mappers::convert::FromByteSeq::from_byte_seq(bus.data),
     }

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <robot_bus/ros2_bridge_constants.hpp>
+
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -116,9 +118,9 @@ inline std::string rpc_failure_status(const std::exception &error) {
 }
 
 inline std::vector<uint8_t> bridge_rpc_error_body(const std::string &status, const std::string &message) {
-  const std::string prefix = status == "timeout" ? "RPC_TIMEOUT" :
-      status == "cancelled" ? "CANCELLED" : status == "rejected" ? "ACTION_REJECTED" :
-      status == "aborted" ? "ACTION_ABORTED" : "RPC_FAILED";
+  const std::string prefix = status == "timeout" ? kRpcErrorPrefixTimeout :
+      status == "cancelled" ? kRpcErrorPrefixCancelled : status == "rejected" ? kRpcErrorPrefixRejected :
+      status == "aborted" ? kRpcErrorPrefixAborted : kRpcErrorPrefixFailed;
   auto body = std::vector<uint8_t>(prefix.begin(), prefix.end());
   body.push_back(0);
   body.insert(body.end(), message.begin(), message.end());

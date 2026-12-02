@@ -10,6 +10,14 @@ pub(crate) fn plane_to_bus(
     }
 }
 
+/// Rejects payloads that do not fit this message's fixed-size ROS arrays.
+pub(crate) fn plane_check(
+    bus: &robot_bus::shape_msgs::msg::v1::Plane,
+) -> robot_bus::errors::Result<()> {
+    crate::mappers::convert::check_len("shape_msgs/Plane.coef", bus.coef.len(), 4)?;
+    Ok(())
+}
+
 pub(crate) fn plane_to_ros(
     bus: robot_bus::shape_msgs::msg::v1::Plane,
 ) -> ros_env::shape_msgs::msg::Plane {
@@ -30,6 +38,7 @@ impl TypedTopicMapper for ShapeMsgsPlaneMapper {
     }
 
     fn bus_to_ros(&self, msg: Self::Bus) -> robot_bus::errors::Result<Self::Ros> {
+        plane_check(&msg)?;
         Ok(plane_to_ros(msg))
     }
 }

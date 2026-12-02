@@ -3,14 +3,18 @@
 #include <robot_bus/typed.hpp>
 
 #include <robot_bus/builtin_interfaces/msg/v1/time.pb.h>
+#ifdef ROBOT_BUS_HAS_ROS2_DEMO
 #include <robot_bus/example_interfaces/action/v1/fibonacci.pb.h>
+#endif
 #include <robot_bus/sensor_msgs/msg/v1/image.pb.h>
 #include <robot_bus/std_msgs/msg/v1/header.pb.h>
 #include <robot_bus/std_msgs/msg/v1/primitives.pb.h>
 #include <robot_bus/std_srvs/srv/v1/set_bool.pb.h>
 #include <robot_bus/std_srvs/srv/v1/trigger.pb.h>
 
+#ifdef ROBOT_BUS_HAS_ROS2_DEMO
 #include <example_interfaces/action/fibonacci.hpp>
+#endif
 #include <sensor_msgs/msg/image.hpp>
 #include <std_msgs/msg/string.hpp>
 #include <std_srvs/srv/set_bool.hpp>
@@ -97,101 +101,104 @@ sensor_msgs::msg::Image image_bus_to_ros(const uint8_t *data, size_t len) {
   return ros;
 }
 
-std::vector<uint8_t> trigger_req_to_bus() {
-  return encode_pb(std_srvs::srv::v1::TriggerRequest{});
-}
+std_srvs::srv::v1::TriggerRequest trigger_req_ros_to_bus() { return {}; }
 
-std::vector<uint8_t> trigger_resp_ros_to_bus(const std_srvs::srv::Trigger::Response &ros) {
+std_srvs::srv::v1::TriggerResponse trigger_resp_ros_to_bus(
+    const std_srvs::srv::Trigger::Response &ros) {
   std_srvs::srv::v1::TriggerResponse bus;
   bus.set_success(ros.success);
   bus.set_message(ros.message);
-  return encode_pb(bus);
+  return bus;
 }
 
-std_srvs::srv::Trigger::Response trigger_resp_bus_to_ros(BytesView body) {
-  auto bus = parse_pb<std_srvs::srv::v1::TriggerResponse>(body);
+std_srvs::srv::Trigger::Response trigger_resp_bus_to_ros(
+    const std_srvs::srv::v1::TriggerResponse &bus) {
   std_srvs::srv::Trigger::Response ros;
   ros.success = bus.success();
   ros.message = bus.message();
   return ros;
 }
 
-std::vector<uint8_t> set_bool_req_ros_to_bus(const std_srvs::srv::SetBool::Request &ros) {
+std_srvs::srv::v1::SetBoolRequest set_bool_req_ros_to_bus(
+    const std_srvs::srv::SetBool::Request &ros) {
   std_srvs::srv::v1::SetBoolRequest bus;
   bus.set_data(ros.data);
-  return encode_pb(bus);
+  return bus;
 }
 
-std_srvs::srv::SetBool::Request set_bool_req_bus_to_ros(BytesView body) {
-  auto bus = parse_pb<std_srvs::srv::v1::SetBoolRequest>(body);
+std_srvs::srv::SetBool::Request set_bool_req_bus_to_ros(
+    const std_srvs::srv::v1::SetBoolRequest &bus) {
   std_srvs::srv::SetBool::Request ros;
   ros.data = bus.data();
   return ros;
 }
 
-std::vector<uint8_t> set_bool_resp_ros_to_bus(const std_srvs::srv::SetBool::Response &ros) {
+std_srvs::srv::v1::SetBoolResponse set_bool_resp_ros_to_bus(
+    const std_srvs::srv::SetBool::Response &ros) {
   std_srvs::srv::v1::SetBoolResponse bus;
   bus.set_success(ros.success);
   bus.set_message(ros.message);
-  return encode_pb(bus);
+  return bus;
 }
 
-std_srvs::srv::SetBool::Response set_bool_resp_bus_to_ros(BytesView body) {
-  auto bus = parse_pb<std_srvs::srv::v1::SetBoolResponse>(body);
+std_srvs::srv::SetBool::Response set_bool_resp_bus_to_ros(
+    const std_srvs::srv::v1::SetBoolResponse &bus) {
   std_srvs::srv::SetBool::Response ros;
   ros.success = bus.success();
   ros.message = bus.message();
   return ros;
 }
 
-std::vector<uint8_t> fibonacci_goal_ros_to_bus(
+#ifdef ROBOT_BUS_HAS_ROS2_DEMO
+example_interfaces::action::v1::FibonacciGoal fibonacci_goal_ros_to_bus(
     const example_interfaces::action::Fibonacci::Goal &ros) {
   example_interfaces::action::v1::FibonacciGoal bus;
   bus.set_order(ros.order);
-  return encode_pb(bus);
+  return bus;
 }
 
-example_interfaces::action::Fibonacci::Goal fibonacci_goal_bus_to_ros(BytesView body) {
-  auto bus = parse_pb<example_interfaces::action::v1::FibonacciGoal>(body);
+example_interfaces::action::Fibonacci::Goal fibonacci_goal_bus_to_ros(
+    const example_interfaces::action::v1::FibonacciGoal &bus) {
   example_interfaces::action::Fibonacci::Goal ros;
   ros.order = bus.order();
   return ros;
 }
 
-example_interfaces::action::Fibonacci::Feedback fibonacci_feedback_bus_to_ros(BytesView body) {
-  auto bus = parse_pb<example_interfaces::action::v1::FibonacciFeedback>(body);
+example_interfaces::action::Fibonacci::Feedback fibonacci_feedback_bus_to_ros(
+    const example_interfaces::action::v1::FibonacciFeedback &bus) {
   example_interfaces::action::Fibonacci::Feedback ros;
   ros.sequence.assign(bus.sequence().begin(), bus.sequence().end());
   return ros;
 }
 
-std::vector<uint8_t> fibonacci_feedback_ros_to_bus(
+example_interfaces::action::v1::FibonacciFeedback fibonacci_feedback_ros_to_bus(
     const example_interfaces::action::Fibonacci::Feedback &ros) {
   example_interfaces::action::v1::FibonacciFeedback bus;
   for (auto v : ros.sequence) {
     bus.add_sequence(v);
   }
-  return encode_pb(bus);
+  return bus;
 }
 
-example_interfaces::action::Fibonacci::Result fibonacci_result_bus_to_ros(BytesView body) {
-  auto bus = parse_pb<example_interfaces::action::v1::FibonacciResult>(body);
+example_interfaces::action::Fibonacci::Result fibonacci_result_bus_to_ros(
+    const example_interfaces::action::v1::FibonacciResult &bus) {
   example_interfaces::action::Fibonacci::Result ros;
   ros.sequence.assign(bus.sequence().begin(), bus.sequence().end());
   return ros;
 }
 
-std::vector<uint8_t> fibonacci_result_ros_to_bus(
+example_interfaces::action::v1::FibonacciResult fibonacci_result_ros_to_bus(
     const example_interfaces::action::Fibonacci::Result &ros) {
   example_interfaces::action::v1::FibonacciResult bus;
   for (auto v : ros.sequence) {
     bus.add_sequence(v);
   }
-  return encode_pb(bus);
+  return bus;
 }
+#endif  // ROBOT_BUS_HAS_ROS2_DEMO
 
-Node make_bus_node(const BuilderState &state) {
-  const std::string bus_name = state.name + "_bus";
+Node make_bus_node(const BuilderState &state, const char *suffix) {
+  const std::string bus_name = state.name + suffix;
   switch (state.bus.kind) {
     case BusTransportKind::Tcp:
       return Node::tcp(bus_name, state.bus.host.c_str());
@@ -254,7 +261,11 @@ std::string action_type_name(const ActionRouteSpec &route) {
   if (route.is_custom()) {
     return route.custom->type_name();
   }
+#ifdef ROBOT_BUS_HAS_ROS2_DEMO
   return "example_interfaces/action/Fibonacci";
+#else
+  return "";
+#endif
 }
 
 ConsoleRoute make_topic_console_route(const TopicRouteSpec &route,
@@ -283,7 +294,7 @@ void log_route_table(const std::string &name, const std::vector<ConsoleRoute> &r
   RCLCPP_INFO(ros2_bridge_logger(), "%s", block.c_str());
 }
 
-rclcpp::QoS topic_ros_qos(const TopicQos &qos) {
+rclcpp::QoS topic_ros_qos(const RosQos &qos) {
   rclcpp::QoS out(qos.depth() < 0 ? 0 : qos.depth());
   if (qos.is_best_effort()) {
     out.best_effort();
@@ -299,7 +310,7 @@ rclcpp::QoS topic_ros_qos(const TopicQos &qos) {
 }
 
 TopicPublisher make_bus_publisher(Node &bus_node, const TopicRouteSpec &route) {
-  return bus_node.create_publisher(route.bus_topic.c_str(), route.bus_qos.depth());
+  return bus_node.create_publisher(route.bus_topic.c_str(), route.bus_qos.hwm());
 }
 
 template <typename RosMsg>
@@ -372,7 +383,7 @@ void wire_topic_bus_to_ros(rclcpp::Node::SharedPtr ros_node, Node &bus_node,
             [convert, payload]() { return convert(payload.data, payload.size); },
             [pub](RosMsg msg) { pub->publish(std::move(msg)); }, health);
       },
-      nullptr, route.bus_qos.depth())));
+      nullptr, route.bus_qos.hwm())));
   pubs.push_back(std::move(ros_pub));
 }
 
@@ -448,7 +459,7 @@ void wire_topic(rclcpp::Node::SharedPtr ros_node, Node &bus_node, const TopicRou
                          route.bus_topic,
                          route.direction,
                          topic_ros_qos(route.ros_qos),
-                         route.bus_qos.depth(),
+                         route.bus_qos.hwm(),
                          keep_alive,
                          stats,
                          health};
@@ -463,37 +474,43 @@ void wire_topic(rclcpp::Node::SharedPtr ros_node, Node &bus_node, const TopicRou
 }
 
 struct BuiltinTrigger : TypedServiceMapper<BuiltinTrigger, std_srvs::srv::Trigger> {
+  using BusReq = std_srvs::srv::v1::TriggerRequest;
+  using BusResp = std_srvs::srv::v1::TriggerResponse;
   const char *type_name() const override { return "std_srvs/srv/Trigger"; }
-  auto ros_req_to_bus(const Request &) const { return trigger_req_to_bus(); }
-  Request bus_req_to_ros(BytesView body) const {
-    (void)parse_pb<std_srvs::srv::v1::TriggerRequest>(body);
-    return Request{};
-  }
-  auto ros_resp_to_bus(const Response &value) const { return trigger_resp_ros_to_bus(value); }
-  auto bus_resp_to_ros(BytesView value) const { return trigger_resp_bus_to_ros(value); }
+  BusReq ros_req_to_bus(const Request &) const { return trigger_req_ros_to_bus(); }
+  Request bus_req_to_ros(const BusReq &) const { return Request{}; }
+  BusResp ros_resp_to_bus(const Response &value) const { return trigger_resp_ros_to_bus(value); }
+  Response bus_resp_to_ros(const BusResp &value) const { return trigger_resp_bus_to_ros(value); }
   Response error_response(const std::string &message) const {
     Response out; out.success = false; out.message = message; return out;
   }
 };
 struct BuiltinSetBool : TypedServiceMapper<BuiltinSetBool, std_srvs::srv::SetBool> {
+  using BusReq = std_srvs::srv::v1::SetBoolRequest;
+  using BusResp = std_srvs::srv::v1::SetBoolResponse;
   const char *type_name() const override { return "std_srvs/srv/SetBool"; }
-  auto ros_req_to_bus(const Request &value) const { return set_bool_req_ros_to_bus(value); }
-  auto bus_req_to_ros(BytesView value) const { return set_bool_req_bus_to_ros(value); }
-  auto ros_resp_to_bus(const Response &value) const { return set_bool_resp_ros_to_bus(value); }
-  auto bus_resp_to_ros(BytesView value) const { return set_bool_resp_bus_to_ros(value); }
+  BusReq ros_req_to_bus(const Request &value) const { return set_bool_req_ros_to_bus(value); }
+  Request bus_req_to_ros(const BusReq &value) const { return set_bool_req_bus_to_ros(value); }
+  BusResp ros_resp_to_bus(const Response &value) const { return set_bool_resp_ros_to_bus(value); }
+  Response bus_resp_to_ros(const BusResp &value) const { return set_bool_resp_bus_to_ros(value); }
   Response error_response(const std::string &message) const {
     Response out; out.success = false; out.message = message; return out;
   }
 };
+#ifdef ROBOT_BUS_HAS_ROS2_DEMO
 struct BuiltinFibonacci : TypedActionMapper<BuiltinFibonacci, example_interfaces::action::Fibonacci> {
+  using BusGoal = example_interfaces::action::v1::FibonacciGoal;
+  using BusFeedback = example_interfaces::action::v1::FibonacciFeedback;
+  using BusResultMsg = example_interfaces::action::v1::FibonacciResult;
   const char *type_name() const override { return "example_interfaces/action/Fibonacci"; }
-  auto ros_goal_to_bus(const Goal &value) const { return fibonacci_goal_ros_to_bus(value); }
-  auto bus_goal_to_ros(BytesView value) const { return fibonacci_goal_bus_to_ros(value); }
-  auto ros_feedback_to_bus(const Feedback &value) const { return fibonacci_feedback_ros_to_bus(value); }
-  auto bus_feedback_to_ros(BytesView value) const { return fibonacci_feedback_bus_to_ros(value); }
-  auto ros_result_to_bus(const Result &value) const { return fibonacci_result_ros_to_bus(value); }
-  auto bus_result_to_ros(BytesView value) const { return fibonacci_result_bus_to_ros(value); }
+  BusGoal ros_goal_to_bus(const Goal &value) const { return fibonacci_goal_ros_to_bus(value); }
+  Goal bus_goal_to_ros(const BusGoal &value) const { return fibonacci_goal_bus_to_ros(value); }
+  BusFeedback ros_feedback_to_bus(const Feedback &value) const { return fibonacci_feedback_ros_to_bus(value); }
+  Feedback bus_feedback_to_ros(const BusFeedback &value) const { return fibonacci_feedback_bus_to_ros(value); }
+  BusResultMsg ros_result_to_bus(const Result &value) const { return fibonacci_result_ros_to_bus(value); }
+  Result bus_result_to_ros(const BusResultMsg &value) const { return fibonacci_result_bus_to_ros(value); }
 };
+#endif  // ROBOT_BUS_HAS_ROS2_DEMO
 
 void wire_service(rclcpp::Node::SharedPtr ros_node, Node &bus_node, const ServiceRouteSpec &route,
                   rclcpp::CallbackGroup::SharedPtr group,
@@ -508,7 +525,7 @@ void wire_service(rclcpp::Node::SharedPtr ros_node, Node &bus_node, const Servic
   }
   keep_alive.push_back(mapper);
   ServiceWireContext ctx{ros_node, bus_node, route.ros_service, route.bus_service,
-      route.direction, route.timeout_secs, route.ros_qos, route.bus_qos, group, keep_alive, route.health};
+      route.direction, route.timeout_secs, route.concurrency, route.ros_qos, route.bus_qos, group, keep_alive, route.health};
   mapper->attach(ctx);
 }
 
@@ -519,10 +536,17 @@ void wire_action(rclcpp::Node::SharedPtr ros_node, Node &bus_node, const ActionR
                  std::vector<std::shared_ptr<ActionClient>> &,
                  std::vector<std::shared_ptr<void>> &keep_alive) {
   std::shared_ptr<ActionMapper> mapper = route.custom;
-  if (!mapper) mapper = std::make_shared<BuiltinFibonacci>();
+  if (!mapper) {
+#ifdef ROBOT_BUS_HAS_ROS2_DEMO
+    mapper = std::make_shared<BuiltinFibonacci>();
+#else
+    throw Error("no builtin action mapper: pass a custom ActionMapper "
+                "(or configure with -DROBOT_BUS_ROS2_DEMO=ON for Fibonacci)");
+#endif
+  }
   keep_alive.push_back(mapper);
   ActionWireContext ctx{ros_node, bus_node, route.ros_action, route.bus_action,
-      route.direction, route.timeout_secs, route.ros_qos, route.bus_qos, group, keep_alive, route.health};
+      route.direction, route.timeout_secs, route.concurrency, route.ros_qos, route.bus_qos, group, keep_alive, route.health};
   mapper->attach(ctx);
 }
 

@@ -5,28 +5,30 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
-use std::task::{Context, Poll, RawWaker, RawWakerVTable, Waker};
+use std::task::{Context, Poll};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use rclrs::{BeginAcceptedGoal, GoalClient, IntoActionClientOptions, IntoActionServerOptions};
 use rosidl_runtime_rs::{Action as ActionIdl, Service as ServiceIdl};
 
+use crate::block::{block_on_until, current_thread_waker};
+use crate::client_pool::ClientPool;
+use crate::deadline::Deadline;
+use crate::drop_stats::RouteHealth;
+use crate::mapper::{
+    ActionWireContext, Direction, RosProfileBase, RosQos, ServiceWireContext, TopicWireContext,
+    TypedActionMapper, TypedServiceMapper, TypedTopicMapper, decode_proto, encode_proto,
+    ros_qos_profile, ros_topic_options,
+};
 use robot_bus::ActionKind;
 use robot_bus::action_bus::ActionMessage;
 use robot_bus::errors::{BusError, Result, rpc_error_body};
-use crate::deadline::Deadline;
-use crate::drop_stats::{DropStats, RouteHealth};
-use crate::mapper::{
-    ActionWireContext, Direction, ServiceWireContext, TopicQos, TopicWireContext,
-    TypedActionMapper, TypedServiceMapper, TypedTopicMapper, ros_action_feedback_qos_profile,
-    ros_service_qos_profile, ros_topic_options,
-};
-use robot_bus::runtime::CallbackGroup;
 use robot_bus::runtime::{
     ActionGoalLiveHandler, MessageCallback, QosProfile, RawActionFeedbackCallback, ServiceHandler,
     TopicPublisherRaw,
 };
+use robot_bus::runtime::{CallbackGroup, WorkerPool};
 
 /// Typed ROS→bus subscription: `create_subscription<Ros>` then convert + publish.
 pub fn create_typed_ros2_to_bus_sub<M>(
@@ -34,8 +36,7 @@ pub fn create_typed_ros2_to_bus_sub<M>(
     ros_node: &rclrs::Node,
     bus_pub: TopicPublisherRaw,
     ros_topic: &str,
-    qos: TopicQos,
-    drop_stats: Arc<DropStats>,
+    qos: RosQos,
     route_health: Arc<RouteHealth>,
 ) -> Result<Box<dyn Any + Send + Sync>>
 where
@@ -53,7 +54,6 @@ where
             let payload = match mapper.ros_to_bus(msg) {
                 Ok(bus) => bus.encode_to_vec(),
                 Err(e) => {
-                    drop_stats.record_convert_fail();
                     route_health.record_convert_fail();
                     if route_health.should_log_warn() {
                         log::warn!("ros→bus {topic_cb} convert: {e}");
@@ -62,7 +62,6 @@ where
                 }
             };
             if let Err(e) = bus_pub.publish(&payload) {
-                drop_stats.record_publish_fail();
                 route_health.record_publish_fail();
                 if route_health.should_log_warn() {
                     log::warn!("ros→bus {topic_cb} publish: {e}");
@@ -89,7 +88,6 @@ where
         .map_err(|e| BusError::Protocol(format!("ros typed publisher {topic}: {e}")))?;
     let ros_pub_cb = ros_pub.clone();
     ctx.ros_entities.push(Box::new(ros_pub));
-    let drop_stats = Arc::clone(&ctx.drop_stats);
     let route_health = Arc::clone(&ctx.route_health);
     let cb: MessageCallback = Arc::new(move |payload| {
         use prost::Message as _;
@@ -97,7 +95,6 @@ where
         let bus = match M::Bus::decode(payload) {
             Ok(b) => b,
             Err(e) => {
-                drop_stats.record_decode_fail();
                 route_health.record_decode_fail();
                 if route_health.should_log_warn() {
                     log::warn!("bus→ros {topic} decode: {e}");
@@ -108,7 +105,6 @@ where
         match mapper.bus_to_ros(bus) {
             Ok(ros_msg) => {
                 if let Err(e) = ros_pub_cb.publish(ros_msg) {
-                    drop_stats.record_publish_fail();
                     route_health.record_publish_fail();
                     if route_health.should_log_warn() {
                         log::warn!("bus→ros {topic} publish: {e}");
@@ -118,7 +114,6 @@ where
                 }
             }
             Err(e) => {
-                drop_stats.record_convert_fail();
                 route_health.record_convert_fail();
                 if route_health.should_log_warn() {
                     log::warn!("bus→ros {topic} convert: {e}");
@@ -128,50 +123,75 @@ where
     });
     ctx.bus_node.create_subscription_raw_with_qos(
         ctx.bus_topic,
-        QosProfile::keep_last(ctx.bus_qos.depth()),
+        QosProfile::keep_last(ctx.bus_qos.hwm()),
         cb,
         None,
     )?;
     Ok(())
 }
 
-fn wait_service_ready(
-    client_ready: impl Fn() -> bool,
-    timeout: Duration,
-) -> std::result::Result<(), String> {
-    let deadline = Instant::now() + timeout;
-    while Instant::now() < deadline {
+/// Wait until the ROS service is reachable. The common case (already up) returns on the
+/// first check; otherwise back off 2ms -> 100ms instead of hammering the graph.
+fn wait_service_ready(client_ready: impl Fn() -> bool, deadline: Deadline) -> Result<()> {
+    let mut pause = Duration::from_millis(2);
+    loop {
         if client_ready() {
             return Ok(());
         }
-        thread::sleep(Duration::from_millis(10));
+        let remaining = deadline
+            .remaining()
+            .map_err(|_| BusError::Timeout("timed out waiting for ROS service".into()))?;
+        thread::sleep(pause.min(remaining));
+        pause = (pause * 2).min(Duration::from_millis(100));
     }
-    Err("timed out waiting for ROS service".into())
 }
 
 fn call_ros_service<S: ServiceIdl>(
     client: &rclrs::Client<S>,
     ros_req: S::Request,
     timeout: Duration,
-) -> std::result::Result<S::Response, String>
+) -> Result<S::Response>
 where
     S::Request: Send + 'static,
     S::Response: Send + 'static,
 {
     let deadline = Deadline::new(timeout);
-    wait_service_ready(
-        || client.service_is_ready().unwrap_or(false),
-        deadline.remaining().map_err(|e| e.to_string())?,
-    )?;
+    wait_service_ready(|| client.service_is_ready().unwrap_or(false), deadline)?;
     let (tx, rx) = mpsc::sync_channel(1);
     let _promise = client
         .call_then(ros_req, move |resp: S::Response| {
             let _ = tx.send(resp);
         })
-        .map_err(|e| format!("ros service call: {e}"))?;
-    match rx.recv_timeout(deadline.remaining().map_err(|e| e.to_string())?) {
-        Ok(resp) => Ok(resp),
-        Err(_) => Err("timed out waiting for ROS service response".into()),
+        .map_err(|e| BusError::Protocol(format!("ros service call: {e}")))?;
+    rx.recv_timeout(deadline.remaining()?)
+        .map_err(|_| BusError::Timeout("timed out waiting for ROS service response".into()))
+}
+
+/// Requests whose bus call failed and whose mapper has no `error_response`.
+///
+/// ROS services have no error channel and rclrs always sends what the callback returns,
+/// so the only way to "not reply" is to never finish the future. Parked futures are
+/// released (with a default response) once they are older than twice the route timeout:
+/// any ROS client has long given up by then, and the leak stays bounded.
+#[derive(Default)]
+struct ParkedReplies(Mutex<Vec<(Instant, futures_channel::oneshot::Sender<()>)>>);
+
+impl ParkedReplies {
+    fn park(&self) -> futures_channel::oneshot::Receiver<()> {
+        let (tx, rx) = futures_channel::oneshot::channel();
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((Instant::now(), tx));
+        rx
+    }
+
+    /// Dropping an expired sender completes its receiver, which releases the future.
+    fn prune(&self, max_age: Duration) {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|(parked_at, _)| parked_at.elapsed() < max_age);
     }
 }
 
@@ -184,34 +204,45 @@ where
 {
     let mapper = mapper.clone();
     let health = ctx.route_health;
+    let concurrency = ctx.concurrency.max(1);
     match ctx.direction {
         Direction::Ros2ToBus => {
-            let bus_client = Arc::new(Mutex::new(ctx.bus_node.create_client_raw_with_qos(
-                ctx.bus_service,
-                QosProfile::keep_last(ctx.bus_qos.depth()),
-            )?));
+            // One client (socket) per concurrent call; see `ClientPool`.
+            let mut clients = Vec::with_capacity(concurrency);
+            for _ in 0..concurrency {
+                clients.push(ctx.bus_node.create_client_raw_with_qos(
+                    ctx.bus_service,
+                    QosProfile::keep_last(ctx.bus_qos.hwm()),
+                )?);
+            }
+            let bus_clients = Arc::new(ClientPool::new(clients));
             let timeout = ctx.timeout;
             let ros_service = ctx.ros_service.to_string();
-            let pool = robot_bus::runtime::WorkerPool::with_queue_capacity(2, 64);
+            let pool = WorkerPool::with_queue_capacity(concurrency, 64);
+            let parked = Arc::new(ParkedReplies::default());
             let srv = ctx
                 .ros_node
                 .create_async_service::<M::Ros, _>(
                     ros_topic_options(ctx.ros_service, ctx.ros_qos),
                     move |req: <M::Ros as ServiceIdl>::Request| {
+                        parked.prune(timeout * 2);
+                        let parked = Arc::clone(&parked);
                         let ros_service = ros_service.clone();
                         health.rpc_start();
                         let deadline = Deadline::new(timeout);
                         let mapper = mapper.clone();
                         let worker_mapper = mapper.clone();
-                        let client = Arc::clone(&bus_client);
+                        let clients = Arc::clone(&bus_clients);
                         let health = Arc::clone(&health);
                         let (tx, rx) = futures_channel::oneshot::channel();
                         let submitted = pool.try_submit(move || {
-                            let result = (|| {
-                                let body = worker_mapper.ros_req_to_bus(&req)?;
-                                let guard = deadline.lock(&client)?;
-                                let response = guard.call(&body, Some(deadline.remaining()?))?;
-                                worker_mapper.bus_resp_to_ros(&response)
+                            let result = (|| -> Result<<M::Ros as ServiceIdl>::Response> {
+                                let body = encode_proto(&worker_mapper.ros_req_to_bus(&req)?);
+                                let client = clients.acquire(deadline)?;
+                                let response = client.call(&body, Some(deadline.remaining()?))?;
+                                drop(client);
+                                worker_mapper
+                                    .bus_resp_to_ros(&decode_proto(&response, "service response")?)
                             })();
                             let _ = tx.send(result);
                         });
@@ -247,11 +278,12 @@ where
                                     match reply {
                                         Some(response) => response,
                                         None => {
-                                            // rclrs sends whatever the callback returns and has no
-                                            // way to skip a reply, so park this request: the ROS
-                                            // caller times out instead of reading a default value.
+                                            // Park instead of replying: the ROS caller times out
+                                            // rather than reading a default value as a result.
+                                            let release = parked.park();
                                             drop((mapper, health));
-                                            std::future::pending().await
+                                            let _ = release.await;
+                                            Default::default()
                                         }
                                     }
                                 }
@@ -272,85 +304,28 @@ where
             let handler: ServiceHandler = Arc::new(move |body| {
                 health.rpc_start();
                 let result = (|| {
-                    let req = mapper.bus_req_to_ros(body)?;
-                    let response =
-                        call_ros_service(&client, req, timeout).map_err(rpc_call_error)?;
-                    mapper.ros_resp_to_bus(&response)
+                    let req = mapper.bus_req_to_ros(&decode_proto(body, "service request")?)?;
+                    let response = call_ros_service(&client, req, timeout)?;
+                    mapper.ros_resp_to_bus(&response).map(|m| encode_proto(&m))
                 })();
                 health.rpc_finish(result.as_ref().err());
                 result.unwrap_or_else(|e| rpc_error_body(&e))
             });
-            let callback_group = CallbackGroup::mutually_exclusive();
+            // A reentrant group lets up to `concurrency` calls run at once on the RPC node.
+            let callback_group = if concurrency > 1 {
+                CallbackGroup::reentrant()
+            } else {
+                CallbackGroup::mutually_exclusive()
+            };
             ctx.bus_node.create_service_raw_with_qos(
                 ctx.bus_service,
-                QosProfile::keep_last(ctx.bus_qos.depth()),
+                QosProfile::keep_last(ctx.bus_qos.hwm()),
                 handler,
                 Some(&callback_group),
             )?;
         }
     }
     Ok(())
-}
-
-fn rpc_call_error(message: String) -> BusError {
-    if message.contains("timed out") {
-        BusError::Timeout(message)
-    } else {
-        BusError::Protocol(message)
-    }
-}
-
-fn noop_raw_waker() -> RawWaker {
-    fn clone(_: *const ()) -> RawWaker {
-        noop_raw_waker()
-    }
-    fn wake(_: *const ()) {}
-    fn wake_by_ref(_: *const ()) {}
-    fn drop(_: *const ()) {}
-    RawWaker::new(
-        std::ptr::null(),
-        &RawWakerVTable::new(clone, wake, wake_by_ref, drop),
-    )
-}
-
-fn poll_once<F: Future + Unpin>(fut: &mut F) -> Poll<F::Output> {
-    let waker = unsafe { Waker::from_raw(noop_raw_waker()) };
-    let mut cx = Context::from_waker(&waker);
-    Pin::new(fut).poll(&mut cx)
-}
-
-fn await_with_timeout<F: Future + Unpin>(
-    mut fut: F,
-    timeout: Duration,
-) -> std::result::Result<F::Output, String> {
-    let deadline = Instant::now() + timeout;
-    loop {
-        match poll_once(&mut fut) {
-            Poll::Ready(v) => return Ok(v),
-            Poll::Pending => {
-                if Instant::now() >= deadline {
-                    return Err("timed out waiting for ROS action".into());
-                }
-                thread::sleep(Duration::from_millis(10));
-            }
-        }
-    }
-}
-
-#[allow(dead_code)]
-fn call_ros_action<A: ActionIdl>(
-    client: &rclrs::ActionClient<A>,
-    ros_goal: A::Goal,
-    timeout: Duration,
-) -> std::result::Result<Vec<(String, Vec<u8>)>, String>
-where
-    A::Goal: Clone + Send + Sync + 'static,
-    A::Feedback: Clone + Send + Sync + 'static,
-    A::Result: Clone + Send + Sync + 'static,
-{
-    // Placeholder — filled by wire_typed_action with mapper converts via closure.
-    let _ = (client, ros_goal, timeout);
-    Err("internal: use call_ros_action_with_mapper".into())
 }
 
 /// Wire an action route using only [`TypedActionMapper`] convert methods.
@@ -363,16 +338,24 @@ where
 {
     let mapper = mapper.clone();
     let health = ctx.route_health;
+    let concurrency = ctx.concurrency.max(1);
     match ctx.direction {
         Direction::Ros2ToBus => {
-            let bus_client = Arc::new(Mutex::new(ctx.bus_node.create_action_client_raw_with_qos(
-                ctx.bus_action,
-                QosProfile::keep_last(ctx.bus_qos.depth()),
-            )?));
+            let mut clients = Vec::with_capacity(concurrency);
+            for _ in 0..concurrency {
+                clients.push(ctx.bus_node.create_action_client_raw_with_qos(
+                    ctx.bus_action,
+                    QosProfile::keep_last(ctx.bus_qos.hwm()),
+                )?);
+            }
+            let bus_clients = Arc::new(ClientPool::new(clients));
+            // Goals wait for their bus result on this bounded pool instead of one new OS
+            // thread per goal.
+            let result_pool = WorkerPool::with_queue_capacity(concurrency, 64);
             let timeout = ctx.timeout;
             let type_name = mapper.type_name().to_string();
-            let srv_qos = ros_service_qos_profile(ctx.ros_qos);
-            let fb_qos = ros_action_feedback_qos_profile(ctx.ros_qos);
+            let srv_qos = ros_qos_profile(RosProfileBase::Services, ctx.ros_qos);
+            let fb_qos = ros_qos_profile(RosProfileBase::Topics, ctx.ros_qos);
             let srv = ctx
                 .ros_node
                 .create_action_server::<M::Ros, _>(
@@ -381,7 +364,8 @@ where
                         .cancel_service_qos(srv_qos)
                         .feedback_topic_qos(fb_qos),
                     move |requested| {
-                        let bus_client = Arc::clone(&bus_client);
+                        let bus_clients = Arc::clone(&bus_clients);
+                        let result_pool = result_pool.clone();
                         let mapper = mapper.clone();
                         let health = Arc::clone(&health);
                         health.rpc_start();
@@ -398,14 +382,15 @@ where
                                     return c.cancelled_with(Default::default());
                                 }
                             };
-                            let bus_goal = match mapper.ros_goal_to_bus(&goal) {
-                                Ok(b) => b,
-                                Err(e) => {
-                                    log::warn!("ros→bus encode goal failed: {e}");
-                                    health.rpc_finish(Some(&e));
-                                    return executing.aborted_with(Default::default());
-                                }
-                            };
+                            let bus_goal =
+                                match mapper.ros_goal_to_bus(&goal).map(|g| encode_proto(&g)) {
+                                    Ok(b) => b,
+                                    Err(e) => {
+                                        log::warn!("ros→bus encode goal failed: {e}");
+                                        health.rpc_finish(Some(&e));
+                                        return executing.aborted_with(Default::default());
+                                    }
+                                };
                             let fb_pub = executing.feedback_publisher();
                             let fb_mapper = mapper.clone();
                             let feedback_cb: RawActionFeedbackCallback =
@@ -413,57 +398,48 @@ where
                                     if msg.kind != ActionKind::Feedback {
                                         return;
                                     }
-                                    match fb_mapper.bus_feedback_to_ros(&msg.body) {
+                                    match decode_proto(&msg.body, "action feedback")
+                                        .and_then(|fb| fb_mapper.bus_feedback_to_ros(&fb))
+                                    {
                                         Ok(fb) => {
                                             let _ = fb_pub.publish(fb);
                                         }
                                         Err(e) => log::warn!("ros→bus decode feedback failed: {e}"),
                                     }
                                 });
-                            let bus_handle = {
-                                let guard = match deadline.lock(&bus_client) {
-                                    Ok(g) => g,
-                                    Err(e) => {
-                                        log::warn!("ros→bus action client lock poisoned: {e}");
-                                        health.rpc_finish(Some(&BusError::Protocol(e.to_string())));
-                                        return executing.aborted_with(Default::default());
-                                    }
-                                };
-                                match guard.send_goal(
+                            let sent = (|| -> Result<_> {
+                                let client = bus_clients.acquire(deadline)?;
+                                client.send_goal(
                                     &bus_goal,
                                     None,
-                                    Some(match deadline.remaining() {
-                                        Ok(t) => t,
-                                        Err(e) => {
-                                            health.rpc_finish(Some(&e));
-                                            return executing.aborted_with(Default::default());
-                                        }
-                                    }),
+                                    Some(deadline.remaining()?),
                                     Some(feedback_cb),
-                                ) {
-                                    Ok(h) => h,
-                                    Err(e) => {
-                                        log::warn!("ros→bus send_goal failed: {e}");
-                                        health.rpc_finish(Some(&e));
-                                        return executing.aborted_with(Default::default());
-                                    }
+                                )
+                            })();
+                            let bus_handle = match sent {
+                                Ok(h) => h,
+                                Err(e) => {
+                                    log::warn!("ros→bus send_goal failed: {e}");
+                                    health.rpc_finish(Some(&e));
+                                    return executing.aborted_with(Default::default());
                                 }
                             };
                             let wait_handle = bus_handle.clone();
                             // rclrs uses its own executor; no Tokio runtime is required.
                             let (tx, wait_fut) = futures_channel::oneshot::channel();
-                            if let Err(e) = thread::Builder::new()
-                                .name("ros_bridge_result".into())
-                                .spawn(move || {
-                                    let _ = tx.send(wait_handle.wait_result());
-                                })
-                            {
-                                health.rpc_finish(Some(&BusError::Protocol(e.to_string())));
+                            if let Err(e) = result_pool.try_submit(move || {
+                                let _ = tx.send(wait_handle.wait_result());
+                            }) {
+                                let err = BusError::Protocol(format!("bridge action queue: {e}"));
+                                health.rpc_finish(Some(&err));
+                                let _ = bus_handle.cancel();
                                 return executing.aborted_with(Default::default());
                             }
                             match executing.unless_cancel_requested(wait_fut).await {
                                 Ok(Ok(Ok(result_msg))) => {
-                                    match mapper.bus_result_to_ros(&result_msg.body) {
+                                    match decode_proto(&result_msg.body, "action result")
+                                        .and_then(|r| mapper.bus_result_to_ros(&r))
+                                    {
                                         Ok(result) => {
                                             health.rpc_finish(None);
                                             executing.succeeded_with(result)
@@ -511,8 +487,8 @@ where
         }
         Direction::BusToRos2 => {
             let type_name = mapper.type_name().to_string();
-            let srv_qos = ros_service_qos_profile(ctx.ros_qos);
-            let fb_qos = ros_action_feedback_qos_profile(ctx.ros_qos);
+            let srv_qos = ros_qos_profile(RosProfileBase::Services, ctx.ros_qos);
+            let fb_qos = ros_qos_profile(RosProfileBase::Topics, ctx.ros_qos);
             let ros_client = ctx
                 .ros_node
                 .create_action_client::<M::Ros>(
@@ -528,15 +504,17 @@ where
             let timeout = ctx.timeout;
             let handler: ActionGoalLiveHandler = Arc::new(move |body, ctx| {
                 health.rpc_start();
-                let result = mapper.bus_goal_to_ros(body).and_then(|goal| {
-                    call_ros_action_mapped_live(&ros_client, &mapper, goal, timeout, ctx)
-                });
+                let result = decode_proto(body, "action goal")
+                    .and_then(|goal| mapper.bus_goal_to_ros(&goal))
+                    .and_then(|goal| {
+                        call_ros_action_mapped_live(&ros_client, &mapper, goal, timeout, ctx)
+                    });
                 health.rpc_finish(result.as_ref().err());
                 result.unwrap_or_else(|e| rpc_error_body(&e))
             });
             let _ = ctx.bus_node.create_action_server_raw_live_with_qos(
                 ctx.bus_action,
-                QosProfile::keep_last(ctx.bus_qos.depth()),
+                QosProfile::keep_last(ctx.bus_qos.hwm()),
                 handler,
                 None,
             )?;
@@ -544,6 +522,10 @@ where
     }
     Ok(())
 }
+
+/// How often a bridged action goal re-checks the bus-side cancel flag and ROS feedback.
+/// Results and goal acceptance are wake-driven; only these two sources have no waker.
+const ACTION_POLL: Duration = Duration::from_millis(20);
 
 fn call_ros_action_mapped_live<M: TypedActionMapper>(
     client: &rclrs::ActionClient<M::Ros>,
@@ -561,15 +543,14 @@ where
     let requested = client
         .try_request_goal(ros_goal)
         .map_err(|e| BusError::Protocol(format!("ros action request_goal: {e}")))?;
-    let goal_client =
-        match await_with_timeout(requested, budget.remaining()?).map_err(rpc_call_error)? {
-            Some(gc) => gc,
-            None => {
-                return Err(BusError::ActionRejected(
-                    "ROS action server rejected goal".into(),
-                ));
-            }
-        };
+    let goal_client = match block_on_until(requested, budget, "ROS action goal acceptance")? {
+        Some(gc) => gc,
+        None => {
+            return Err(BusError::ActionRejected(
+                "ROS action server rejected goal".into(),
+            ));
+        }
+    };
     let GoalClient {
         mut feedback,
         result,
@@ -579,44 +560,45 @@ where
     let mut result_fut = result;
     let mut cancel_fut = None;
     let mut cancel_sent = false;
+    let waker = current_thread_waker();
+    let mut cx = Context::from_waker(&waker);
     loop {
         if ctx.cancel_requested() && !cancel_sent {
             cancel_fut = Some(cancellation.cancel());
             cancel_sent = true;
         }
         if let Some(fut) = cancel_fut.as_mut() {
-            if poll_once(fut).is_ready() {
+            if Pin::new(fut).poll(&mut cx).is_ready() {
                 cancel_fut = None;
             }
         }
         while let Ok(fb) = feedback.try_recv() {
-            let bus_fb = mapper.ros_feedback_to_bus(&fb)?;
+            let bus_fb = encode_proto(&mapper.ros_feedback_to_bus(&fb)?);
             ctx.publish_feedback(&bus_fb);
         }
-        match poll_once(&mut result_fut) {
+        match Pin::new(&mut result_fut).poll(&mut cx) {
             Poll::Ready((status, res)) => {
                 check_action_status(status)?;
-                return mapper.ros_result_to_bus(&res);
+                return mapper.ros_result_to_bus(&res).map(|m| encode_proto(&m));
             }
             Poll::Pending => {
-                if budget.remaining().is_err() {
-                    if !cancel_sent {
-                        let mut cancel = cancellation.cancel();
-                        let _ = poll_once(&mut cancel);
+                let remaining = match budget.remaining() {
+                    Ok(remaining) => remaining,
+                    Err(_) => {
+                        if !cancel_sent {
+                            let mut cancel = cancellation.cancel();
+                            let _ = Pin::new(&mut cancel).poll(&mut cx);
+                        }
+                        return Err(BusError::Timeout(
+                            "timed out waiting for ROS action result".into(),
+                        ));
                     }
-                    return Err(BusError::Timeout(
-                        "timed out waiting for ROS action result".into(),
-                    ));
-                }
-                thread::sleep(Duration::from_millis(10));
+                };
+                thread::park_timeout(remaining.min(ACTION_POLL));
             }
         }
     }
 }
-
-/// Keep `ros_entities` type in scope for docs / unused import silence.
-#[allow(dead_code)]
-fn _entity_slot(_: &mut Vec<Box<dyn Any + Send + Sync>>) {}
 
 fn check_action_status(status: rclrs::GoalStatusCode) -> Result<()> {
     use rclrs::GoalStatusCode;

@@ -7,7 +7,9 @@ pub(crate) fn point_stamped_to_bus(
 ) -> robot_bus::geometry_msgs::msg::v1::PointStamped {
     robot_bus::geometry_msgs::msg::v1::PointStamped {
         header: Some(crate::mappers::std_msgs::header::header_to_bus(msg.header)),
-        point: Some(crate::mappers::geometry_msgs::point::point_to_bus(msg.point)),
+        point: Some(crate::mappers::geometry_msgs::point::point_to_bus(
+            msg.point,
+        )),
     }
 }
 
@@ -15,12 +17,8 @@ pub(crate) fn point_stamped_to_ros(
     bus: robot_bus::geometry_msgs::msg::v1::PointStamped,
 ) -> ros_env::geometry_msgs::msg::PointStamped {
     ros_env::geometry_msgs::msg::PointStamped {
-        header: crate::mappers::std_msgs::header::header_to_ros(
-            bus.header.unwrap_or_default(),
-        ),
-        point: crate::mappers::geometry_msgs::point::point_to_ros(
-            bus.point.unwrap_or_default(),
-        ),
+        header: crate::mappers::std_msgs::header::header_to_ros(bus.header.unwrap_or_default()),
+        point: crate::mappers::geometry_msgs::point::point_to_ros(bus.point.unwrap_or_default()),
     }
 }
 

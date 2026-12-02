@@ -1,34 +1,33 @@
 use std::sync::Arc;
 
-use robot_bus::errors::Result;
-use crate::mapper::{Direction, TopicMapper};
+use crate::mapper::{BusQos, Direction, TopicMapper};
 
 use super::config::Ros2BridgeBuilder;
-use super::{IntoTopicMapper, TopicQos};
+use super::{IntoTopicMapper, RosQos};
 
 /// After [`Ros2BridgeBuilder::from_ros`]: only [`FromRos::to_bus`].
 pub struct FromRos {
     parent: Ros2BridgeBuilder,
     ros_topic: String,
-    ros_qos: TopicQos,
+    ros_qos: RosQos,
 }
 
 /// After [`FromRos::to_bus`]: only [`FromRosToBus::mapper`].
 pub struct FromRosToBus {
     parent: Ros2BridgeBuilder,
     ros_topic: String,
-    ros_qos: TopicQos,
+    ros_qos: RosQos,
     bus_topic: String,
-    bus_qos: TopicQos,
+    bus_qos: BusQos,
 }
 
 /// ROS2→bus route ready for [`.lazy()`](Ros2ToBusReady::lazy) / [`.add()`](Ros2ToBusReady::add).
 pub struct Ros2ToBusReady {
     parent: Ros2BridgeBuilder,
     ros_topic: String,
-    ros_qos: TopicQos,
+    ros_qos: RosQos,
     bus_topic: String,
-    bus_qos: TopicQos,
+    bus_qos: BusQos,
     mapper: Arc<dyn TopicMapper>,
     type_name: String,
     lazy: bool,
@@ -38,49 +37,71 @@ pub struct Ros2ToBusReady {
 pub struct FromBus {
     parent: Ros2BridgeBuilder,
     bus_topic: String,
-    bus_qos: TopicQos,
+    bus_qos: BusQos,
 }
 
 /// After [`FromBus::to_ros`]: only [`FromBusToRos::mapper`].
 pub struct FromBusToRos {
     parent: Ros2BridgeBuilder,
     ros_topic: String,
-    ros_qos: TopicQos,
+    ros_qos: RosQos,
     bus_topic: String,
-    bus_qos: TopicQos,
+    bus_qos: BusQos,
 }
 
 /// Bus→ROS2 route ready for [`.add()`](BusToRos2Ready::add).
 pub struct BusToRos2Ready {
     parent: Ros2BridgeBuilder,
     ros_topic: String,
-    ros_qos: TopicQos,
+    ros_qos: RosQos,
     bus_topic: String,
-    bus_qos: TopicQos,
+    bus_qos: BusQos,
     mapper: Arc<dyn TopicMapper>,
     type_name: String,
 }
 
-impl Ros2BridgeBuilder {
-    pub fn from_ros(self, ros_topic: impl Into<String>, ros_qos: TopicQos) -> FromRos {
+/// After [`Ros2BridgeBuilder::topic`]: only [`Topic::from_ros`] / [`Topic::from_bus`].
+/// Symmetric with [`Ros2BridgeBuilder::service`] / [`Ros2BridgeBuilder::action`].
+pub struct Topic {
+    parent: Ros2BridgeBuilder,
+}
+
+impl Topic {
+    pub fn from_ros(self, ros_topic: impl Into<String>, ros_qos: RosQos) -> FromRos {
         FromRos {
-            parent: self,
+            parent: self.parent,
             ros_topic: ros_topic.into(),
             ros_qos,
         }
     }
 
-    pub fn from_bus(self, bus_topic: impl Into<String>, bus_qos: TopicQos) -> FromBus {
+    pub fn from_bus(self, bus_topic: impl Into<String>, bus_qos: BusQos) -> FromBus {
         FromBus {
-            parent: self,
+            parent: self.parent,
             bus_topic: bus_topic.into(),
             bus_qos,
         }
     }
 }
 
+impl Ros2BridgeBuilder {
+    /// Start a topic route; shorthand for [`Self::from_ros`] / [`Self::from_bus`] that
+    /// reads the same as `.service()` and `.action()`.
+    pub fn topic(self) -> Topic {
+        Topic { parent: self }
+    }
+
+    pub fn from_ros(self, ros_topic: impl Into<String>, ros_qos: RosQos) -> FromRos {
+        self.topic().from_ros(ros_topic, ros_qos)
+    }
+
+    pub fn from_bus(self, bus_topic: impl Into<String>, bus_qos: BusQos) -> FromBus {
+        self.topic().from_bus(bus_topic, bus_qos)
+    }
+}
+
 impl FromRos {
-    pub fn to_bus(self, bus_topic: impl Into<String>, bus_qos: TopicQos) -> FromRosToBus {
+    pub fn to_bus(self, bus_topic: impl Into<String>, bus_qos: BusQos) -> FromRosToBus {
         FromRosToBus {
             parent: self.parent,
             ros_topic: self.ros_topic,
@@ -116,7 +137,7 @@ impl Ros2ToBusReady {
         self
     }
 
-    pub fn add(self) -> Result<Ros2BridgeBuilder> {
+    pub fn add(self) -> Ros2BridgeBuilder {
         self.parent.push_route(
             self.ros_topic,
             self.bus_topic,
@@ -131,7 +152,7 @@ impl Ros2ToBusReady {
 }
 
 impl FromBus {
-    pub fn to_ros(self, ros_topic: impl Into<String>, ros_qos: TopicQos) -> FromBusToRos {
+    pub fn to_ros(self, ros_topic: impl Into<String>, ros_qos: RosQos) -> FromBusToRos {
         FromBusToRos {
             parent: self.parent,
             ros_topic: ros_topic.into(),
@@ -160,7 +181,7 @@ impl FromBusToRos {
 }
 
 impl BusToRos2Ready {
-    pub fn add(self) -> Result<Ros2BridgeBuilder> {
+    pub fn add(self) -> Ros2BridgeBuilder {
         self.parent.push_route(
             self.ros_topic,
             self.bus_topic,

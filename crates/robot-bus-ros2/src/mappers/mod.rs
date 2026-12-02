@@ -8,11 +8,8 @@
 //! write a TypedTopicMapper for those.
 
 #[cfg(feature = "demo")]
-pub mod action;
-#[cfg(feature = "demo")]
 pub mod action_bridges;
 pub mod convert;
-pub mod service;
 pub mod service_bridges;
 
 pub mod action_msgs;

@@ -17,6 +17,43 @@ jobs:
         run: python3 scripts/check_docs.py
       - name: Check package versions stay in sync
         run: python3 scripts/check_versions.py
+      - name: Check generated ROS 2 bridge constants are current
+        run: |
+          python3 -m pip install pyyaml
+          python3 scripts/generate_ros2_constants.py --check
+
+  ros2-conformance:
+    name: ROS 2 bridge conformance (no ROS)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install protobuf compiler (codegen)
+        uses: ./.github/actions/install-protoc
+        with:
+          key: CPP_PROTOC
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Python test dependencies
+        run: |
+          set -a
+          source scripts/protobuf-versions.env
+          set +a
+          pip install "protobuf==${PYTHON_PROTOBUF_FLOOR}" pyyaml pytest
+      - name: Generate Python + Rust protobuf stubs
+        run: |
+          PROTOC="${ROBOT_BUS_PROTOC_GENCODE}" python3 scripts/generate_python_msgs.py
+          PROTOC="${ROBOT_BUS_PROTOC_CPP}" python3 scripts/generate_rust_msgs.py
+      - name: Run the shared scenarios in Python, Rust and C++
+        run: |
+          python3 scripts/generate_ros2_constants.py --check
+          PYTHONPATH=bindings/python python3 -m pytest bindings/python/tests/test_ros2_bridge_conformance.py -q
+          cargo test -p robot-bus --no-default-features --test ros2_conformance
+          python3 scripts/export_ros2_conformance.py target/ros2_conformance
+          c++ -std=c++17 -Ibindings/cpp/include bindings/cpp/tests/ros2_bridge_conformance.cpp \
+            -o target/ros2_conformance/cpp_runner
+          ./target/ros2_conformance/cpp_runner target/ros2_conformance
 
   rust-zmq-desktop:
     name: Bundled ZeroMQ (${{ matrix.os }})

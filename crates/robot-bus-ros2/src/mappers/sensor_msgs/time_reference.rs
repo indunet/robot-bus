@@ -7,9 +7,9 @@ pub(crate) fn time_reference_to_bus(
 ) -> robot_bus::sensor_msgs::msg::v1::TimeReference {
     robot_bus::sensor_msgs::msg::v1::TimeReference {
         header: Some(crate::mappers::std_msgs::header::header_to_bus(msg.header)),
-        time_ref: Some(
-            crate::mappers::builtin_interfaces::time::time_to_bus(msg.time_ref),
-        ),
+        time_ref: Some(crate::mappers::builtin_interfaces::time::time_to_bus(
+            msg.time_ref,
+        )),
         source: crate::mappers::convert::from_ros_string(msg.source),
     }
 }
@@ -18,9 +18,7 @@ pub(crate) fn time_reference_to_ros(
     bus: robot_bus::sensor_msgs::msg::v1::TimeReference,
 ) -> ros_env::sensor_msgs::msg::TimeReference {
     ros_env::sensor_msgs::msg::TimeReference {
-        header: crate::mappers::std_msgs::header::header_to_ros(
-            bus.header.unwrap_or_default(),
-        ),
+        header: crate::mappers::std_msgs::header::header_to_ros(bus.header.unwrap_or_default()),
         time_ref: crate::mappers::builtin_interfaces::time::time_to_ros(
             bus.time_ref.unwrap_or_default(),
         ),

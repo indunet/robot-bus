@@ -1,7 +1,9 @@
 #pragma once
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -14,6 +16,24 @@
 
 namespace robot_bus {
 namespace ros2_bridge_mappers {
+
+/// Reject a payload that cannot fill a fixed-size ROS array (`T[N]`).
+inline void check_len(const char *field, std::size_t actual, std::size_t expected) {
+  if (actual != expected) {
+    throw std::invalid_argument(std::string(field) + ": expected exactly " +
+                                std::to_string(expected) + " elements, got " +
+                                std::to_string(actual));
+  }
+}
+
+/// Reject a payload that exceeds a bounded ROS sequence (`T[<=N]`).
+inline void check_max_len(const char *field, std::size_t actual, std::size_t max) {
+  if (actual > max) {
+    throw std::invalid_argument(std::string(field) + ": expected at most " +
+                                std::to_string(max) + " elements, got " +
+                                std::to_string(actual));
+  }
+}
 
 /// `std::vector` (and ROS bounded vectors) have `assign`; ROS fixed arrays do not.
 template <typename Dst, typename Src>

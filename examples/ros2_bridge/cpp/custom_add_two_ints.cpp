@@ -32,35 +32,31 @@ struct AddTwoIntsServiceMapper
     return "example_interfaces/srv/AddTwoInts";
   }
 
-  std::vector<uint8_t> ros_req_to_bus(const Request &req) const {
-    my_pkg::srv::v1::AddTwoIntsRequest bus;
+  using BusReq = my_pkg::srv::v1::AddTwoIntsRequest;
+  using BusResp = my_pkg::srv::v1::AddTwoIntsResponse;
+
+  // The library encodes / decodes the bytes; the mapper only converts ROS <-> protobuf.
+  BusReq ros_req_to_bus(const Request &req) const {
+    BusReq bus;
     bus.set_a(req.a);
     bus.set_b(req.b);
-    std::string bytes;
-    bus.SerializeToString(&bytes);
-    return {bytes.begin(), bytes.end()};
+    return bus;
   }
 
-  Request bus_req_to_ros(robot_bus::BytesView body) const {
-    my_pkg::srv::v1::AddTwoIntsRequest bus;
-    bus.ParseFromArray(body.data, static_cast<int>(body.size));
+  Request bus_req_to_ros(const BusReq &bus) const {
     Request out;
     out.a = bus.a();
     out.b = bus.b();
     return out;
   }
 
-  std::vector<uint8_t> ros_resp_to_bus(const Response &resp) const {
-    my_pkg::srv::v1::AddTwoIntsResponse bus;
+  BusResp ros_resp_to_bus(const Response &resp) const {
+    BusResp bus;
     bus.set_sum(resp.sum);
-    std::string bytes;
-    bus.SerializeToString(&bytes);
-    return {bytes.begin(), bytes.end()};
+    return bus;
   }
 
-  Response bus_resp_to_ros(robot_bus::BytesView body) const {
-    my_pkg::srv::v1::AddTwoIntsResponse bus;
-    bus.ParseFromArray(body.data, static_cast<int>(body.size));
+  Response bus_resp_to_ros(const BusResp &bus) const {
     Response out;
     out.sum = bus.sum();
     return out;
@@ -90,8 +86,8 @@ int main() {
       robot_bus::Ros2Bridge::New("examples_ros2_bridge_custom")
           .bus_tcp("localhost")
           .service()
-          .from_ros("/examples/add_two_ints", robot_bus::TopicQos::ros_default())
-          .to_bus("/examples/add_two_ints", robot_bus::TopicQos::bus())
+          .from_ros("/examples/add_two_ints", robot_bus::RosQos::ros_default())
+          .to_bus("/examples/add_two_ints", robot_bus::BusQos::stream())
           .mapper(std::make_shared<AddTwoIntsServiceMapper>())
           .timeout(5.0)
           .add()

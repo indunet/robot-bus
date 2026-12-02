@@ -7,9 +7,9 @@ pub(crate) fn vector3_stamped_to_bus(
 ) -> robot_bus::geometry_msgs::msg::v1::Vector3Stamped {
     robot_bus::geometry_msgs::msg::v1::Vector3Stamped {
         header: Some(crate::mappers::std_msgs::header::header_to_bus(msg.header)),
-        vector: Some(
-            crate::mappers::geometry_msgs::vector3::vector3_to_bus(msg.vector),
-        ),
+        vector: Some(crate::mappers::geometry_msgs::vector3::vector3_to_bus(
+            msg.vector,
+        )),
     }
 }
 
@@ -17,9 +17,7 @@ pub(crate) fn vector3_stamped_to_ros(
     bus: robot_bus::geometry_msgs::msg::v1::Vector3Stamped,
 ) -> ros_env::geometry_msgs::msg::Vector3Stamped {
     ros_env::geometry_msgs::msg::Vector3Stamped {
-        header: crate::mappers::std_msgs::header::header_to_ros(
-            bus.header.unwrap_or_default(),
-        ),
+        header: crate::mappers::std_msgs::header::header_to_ros(bus.header.unwrap_or_default()),
         vector: crate::mappers::geometry_msgs::vector3::vector3_to_ros(
             bus.vector.unwrap_or_default(),
         ),

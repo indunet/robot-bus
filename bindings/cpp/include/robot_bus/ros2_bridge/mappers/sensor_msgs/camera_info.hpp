@@ -47,8 +47,11 @@ inline ::sensor_msgs::msg::CameraInfo camera_info_to_ros(const ::sensor_msgs::ms
   out.width = bus.width();
   out.distortion_model = bus.distortion_model();
   ::robot_bus::ros2_bridge_mappers::copy_seq(out.d, bus.d());
+  ::robot_bus::ros2_bridge_mappers::check_len("sensor_msgs/CameraInfo.k", static_cast<std::size_t>(bus.k().size()), 9);
   ::robot_bus::ros2_bridge_mappers::copy_seq(out.k, bus.k());
+  ::robot_bus::ros2_bridge_mappers::check_len("sensor_msgs/CameraInfo.r", static_cast<std::size_t>(bus.r().size()), 9);
   ::robot_bus::ros2_bridge_mappers::copy_seq(out.r, bus.r());
+  ::robot_bus::ros2_bridge_mappers::check_len("sensor_msgs/CameraInfo.p", static_cast<std::size_t>(bus.p().size()), 12);
   ::robot_bus::ros2_bridge_mappers::copy_seq(out.p, bus.p());
   out.binning_x = bus.binning_x();
   out.binning_y = bus.binning_y();

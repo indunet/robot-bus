@@ -12,10 +12,10 @@
 
 namespace {
 
-robot_bus::TopicQos ros_qos() { return robot_bus::TopicQos::ros_default(); }
-robot_bus::TopicQos bus_qos() { return robot_bus::TopicQos::bus(); }
+robot_bus::RosQos ros_qos() { return robot_bus::RosQos::ros_default(); }
+robot_bus::BusQos bus_qos() { return robot_bus::BusQos::stream(); }
 
-bool qos_eq(const robot_bus::TopicQos &a, const robot_bus::TopicQos &b) {
+bool qos_eq(const robot_bus::RosQos &a, const robot_bus::RosQos &b) {
   return a.depth() == b.depth() && a.is_best_effort() == b.is_best_effort() &&
          a.is_transient_local() == b.is_transient_local();
 }
@@ -78,28 +78,33 @@ int test_lazy_builder() {
 }
 
 int test_qos_presets() {
-  using robot_bus::TopicQos;
-  if (!qos_eq(TopicQos::sensor_data(), TopicQos::keep_last(5).best_effort())) {
+  using robot_bus::RosQos;
+  if (!qos_eq(RosQos::sensor_data(), RosQos::keep_last(5).best_effort())) {
     std::fprintf(stderr, "sensor_data preset mismatch\n");
     return 1;
   }
-  if (!qos_eq(TopicQos::ros_default(), TopicQos::keep_last(10).reliable())) {
+  if (!qos_eq(RosQos::ros_default(), RosQos::keep_last(10).reliable())) {
     std::fprintf(stderr, "ros_default preset mismatch\n");
     return 1;
   }
-  if (!qos_eq(TopicQos::latched(), TopicQos::keep_last(1).reliable().transient_local())) {
+  if (!qos_eq(RosQos::latched(), RosQos::keep_last(1).reliable().transient_local())) {
     std::fprintf(stderr, "latched preset mismatch\n");
     return 1;
   }
-  if (!qos_eq(TopicQos::bus(), TopicQos::keep_last(8).best_effort())) {
-    std::fprintf(stderr, "bus preset mismatch\n");
+  if (robot_bus::BusQos::stream().hwm() != robot_bus::BusQos::depth(8).hwm() ||
+      robot_bus::BusQos::depth(0).hwm() != 1) {
+    std::fprintf(stderr, "bus qos mismatch\n");
     return 1;
   }
-  if (robot_bus::qos_console_label(TopicQos::ros_default()) != "keep_last(10).reliable") {
+  if (robot_bus::qos_console_label(robot_bus::BusQos::stream()) != "keep_last(8).best_effort") {
+    std::fprintf(stderr, "bus qos console label mismatch\n");
+    return 1;
+  }
+  if (robot_bus::qos_console_label(RosQos::ros_default()) != "keep_last(10).reliable") {
     std::fprintf(stderr, "qos console label mismatch\n");
     return 1;
   }
-  if (robot_bus::qos_console_label(TopicQos::latched()) !=
+  if (robot_bus::qos_console_label(RosQos::latched()) !=
       "keep_last(1).reliable.transient_local") {
     std::fprintf(stderr, "latched qos console label mismatch\n");
     return 1;
@@ -111,8 +116,8 @@ int test_qos_presets() {
 int test_qos_builder() {
   try {
     auto b = robot_bus::Ros2Bridge::New("t")
-                 .from_ros("/a", robot_bus::TopicQos::keep_last(20).best_effort())
-                 .to_bus("/a", robot_bus::TopicQos::keep_last(4).best_effort())
+                 .from_ros("/a", robot_bus::RosQos::keep_last(20).best_effort())
+                 .to_bus("/a", robot_bus::BusQos::depth(4))
                  .mapper(robot_bus::StdMsgsStringMapper{})
                  .add();
     (void)b;
@@ -123,25 +128,9 @@ int test_qos_builder() {
 
   try {
     auto b = robot_bus::Ros2Bridge::New("t")
-                 .from_ros("/a", ros_qos())
-                 .to_bus("/a", robot_bus::TopicQos::keep_last(8).reliable())
-                 .mapper(robot_bus::StdMsgsStringMapper{})
-                 .add();
-    (void)b;
-    std::fprintf(stderr, "expected bus reliable TopicQos to throw\n");
-    return 1;
-    } catch (const robot_bus::Error &e) {
-    if (!throws_containing("best_effort", e.what())) {
-      std::fprintf(stderr, "wrong bus reliable error: %s\n", e.what());
-      return 1;
-    }
-  }
-
-  try {
-    auto b = robot_bus::Ros2Bridge::New("t")
                  .from_ros("/tf_static",
-                           robot_bus::TopicQos::keep_last(1).reliable().transient_local())
-                 .to_bus("/tf_static", robot_bus::TopicQos::keep_last(1).best_effort())
+                           robot_bus::RosQos::keep_last(1).reliable().transient_local())
+                 .to_bus("/tf_static", robot_bus::BusQos::depth(1))
                  .mapper(robot_bus::StdMsgsStringMapper{})
                  .add();
     (void)b;
@@ -163,11 +152,15 @@ int test_service_builder() {
                  .mapper(robot_bus::TriggerServiceMapper{})
                  .timeout(2.0)
                  .add()
+#ifdef ROBOT_BUS_FIBONACCI_MAPPER
                  .action()
                  .from_bus("/b", bus_qos())
                  .to_ros("/b", ros_qos())
                  .mapper(robot_bus::FibonacciActionMapper{})
                  .add();
+#else
+                 ;
+#endif
     (void)b;
   } catch (const robot_bus::Error &e) {
     std::fprintf(stderr, "service/action path threw: %s\n", e.what());

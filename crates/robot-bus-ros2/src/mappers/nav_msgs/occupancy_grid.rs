@@ -10,9 +10,7 @@ pub(crate) fn occupancy_grid_to_bus(
 ) -> robot_bus::nav_msgs::msg::v1::OccupancyGrid {
     robot_bus::nav_msgs::msg::v1::OccupancyGrid {
         header: Some(crate::mappers::std_msgs::header::header_to_bus(msg.header)),
-        info: Some(
-            crate::mappers::nav_msgs::map_meta_data::map_meta_data_to_bus(msg.info),
-        ),
+        info: Some(crate::mappers::nav_msgs::map_meta_data::map_meta_data_to_bus(msg.info)),
         data: crate::mappers::convert::i8_seq_to_bytes(msg.data),
     }
 }
@@ -21,9 +19,7 @@ pub(crate) fn occupancy_grid_to_ros(
     bus: robot_bus::nav_msgs::msg::v1::OccupancyGrid,
 ) -> ros_env::nav_msgs::msg::OccupancyGrid {
     ros_env::nav_msgs::msg::OccupancyGrid {
-        header: crate::mappers::std_msgs::header::header_to_ros(
-            bus.header.unwrap_or_default(),
-        ),
+        header: crate::mappers::std_msgs::header::header_to_ros(bus.header.unwrap_or_default()),
         info: crate::mappers::nav_msgs::map_meta_data::map_meta_data_to_ros(
             bus.info.unwrap_or_default(),
         ),

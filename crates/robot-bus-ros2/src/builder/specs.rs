@@ -3,14 +3,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use robot_bus::errors::{BusError, Result};
-use crate::mapper::{ActionMapper, Direction, ServiceMapper, TopicMapper, TopicQos};
+use crate::mapper::{ActionMapper, BusQos, Direction, RosQos, ServiceMapper, TopicMapper};
 
-/// Default timeout for bridged service calls (ROS↔bus).
-pub const SERVICE_CALL_TIMEOUT: Duration = Duration::from_secs(5);
-
-/// Default timeout for bridged action goals (ROS↔bus).
-pub const ACTION_CALL_TIMEOUT: Duration = Duration::from_secs(30);
+pub use crate::constants::{
+    ACTION_CALL_TIMEOUT, ACTION_CONCURRENCY, SERVICE_CALL_TIMEOUT, SERVICE_CONCURRENCY,
+};
 
 pub(crate) struct RouteSpec {
     pub(crate) ros_topic: String,
@@ -19,14 +16,14 @@ pub(crate) struct RouteSpec {
     pub(crate) type_name: String,
     pub(crate) direction: Direction,
     pub(crate) lazy: bool,
-    pub(crate) ros_qos: TopicQos,
-    pub(crate) bus_qos: TopicQos,
+    pub(crate) ros_qos: RosQos,
+    pub(crate) bus_qos: BusQos,
 }
 
 pub(crate) struct LazyRos2ToBus {
     pub(crate) ros_topic: String,
     pub(crate) mapper: Arc<dyn TopicMapper>,
-    pub(crate) ros_qos: TopicQos,
+    pub(crate) ros_qos: RosQos,
     pub(crate) sub: Option<Box<dyn Any + Send + Sync>>,
     pub(crate) health: Arc<crate::drop_stats::RouteHealth>,
 }
@@ -42,8 +39,9 @@ pub(crate) struct ServiceRouteSpec {
     pub(crate) mapper: Arc<dyn ServiceMapper>,
     pub(crate) direction: Direction,
     pub(crate) timeout: Duration,
-    pub(crate) ros_qos: TopicQos,
-    pub(crate) bus_qos: TopicQos,
+    pub(crate) concurrency: usize,
+    pub(crate) ros_qos: RosQos,
+    pub(crate) bus_qos: BusQos,
 }
 
 pub(crate) struct ActionRouteSpec {
@@ -52,18 +50,7 @@ pub(crate) struct ActionRouteSpec {
     pub(crate) mapper: Arc<dyn ActionMapper>,
     pub(crate) direction: Direction,
     pub(crate) timeout: Duration,
-    pub(crate) ros_qos: TopicQos,
-    pub(crate) bus_qos: TopicQos,
-}
-
-pub(crate) fn reject_bus_reliable(qos: TopicQos) -> Result<()> {
-    if qos.is_reliable() {
-        Err(BusError::Protocol(
-            "ros2 bridge: bus TopicQos must be .best_effort() \
-             (bus has no DDS reliability)"
-                .into(),
-        ))
-    } else {
-        Ok(())
-    }
+    pub(crate) concurrency: usize,
+    pub(crate) ros_qos: RosQos,
+    pub(crate) bus_qos: BusQos,
 }

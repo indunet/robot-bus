@@ -8,9 +8,7 @@ pub(crate) fn nav_sat_fix_to_bus(
     robot_bus::sensor_msgs::msg::v1::NavSatFix {
         header: Some(crate::mappers::std_msgs::header::header_to_bus(msg.header)),
         status: Some(
-            crate::mappers::sensor_msgs::nav_sat_status::nav_sat_status_to_bus(
-                msg.status,
-            ),
+            crate::mappers::sensor_msgs::nav_sat_status::nav_sat_status_to_bus(msg.status),
         ),
         latitude: msg.latitude,
         longitude: msg.longitude,
@@ -20,13 +18,23 @@ pub(crate) fn nav_sat_fix_to_bus(
     }
 }
 
+/// Rejects payloads that do not fit this message's fixed-size ROS arrays.
+pub(crate) fn nav_sat_fix_check(
+    bus: &robot_bus::sensor_msgs::msg::v1::NavSatFix,
+) -> robot_bus::errors::Result<()> {
+    crate::mappers::convert::check_len(
+        "sensor_msgs/NavSatFix.position_covariance",
+        bus.position_covariance.len(),
+        9,
+    )?;
+    Ok(())
+}
+
 pub(crate) fn nav_sat_fix_to_ros(
     bus: robot_bus::sensor_msgs::msg::v1::NavSatFix,
 ) -> ros_env::sensor_msgs::msg::NavSatFix {
     ros_env::sensor_msgs::msg::NavSatFix {
-        header: crate::mappers::std_msgs::header::header_to_ros(
-            bus.header.unwrap_or_default(),
-        ),
+        header: crate::mappers::std_msgs::header::header_to_ros(bus.header.unwrap_or_default()),
         status: crate::mappers::sensor_msgs::nav_sat_status::nav_sat_status_to_ros(
             bus.status.unwrap_or_default(),
         ),
@@ -52,6 +60,7 @@ impl TypedTopicMapper for SensorMsgsNavSatFixMapper {
     }
 
     fn bus_to_ros(&self, msg: Self::Bus) -> robot_bus::errors::Result<Self::Ros> {
+        nav_sat_fix_check(&msg)?;
         Ok(nav_sat_fix_to_ros(msg))
     }
 }

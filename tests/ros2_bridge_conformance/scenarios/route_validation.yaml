@@ -1,0 +1,72 @@
+# build()-time route validation. Each case lists routes; `problems` are substrings that
+# must each appear in some reported problem, and `count` is the exact number of problems.
+# Runners: Rust (crates/robot-bus-ros2/tests/ros2_bridge/ros2_conformance.rs), Python
+# (bindings/python/tests/test_ros2_bridge_conformance.py). The C++ validate_routes() is
+# internal to the ROS-enabled library and has no ROS-free runner yet.
+#
+# route fields: kind (topic|service|action), ros, bus, dir (ros2bus | bus2ros)
+suite: route_validation
+cases:
+  - name: empty_builder
+    routes: []
+    count: 1
+    problems: ["requires at least one"]
+
+  - name: single_topic_ok
+    routes:
+      - { kind: topic, ros: /a, bus: /a, dir: ros2bus }
+    count: 0
+
+  - name: two_independent_topics_ok
+    routes:
+      - { kind: topic, ros: /a, bus: /a, dir: ros2bus }
+      - { kind: topic, ros: /b, bus: /b, dir: bus2ros }
+    count: 0
+
+  - name: same_route_twice
+    routes:
+      - { kind: topic, ros: /a, bus: /a, dir: ros2bus }
+      - { kind: topic, ros: /a, bus: /a, dir: ros2bus }
+    count: 1
+    problems: ["added twice"]
+
+  - name: bus_topic_both_directions
+    routes:
+      - { kind: topic, ros: /a, bus: /x, dir: ros2bus }
+      - { kind: topic, ros: /b, bus: /x, dir: bus2ros }
+    count: 1
+    problems: ["bus topic '/x' is bridged in both directions"]
+
+  - name: ros_topic_both_directions
+    routes:
+      - { kind: topic, ros: /x, bus: /a, dir: ros2bus }
+      - { kind: topic, ros: /x, bus: /b, dir: bus2ros }
+    count: 1
+    problems: ["ROS topic '/x' is bridged in both directions"]
+
+  - name: bus_topic_fed_by_two_ros_topics
+    routes:
+      - { kind: topic, ros: /a, bus: /x, dir: ros2bus }
+      - { kind: topic, ros: /b, bus: /x, dir: ros2bus }
+    count: 1
+    problems: ["fed by two ROS topics"]
+
+  - name: service_served_twice
+    routes:
+      - { kind: service, ros: /s, bus: /s1, dir: ros2bus }
+      - { kind: service, ros: /s, bus: /s2, dir: ros2bus }
+    count: 1
+    problems: ["ROS service '/s' is served by two routes"]
+
+  - name: service_same_name_opposite_sides_ok
+    routes:
+      - { kind: service, ros: /s, bus: /s, dir: ros2bus }
+      - { kind: service, ros: /s, bus: /s, dir: bus2ros }
+    count: 0
+
+  - name: action_served_twice
+    routes:
+      - { kind: action, ros: /a, bus: /a1, dir: bus2ros }
+      - { kind: action, ros: /a2, bus: /a1, dir: bus2ros }
+    count: 1
+    problems: ["bus action '/a1' is served by two routes"]

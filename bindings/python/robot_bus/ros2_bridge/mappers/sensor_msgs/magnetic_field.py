@@ -33,6 +33,7 @@ def magnetic_field_to_ros(bus):
     out = RosMsg()
     out.header = header_to_ros(bus.header)
     out.magnetic_field = vector3_to_ros(bus.magnetic_field)
+    _convert.check_len("sensor_msgs/MagneticField.magnetic_field_covariance", len(bus.magnetic_field_covariance), 9)
     out.magnetic_field_covariance = list(bus.magnetic_field_covariance)
     return out
 

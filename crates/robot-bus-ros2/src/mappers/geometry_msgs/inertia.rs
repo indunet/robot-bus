@@ -7,7 +7,9 @@ pub(crate) fn inertia_to_bus(
 ) -> robot_bus::geometry_msgs::msg::v1::Inertia {
     robot_bus::geometry_msgs::msg::v1::Inertia {
         m: msg.m,
-        com: Some(crate::mappers::geometry_msgs::vector3::vector3_to_bus(msg.com)),
+        com: Some(crate::mappers::geometry_msgs::vector3::vector3_to_bus(
+            msg.com,
+        )),
         ixx: msg.ixx,
         ixy: msg.ixy,
         ixz: msg.ixz,
@@ -22,9 +24,7 @@ pub(crate) fn inertia_to_ros(
 ) -> ros_env::geometry_msgs::msg::Inertia {
     ros_env::geometry_msgs::msg::Inertia {
         m: bus.m,
-        com: crate::mappers::geometry_msgs::vector3::vector3_to_ros(
-            bus.com.unwrap_or_default(),
-        ),
+        com: crate::mappers::geometry_msgs::vector3::vector3_to_ros(bus.com.unwrap_or_default()),
         ixx: bus.ixx,
         ixy: bus.ixy,
         ixz: bus.ixz,

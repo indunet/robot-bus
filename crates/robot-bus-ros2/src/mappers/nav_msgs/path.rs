@@ -15,9 +15,7 @@ pub(crate) fn path_to_bus(msg: ros_env::nav_msgs::msg::Path) -> robot_bus::nav_m
 
 pub(crate) fn path_to_ros(bus: robot_bus::nav_msgs::msg::v1::Path) -> ros_env::nav_msgs::msg::Path {
     ros_env::nav_msgs::msg::Path {
-        header: crate::mappers::std_msgs::header::header_to_ros(
-            bus.header.unwrap_or_default(),
-        ),
+        header: crate::mappers::std_msgs::header::header_to_ros(bus.header.unwrap_or_default()),
         poses: bus
             .poses
             .into_iter()

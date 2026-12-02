@@ -1,0 +1,35 @@
+# Single source of truth for ROS 2 bridge constants shared by the Rust, Python
+# and C++ runtimes. Generated into:
+#   crates/robot-bus-ros2/src/constants.rs
+#   bindings/python/robot_bus/ros2_bridge/builder/constants.py
+#   bindings/cpp/include/robot_bus/ros2_bridge_constants.hpp
+# Regenerate with `just gen-ros2-constants`; CI runs it with `--check`.
+
+console_topics:
+  topic_demand: /robot_bus/topic_demand
+  topics_snapshot: /robot_bus/topics
+  bridges: /robot_bus/bridges
+  events: /robot_bus/events
+
+timing_secs:
+  # No traffic for this long on a route => "idle" warning.
+  idle_grace: 15.0
+  # Lazy bridge waits this long for a console snapshot before assuming --no-console.
+  console_detect_timeout: 2.0
+  # BridgeSnapshot publish period.
+  snapshot_interval: 1.0
+
+rpc_defaults:
+  service_call_timeout_secs: 5.0
+  action_call_timeout_secs: 30.0
+  service_concurrency: 4
+  action_concurrency: 8
+
+# bridge status -> RESULT error-body prefix ("<prefix>\0<message>").
+# `failed` is also the fallback for unknown statuses.
+rpc_error_prefixes:
+  timeout: RPC_TIMEOUT
+  cancelled: CANCELLED
+  rejected: ACTION_REJECTED
+  aborted: ACTION_ABORTED
+  failed: RPC_FAILED

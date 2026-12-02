@@ -11,9 +11,7 @@ pub(crate) fn joint_trajectory_point_to_bus(
         accelerations: crate::mappers::convert::f64_seq(msg.accelerations),
         effort: crate::mappers::convert::f64_seq(msg.effort),
         time_from_start: Some(
-            crate::mappers::builtin_interfaces::duration::duration_to_bus(
-                msg.time_from_start,
-            ),
+            crate::mappers::builtin_interfaces::duration::duration_to_bus(msg.time_from_start),
         ),
     }
 }
@@ -24,9 +22,7 @@ pub(crate) fn joint_trajectory_point_to_ros(
     ros_env::trajectory_msgs::msg::JointTrajectoryPoint {
         positions: crate::mappers::convert::FromF64Seq::from_f64_seq(bus.positions),
         velocities: crate::mappers::convert::FromF64Seq::from_f64_seq(bus.velocities),
-        accelerations: crate::mappers::convert::FromF64Seq::from_f64_seq(
-            bus.accelerations,
-        ),
+        accelerations: crate::mappers::convert::FromF64Seq::from_f64_seq(bus.accelerations),
         effort: crate::mappers::convert::FromF64Seq::from_f64_seq(bus.effort),
         time_from_start: crate::mappers::builtin_interfaces::duration::duration_to_ros(
             bus.time_from_start.unwrap_or_default(),

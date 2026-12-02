@@ -18,6 +18,7 @@ from .config import (
     ActionWireContext,
     Direction,
     Ros2BridgeBuilder,
+    RosContextPolicy,
     ServiceWireContext,
     TopicWireContext,
     should_enable_ros_subscription,
@@ -33,7 +34,9 @@ from .config import (
     mapper_type_name,
     direction_label,
 )
-from .drop_stats import DropStats, RouteHealth, forward_bus_to_ros, forward_ros_to_bus, unix_ms
+from .client_pool import ClientPool
+from .constants import RPC_ERROR_PREFIX
+from .drop_stats import RouteHealth, forward_bus_to_ros, forward_ros_to_bus, sum_drops, unix_ms
 
 
 def _wait_ros_future(
@@ -54,6 +57,19 @@ def _wait_ros_future(
             on_wait()
         completed.wait(min(0.05, remaining) if on_wait is not None else remaining)
     return future.result()
+
+
+# action_msgs/GoalStatus terminal codes.
+GOAL_STATUS_SUCCEEDED = 4
+GOAL_STATUS_CANCELED = 5
+GOAL_STATUS_ABORTED = 6
+
+
+def _decode(cls: Any, payload: bytes) -> Any:
+    """Parse a bus-side protobuf message; the library owns bytes, mappers see messages."""
+    msg = cls()
+    msg.ParseFromString(payload)
+    return msg
 
 
 class _Deadline:
@@ -90,13 +106,13 @@ def _failure_status(err: Exception) -> str:
 
 
 def _rpc_error_body(status: str, message: str) -> bytes:
-    prefix = {"timeout": "RPC_TIMEOUT", "cancelled": "CANCELLED",
-              "rejected": "ACTION_REJECTED", "aborted": "ACTION_ABORTED"}.get(status, "RPC_FAILED")
+    prefix = RPC_ERROR_PREFIX.get(status, RPC_ERROR_PREFIX["failed"])
     return prefix.encode() + b"\0" + message.encode("utf-8", errors="replace")
 
 
 class Ros2Bridge:
     def __init__(self) -> None:
+        self._owns_context = False
         self._bus: Any = None
         self._rpc_bus: Any = None
         self._bus_executor: Any = None
@@ -112,7 +128,6 @@ class Ros2Bridge:
         self._console_live: Optional[bool] = None
         self._first_spin_at: Optional[float] = None
         self._callback_group: Any = None
-        self._drop_stats = DropStats()
         self._console_routes: list[dict[str, Any]] = []
         self._bridge_id = ""
         self._bridge_name = ""
@@ -136,19 +151,31 @@ class Ros2Bridge:
                 "ROS 2 not available: source Humble/Jazzy and install rclpy"
             ) from err
 
+        owns_context = False
         if not rclpy.ok():
             rclpy.init()
+            owns_context = builder._ros_context is RosContextPolicy.OWNED
 
         self = cls()
+        self._owns_context = owns_context
         self._bus = builder._bus_factory(f"{builder._name}_bus")
         self._rpc_bus = builder._bus_factory(f"{builder._name}_rpc")
-        self._bus_executor = robot_bus.MultiThreadedExecutor(num_threads=4)
+        # Bus→ROS handlers run here, up to `concurrency` at a time per route.
+        rpc_threads = max(
+            4,
+            sum(
+                int(r.get("concurrency", 1))
+                for r in (*builder._services, *builder._actions)
+                if r["direction"] == Direction.BusToRos2
+            ),
+        )
+        self._bus_executor = robot_bus.MultiThreadedExecutor(num_threads=rpc_threads)
         self._bus_executor.add_node(self._rpc_bus)
         self._ros_node = rclpy.create_node(builder._name)
         self._callback_group = ReentrantCallbackGroup()
         self._executor = MultiThreadedExecutor()
         self._executor.add_node(self._ros_node)
-        self._bridge_id = uuid.uuid4().hex
+        self._bridge_id = str(uuid.uuid4())  # hyphenated v4, same as Rust / C++
         self._bridge_name = builder._name
 
         for route in builder._routes:
@@ -255,7 +282,7 @@ class Ros2Bridge:
         return bus_topic in self._eager_bus_topics
 
     def drop_stats(self) -> dict[str, int]:
-        return self._drop_stats.snapshot()
+        return sum_drops(r["health"] for r in self._console_routes if r["kind"] == "topic")
 
     def _log_route_table(self) -> None:
         log = logging.getLogger("robot_bus.ros2_bridge")
@@ -391,14 +418,17 @@ class Ros2Bridge:
             except Exception:  # noqa: BLE001
                 pass
             self._bus = None
+        if self._owns_context:
+            self._owns_context = False
+            try:
+                import rclpy
+
+                if rclpy.ok():
+                    rclpy.shutdown()
+            except Exception:  # noqa: BLE001
+                pass
 
     close = shutdown
-
-    def __del__(self) -> None:  # pragma: no cover
-        try:
-            self.shutdown()
-        except Exception:
-            pass
 
     def _subscribe_demand(self) -> None:
         def on_demand(payload: bytes) -> None:
@@ -476,8 +506,7 @@ class Ros2Bridge:
                 direction,
                 self._keep_alive,
                 qos=_ros_qos(route["ros_qos"]),
-                bus_qos_depth=route["bus_qos"].depth,
-                drop_stats=self._drop_stats,
+                bus_qos_depth=route["bus_qos"].hwm,
                 health=health,
             )
             mapper.attach(ctx)
@@ -487,14 +516,12 @@ class Ros2Bridge:
 
         msg_type = mapper.ros_msg_type()
         ros_qos = _ros_qos(route["ros_qos"])
-        bus_depth = route["bus_qos"].depth
+        bus_depth = route["bus_qos"].hwm
         if direction == Direction.BusToRos2:
             ros_pub = self._ros_node.create_publisher(msg_type, ros_topic, ros_qos)
 
             def on_bus(payload: bytes, m=mapper, pub=ros_pub, h=health) -> None:
-                forward_bus_to_ros(
-                    self._drop_stats, ros_topic, m.bus_to_ros, pub.publish, payload, h
-                )
+                forward_bus_to_ros(ros_topic, m.bus_to_ros, pub.publish, payload, h)
 
             sub_kw: dict[str, Any] = {"qos_depth": bus_depth}
             self._keep_alive.append(self._bus.create_subscription(bus_topic, on_bus, **sub_kw))
@@ -513,7 +540,7 @@ class Ros2Bridge:
                     with mtx:
                         pub.publish(payload)
 
-                forward_ros_to_bus(self._drop_stats, rt, m.ros_to_bus, publish, msg, h)
+                forward_ros_to_bus(rt, m.ros_to_bus, publish, msg, h)
 
             return self._ros_node.create_subscription(t, rt, on_ros, rq)
 
@@ -556,7 +583,7 @@ class Ros2Bridge:
                 self._callback_group,
                 self._keep_alive,
                 _ros_service_qos(route["ros_qos"]),
-                bus_qos_depth=route["bus_qos"].depth,
+                bus_qos_depth=route["bus_qos"].hwm,
                 health=health,
             )
             mapper.attach(ctx)
@@ -566,25 +593,24 @@ class Ros2Bridge:
         timeout = route["timeout"]
         ros_qos = _ros_service_qos(route["ros_qos"])
         if route["direction"] == Direction.Ros2ToBus:
-            bus_client = (self._rpc_bus or self._bus).create_client(
-                route["bus_service"], qos_depth=route["bus_qos"].depth
+            bus_node = self._rpc_bus or self._bus
+            pool = ClientPool.create(
+                lambda: bus_node.create_client(
+                    route["bus_service"], qos_depth=route["bus_qos"].hwm
+                ),
+                route.get("concurrency", 1),
             )
-            lock = threading.Lock()
 
-            def on_ros(request, response, m=mapper, client=bus_client, mtx=lock) -> Any:
+            def on_ros(request, response, m=mapper, clients=pool) -> Any:
                 health.rpc_start()
                 deadline = _Deadline(timeout)
                 try:
-                    req_bytes = m.ros_req_to_bus(request)
-                    if not mtx.acquire(timeout=deadline.remaining()):
-                        raise TimeoutError("timed out waiting for bridge service lock")
-                    try:
+                    req_bytes = m.ros_req_to_bus(request).SerializeToString()
+                    with clients.acquire(deadline.remaining()) as client:
                         resp_bytes = client.call(req_bytes, deadline.remaining())
-                    finally:
-                        mtx.release()
-                    out = m.bus_resp_to_ros(resp_bytes)
-                    _copy_msg(out, response)
+                    out = m.bus_resp_to_ros(_decode(m.bus_resp, resp_bytes))
                     health.rpc_finish()
+                    return out
                 except Exception as err:  # noqa: BLE001
                     health.rpc_finish(_failure_status(err), str(err), log=False)
                     # ROS services have no error channel. Use the mapper's failure
@@ -593,10 +619,11 @@ class Ros2Bridge:
                     # default-valued response as a real result.
                     err_fn = getattr(m, "error_response", None)
                     replied = False
+                    failure = None
                     if callable(err_fn):
                         try:
-                            _copy_msg(err_fn(f"bus call failed: {err}"), response)
-                            replied = True
+                            failure = err_fn(f"bus call failed: {err}")
+                            replied = failure is not None
                         except Exception:  # noqa: BLE001
                             pass
                     if health.should_log_warn():
@@ -610,9 +637,7 @@ class Ros2Bridge:
                             else "no reply sent, the ROS client will time out "
                             "(add error_response to the mapper to reply instead)",
                         )
-                    if not replied:
-                        return _NO_REPLY
-                return response
+                    return failure if replied else _NO_REPLY
 
             srv = self._ros_node.create_service(
                 srv_type,
@@ -622,7 +647,7 @@ class Ros2Bridge:
                 callback_group=self._callback_group,
             )
             _skip_no_reply(srv)
-            self._keep_alive.extend((bus_client, srv, lock))
+            self._keep_alive.extend((pool, srv))
             return
 
         ros_client = self._ros_node.create_client(
@@ -639,10 +664,10 @@ class Ros2Bridge:
             try:
                 if not client.wait_for_service(timeout_sec=deadline.remaining()):
                     raise TimeoutError("timed out waiting for ROS service")
-                req = m.bus_req_to_ros(payload)
+                req = m.bus_req_to_ros(_decode(m.bus_req, payload))
                 future = client.call_async(req)
                 resp = _wait_ros_future(future, deadline.remaining())
-                out = m.ros_resp_to_bus(resp)
+                out = m.ros_resp_to_bus(resp).SerializeToString()
                 health.rpc_finish()
                 return out
             except Exception as err:
@@ -654,7 +679,7 @@ class Ros2Bridge:
 
         self._keep_alive.append(
             (self._rpc_bus or self._bus).create_service(
-                route["bus_service"], on_bus, qos_depth=route["bus_qos"].depth
+                route["bus_service"], on_bus, qos_depth=route["bus_qos"].hwm
             )
         )
         self._keep_alive.append(ros_client)
@@ -689,7 +714,7 @@ class Ros2Bridge:
                 self._callback_group,
                 self._keep_alive,
                 route["ros_qos"],
-                bus_qos_depth=route["bus_qos"].depth,
+                bus_qos_depth=route["bus_qos"].hwm,
                 health=health,
             )
             mapper.attach(ctx)
@@ -702,10 +727,13 @@ class Ros2Bridge:
         srv_qos = _ros_service_qos(route["ros_qos"])
         fb_qos = _ros_qos(route["ros_qos"])
         if route["direction"] == Direction.Ros2ToBus:
-            bus_client = (self._rpc_bus or self._bus).create_action_client(
-                route["bus_action"], qos_depth=route["bus_qos"].depth
+            bus_node = self._rpc_bus or self._bus
+            pool = ClientPool.create(
+                lambda: bus_node.create_action_client(
+                    route["bus_action"], qos_depth=route["bus_qos"].hwm
+                ),
+                route.get("concurrency", 1),
             )
-            lock = threading.Lock()
             live_goals: dict[int, Any] = {}
             live_lock = threading.Lock()
 
@@ -722,8 +750,7 @@ class Ros2Bridge:
             def execute_cb(
                 goal_handle,
                 m=mapper,
-                client=bus_client,
-                mtx=lock,
+                clients=pool,
                 goals=live_goals,
                 goals_mtx=live_lock,
             ):
@@ -732,29 +759,25 @@ class Ros2Bridge:
                 deadline = _Deadline(timeout)
                 handle = None
                 try:
-                    goal_bytes = m.ros_goal_to_bus(goal)
+                    goal_bytes = m.ros_goal_to_bus(goal).SerializeToString()
 
                     def on_fb(body: bytes, gh=goal_handle, mm=m) -> None:
                         try:
-                            fb = mm.bus_feedback_to_ros(body)
+                            fb = mm.bus_feedback_to_ros(_decode(mm.bus_feedback, body))
                             gh.publish_feedback(fb)
                         except Exception:
                             pass
 
-                    if not mtx.acquire(timeout=deadline.remaining()):
-                        raise TimeoutError("timed out waiting for bridge action lock")
-                    try:
+                    with clients.acquire(deadline.remaining()) as client:
                         handle = client.send_goal(
                             goal_bytes, timeout=deadline.remaining(), feedback_callback=on_fb
                         )
-                    finally:
-                        mtx.release()
                     with goals_mtx:
                         goals[id(goal_handle)] = handle
                     if goal_handle.is_cancel_requested:
                         handle.cancel()
                     result_bytes = handle.result(timeout=deadline.remaining())
-                    result = m.bus_result_to_ros(result_bytes)
+                    result = m.bus_result_to_ros(_decode(m.bus_result, result_bytes))
                     if goal_handle.is_cancel_requested:
                         goal_handle.canceled()
                     else:
@@ -786,7 +809,7 @@ class Ros2Bridge:
                 cancel_service_qos_profile=srv_qos,
                 feedback_pub_qos_profile=fb_qos,
             )
-            self._keep_alive.extend((bus_client, server, lock))
+            self._keep_alive.extend((pool, server))
             return
 
         ros_client = ActionClient(
@@ -805,13 +828,13 @@ class Ros2Bridge:
             goal_handle = None
             deadline = _Deadline(timeout)
             try:
-                goal = m.bus_goal_to_ros(payload)
+                goal = m.bus_goal_to_ros(_decode(m.bus_goal, payload))
                 if not client.wait_for_server(timeout_sec=deadline.remaining()):
                     raise TimeoutError("timed out waiting for ROS action server")
 
                 def on_fb(fb_msg, mm=m) -> None:
                     try:
-                        ctx.publish_feedback(mm.ros_feedback_to_bus(fb_msg.feedback))
+                        ctx.publish_feedback(mm.ros_feedback_to_bus(fb_msg.feedback).SerializeToString())
                     except Exception as err:
                         health.record_convert_fail()
                         if health.should_log_warn():
@@ -831,12 +854,14 @@ class Ros2Bridge:
                         cancel_sent = True
 
                 wrapped = _wait_ros_future(result_future, deadline.remaining(), forward_cancel)
-                # action_msgs/GoalStatus: SUCCEEDED=4, CANCELED=5, ABORTED=6.
                 status = getattr(wrapped, "status", None)
-                if status != 4:
-                    outcome = {5: "cancelled", 6: "aborted"}.get(status, "failed")
+                if status != GOAL_STATUS_SUCCEEDED:
+                    outcome = {
+                        GOAL_STATUS_CANCELED: "cancelled",
+                        GOAL_STATUS_ABORTED: "aborted",
+                    }.get(status, "failed")
                     raise _RpcFailure(outcome, f"ROS action ended with status {status}")
-                out = m.ros_result_to_bus(wrapped.result)
+                out = m.ros_result_to_bus(wrapped.result).SerializeToString()
                 health.rpc_finish()
                 return out
             except Exception as err:
@@ -853,7 +878,7 @@ class Ros2Bridge:
             (self._rpc_bus or self._bus).create_action_server(
                 route["bus_action"],
                 on_bus,
-                qos_depth=route["bus_qos"].depth,
+                qos_depth=route["bus_qos"].hwm,
                 streaming=True,
             )
         )
@@ -872,20 +897,3 @@ def _skip_no_reply(srv: Any) -> None:
             send(response, header)
 
     srv.send_response = send_response
-
-
-def _copy_msg(src: Any, dest: Any) -> None:
-    for slot in getattr(dest, "__slots__", ()):
-        name = slot.lstrip("_")
-        if hasattr(src, name):
-            try:
-                setattr(dest, name, getattr(src, name))
-            except Exception:
-                pass
-    if hasattr(src, "get_fields_and_field_types"):
-        for name in src.get_fields_and_field_types():
-            if hasattr(dest, name):
-                try:
-                    setattr(dest, name, getattr(src, name))
-                except Exception:
-                    pass

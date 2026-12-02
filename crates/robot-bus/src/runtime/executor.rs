@@ -913,10 +913,7 @@ impl Executor {
         }
         let has_timers = self.timers.iter().any(|t| !t.cancelled);
         if self.socket_registrations.is_empty() && self.topic_readers.is_empty() && !has_timers {
-            return Err(BusError::Protocol(
-                "nothing registered; connect_subscriber, register worker, or create_timer first"
-                    .into(),
-            ));
+            return Err(BusError::NothingRegistered);
         }
         Ok(())
     }

@@ -1,0 +1,126 @@
+"""Spin-loop and lazy-fallback regressions, runnable without ROS or the native extension."""
+
+import threading
+import time
+import unittest
+from unittest.mock import Mock, patch
+
+from robot_bus.ros2_bridge.builder.client_pool import ClientPool
+
+from robot_bus.ros2_bridge.builder import bridge as runtime
+from robot_bus.ros2_bridge.builder.config import (
+    CONSOLE_DETECT_TIMEOUT,
+    should_enable_ros_subscription,
+)
+
+
+class SpinTests(unittest.TestCase):
+    def make_bridge(self):
+        bridge = runtime.Ros2Bridge()
+        bridge._ros_node = Mock()
+        self.addCleanup(bridge.close)
+        return bridge
+
+    def test_nothing_registered_does_not_busy_loop(self):
+        bridge = self.make_bridge()
+        bridge._bus = Mock()
+        bridge._bus.spin_once.side_effect = RuntimeError(
+            "nothing registered; connect_subscriber, register worker, or create_timer first"
+        )
+        started = time.monotonic()
+        for _ in range(5):
+            bridge.spin_once(0.01)
+        elapsed = time.monotonic() - started
+        # Every call must wait roughly one poll interval instead of returning at once.
+        self.assertGreaterEqual(elapsed, 0.04)
+        self.assertEqual(bridge._bus.spin_once.call_count, 5)
+
+    def test_other_bus_errors_are_not_swallowed(self):
+        bridge = self.make_bridge()
+        bridge._bus = Mock()
+        bridge._bus.spin_once.side_effect = RuntimeError("socket closed")
+        with self.assertRaisesRegex(RuntimeError, "socket closed"):
+            bridge.spin_once(0.01)
+
+
+class LazyFallbackTests(unittest.TestCase):
+    def test_policy_table(self):
+        self.assertTrue(should_enable_ros_subscription(False, None, 0))
+        # Unknown console state: stay off until we know.
+        self.assertFalse(should_enable_ros_subscription(True, None, 0))
+        # No console at all: behave like an eager route.
+        self.assertTrue(should_enable_ros_subscription(True, False, 0))
+        # Console is live: follow subscriber demand.
+        self.assertFalse(should_enable_ros_subscription(True, True, 0))
+        self.assertTrue(should_enable_ros_subscription(True, True, 2))
+
+    def test_lazy_route_becomes_eager_without_console(self):
+        bridge = runtime.Ros2Bridge()
+        bridge._ros_node = Mock()
+        self.addCleanup(bridge.close)
+        created = []
+        bridge._lazy_routes["/bus/cam"] = {
+            "sub": None,
+            "create": lambda: created.append(1) or object(),
+        }
+        bridge._first_spin_at = time.monotonic()
+        bridge._apply_lazy()
+        self.assertEqual(created, [], "must wait for the console before subscribing")
+        self.assertFalse(bridge.has_ros_subscription("/bus/cam"))
+
+        with patch.object(
+            runtime.time, "monotonic", return_value=bridge._first_spin_at + CONSOLE_DETECT_TIMEOUT + 0.1
+        ):
+            bridge._apply_lazy()
+        self.assertEqual(created, [1])
+        self.assertTrue(bridge.has_ros_subscription("/bus/cam"))
+        self.assertFalse(bridge._console_live)
+
+
+class ClientPoolTests(unittest.TestCase):
+    def test_calls_run_in_parallel_up_to_pool_size(self):
+        pool = ClientPool.create(object, 3)
+        self.assertEqual(len(pool), 3)
+        inside = []
+        peak = [0]
+        guard = threading.Lock()
+        barrier = threading.Barrier(3)
+
+        def call():
+            with pool.acquire(2.0) as client:
+                with guard:
+                    inside.append(client)
+                    peak[0] = max(peak[0], len(inside))
+                barrier.wait(timeout=2.0)  # only passes if all 3 hold a client at once
+                with guard:
+                    inside.remove(client)
+
+        threads = [threading.Thread(target=call) for _ in range(3)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(3.0)
+        self.assertEqual(peak[0], 3)
+
+    def test_waiting_for_a_free_client_times_out_and_recovers(self):
+        pool = ClientPool.create(object, 1)
+        with pool.acquire(0.1):
+            started = time.monotonic()
+            with self.assertRaises(TimeoutError):
+                with pool.acquire(0.05):
+                    pass
+            self.assertLess(time.monotonic() - started, 0.5)
+        with pool.acquire(0.1):  # returned after the first block
+            pass
+
+    def test_client_returned_when_call_raises(self):
+        pool = ClientPool.create(object, 1)
+        with self.assertRaises(RuntimeError):
+            with pool.acquire(0.1):
+                raise RuntimeError("bus call failed")
+        with pool.acquire(0.1):
+            pass
+
+
+if __name__ == "__main__":
+    unittest.main()

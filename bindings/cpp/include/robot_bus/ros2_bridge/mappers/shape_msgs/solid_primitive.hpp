@@ -28,6 +28,7 @@ inline ::shape_msgs::msg::v1::SolidPrimitive solid_primitive_to_bus(const ::shap
 inline ::shape_msgs::msg::SolidPrimitive solid_primitive_to_ros(const ::shape_msgs::msg::v1::SolidPrimitive &bus) {
   ::shape_msgs::msg::SolidPrimitive out;
   out.type = bus.type();
+  ::robot_bus::ros2_bridge_mappers::check_max_len("shape_msgs/SolidPrimitive.dimensions", static_cast<std::size_t>(bus.dimensions().size()), 3);
   ::robot_bus::ros2_bridge_mappers::copy_seq(out.dimensions, bus.dimensions());
   out.polygon = ::robot_bus::ros2_bridge_mappers::geometry_msgs::polygon_to_ros(bus.polygon());
   return out;

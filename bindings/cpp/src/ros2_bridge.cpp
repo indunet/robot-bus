@@ -5,13 +5,20 @@
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp_action/rclcpp_action.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <random>
+#include <cstdio>
+#include <csignal>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <map>
+#include <set>
 #include <thread>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -21,12 +28,6 @@ namespace robot_bus {
 using ros2_bridge_detail::ConsoleRoute;
 using ros2_bridge_detail::LazyTopic;
 using ros2_bridge_detail::action_type_name;
-using ros2_bridge_detail::kBridges;
-using ros2_bridge_detail::kConsoleDetectTimeoutSecs;
-using ros2_bridge_detail::kEvents;
-using ros2_bridge_detail::kIdleGraceSecs;
-using ros2_bridge_detail::kTopicDemand;
-using ros2_bridge_detail::kTopicsSnapshot;
 using ros2_bridge_detail::log_route_table;
 using ros2_bridge_detail::make_bus_node;
 using ros2_bridge_detail::make_topic_console_route;
@@ -58,8 +59,29 @@ void ActionMapper::attach(ActionWireContext &ctx) {
   throw Error(std::string("custom ActionMapper must override attach(); type=") + type_name());
 }
 
+namespace {
+std::atomic<bool> g_signal_stop{false};
+void ros2_bridge_on_signal(int) { g_signal_stop.store(true); }
+
+constexpr auto kSpinSlice = std::chrono::milliseconds(10);
+}  // namespace
+
 struct Ros2Bridge::Impl {
+  /// Declared first so it is destroyed last: an owned context is shut down only after every
+  /// node and entity below is gone.
+  struct ContextGuard {
+    bool owns = false;
+    ~ContextGuard() {
+      if (owns && rclcpp::ok()) {
+        rclcpp::shutdown();
+      }
+    }
+  } context_guard;
+  /// Topic forwarding, lazy demand and console traffic.
   Node bus_node;
+  /// Bridged service / action calls. Handlers there may block for seconds, so they get
+  /// their own node and thread and never stall topic forwarding on `bus_node`.
+  Node rpc_node;
   rclcpp::Node::SharedPtr ros_node;
   rclcpp::executors::MultiThreadedExecutor::SharedPtr executor;
   rclcpp::CallbackGroup::SharedPtr callback_group;
@@ -81,7 +103,11 @@ struct Ros2Bridge::Impl {
   std::optional<bool> console_live;
   std::optional<std::chrono::steady_clock::time_point> first_spin;
   std::atomic<bool> halt{false};
+  std::atomic<bool> stop{false};
   std::thread spin_thread;
+  std::thread rpc_thread;
+  std::mutex error_mutex;
+  std::string executor_error;
   std::shared_ptr<DropStats> drop_stats = std::make_shared<DropStats>();
   std::vector<ConsoleRoute> console_routes;
   std::string bridge_id;
@@ -91,7 +117,7 @@ struct Ros2Bridge::Impl {
   std::optional<std::chrono::steady_clock::time_point> last_snapshot;
   uint64_t event_seq = 0;
 
-  explicit Impl(Node bus) : bus_node(std::move(bus)) {}
+  Impl(Node bus, Node rpc) : bus_node(std::move(bus)), rpc_node(std::move(rpc)) {}
 
   ~Impl() {
     halt.store(true, std::memory_order_relaxed);
@@ -101,8 +127,26 @@ struct Ros2Bridge::Impl {
     if (spin_thread.joinable()) {
       spin_thread.join();
     }
+    if (rpc_thread.joinable()) {
+      rpc_thread.join();
+    }
     if (executor && ros_node) {
       executor->remove_node(ros_node);
+    }
+  }
+
+  void set_executor_error(const std::string &message) {
+    std::lock_guard<std::mutex> lock(error_mutex);
+    if (executor_error.empty()) {
+      executor_error = message;
+    }
+  }
+
+  /// Throws when the ROS or RPC background thread died.
+  void check_executor() {
+    std::lock_guard<std::mutex> lock(error_mutex);
+    if (!executor_error.empty()) {
+      throw Error(executor_error);
     }
   }
 
@@ -179,7 +223,7 @@ struct Ros2Bridge::Impl {
   void publish_observe() {
     const auto now = std::chrono::steady_clock::now();
     if (last_snapshot.has_value() &&
-        (now - *last_snapshot) < std::chrono::seconds(1)) {
+        (now - *last_snapshot) < std::chrono::duration<double>(kSnapshotIntervalSecs)) {
       return;
     }
     last_snapshot = now;
@@ -263,8 +307,31 @@ Ros2Bridge::Ros2Bridge(Ros2Bridge &&) noexcept = default;
 Ros2Bridge &Ros2Bridge::operator=(Ros2Bridge &&) noexcept = default;
 
 void Ros2Bridge::spin() {
-  while (true) {
+  while (impl_ && !impl_->stop.load()) {
     spin_once(-1.0);
+  }
+}
+
+void Ros2Bridge::run() {
+  const auto prev_int = std::signal(SIGINT, ros2_bridge_on_signal);
+  const auto prev_term = std::signal(SIGTERM, ros2_bridge_on_signal);
+  g_signal_stop.store(false);
+  try {
+    while (impl_ && !impl_->stop.load() && !g_signal_stop.load() && rclcpp::ok()) {
+      spin_once(0.1);
+    }
+  } catch (...) {
+    std::signal(SIGINT, prev_int);
+    std::signal(SIGTERM, prev_term);
+    throw;
+  }
+  std::signal(SIGINT, prev_int);
+  std::signal(SIGTERM, prev_term);
+}
+
+void Ros2Bridge::stop() {
+  if (impl_) {
+    impl_->stop.store(true);
   }
 }
 
@@ -275,17 +342,40 @@ void Ros2Bridge::spin_once(double timeout_secs) {
   if (!impl_->first_spin.has_value()) {
     impl_->first_spin = std::chrono::steady_clock::now();
   }
-  try {
-    impl_->bus_node.spin_once(timeout_secs);
-  } catch (const Error &e) {
-    // Ros2ToBus-only may leave the bus node with no sub/service/action server.
-    const std::string msg = e.what();
-    if (msg.find("nothing registered") == std::string::npos) {
-      throw;
+  // A negative timeout means "one slice" (spin() loops), never an unbounded wait: the
+  // lazy-route fallback, console snapshots and idle events all run between slices.
+  const bool bounded = timeout_secs >= 0.0;
+  const auto deadline =
+      std::chrono::steady_clock::now() +
+      std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+          std::chrono::duration<double>(bounded ? timeout_secs : 0.0));
+  for (;;) {
+    impl_->check_executor();
+    auto wait = std::chrono::duration_cast<std::chrono::steady_clock::duration>(kSpinSlice);
+    if (bounded) {
+      const auto remaining = deadline - std::chrono::steady_clock::now();
+      wait = remaining < wait ? std::max(remaining, std::chrono::steady_clock::duration::zero())
+                              : wait;
+    }
+    bool worked = false;
+    try {
+      worked = impl_->bus_node.spin_once(std::chrono::duration<double>(wait).count());
+    } catch (const Error &e) {
+      // Ros2ToBus-only bridges leave the bus node with nothing to poll. Wait out the slice
+      // instead of returning at once, otherwise spin() burns a full core.
+      const std::string msg = e.what();
+      if (msg.find("nothing registered") == std::string::npos) {
+        throw;
+      }
+      std::this_thread::sleep_for(wait);
+    }
+    impl_->check_executor();
+    impl_->apply_lazy();
+    impl_->publish_observe();
+    if (worked || !bounded || std::chrono::steady_clock::now() >= deadline) {
+      return;
     }
   }
-  impl_->apply_lazy();
-  impl_->publish_observe();
 }
 
 bool Ros2Bridge::has_ros_subscription(const std::string &bus_topic) const {
@@ -307,20 +397,103 @@ DropStatsSnapshot Ros2Bridge::drop_stats() const {
   return impl_->drop_stats->snapshot();
 }
 
+namespace {
+
+/// Hyphenated random (v4) UUID, the same shape the Rust and Python bridges report.
+std::string make_bridge_id() {
+  std::random_device rd;
+  std::mt19937_64 gen((static_cast<uint64_t>(rd()) << 32) ^ rd());
+  uint64_t hi = gen(), lo = gen();
+  hi = (hi & 0xFFFFFFFFFFFF0FFFULL) | 0x0000000000004000ULL;  // version 4
+  lo = (lo & 0x3FFFFFFFFFFFFFFFULL) | 0x8000000000000000ULL;  // variant 10xx
+  char buf[37];
+  std::snprintf(buf, sizeof buf, "%08x-%04x-%04x-%04x-%012llx",
+                static_cast<unsigned>(hi >> 32), static_cast<unsigned>((hi >> 16) & 0xFFFF),
+                static_cast<unsigned>(hi & 0xFFFF), static_cast<unsigned>(lo >> 48),
+                static_cast<unsigned long long>(lo & 0xFFFFFFFFFFFFULL));
+  return buf;
+}
+
+/// Everything wrong with the configured routes (empty when valid); mirrors Rust/Python.
+std::vector<std::string> validate_routes(const detail::BuilderState &state) {
+  std::vector<std::string> problems;
+  if (state.routes.empty() && state.services.empty() && state.actions.empty()) {
+    problems.push_back("Ros2Bridge requires at least one topic route, service, or action");
+  }
+
+  // Each topic is bridged in one direction only (otherwise the bridge would re-publish its
+  // own output), and a bus topic has one ROS source.
+  std::set<std::tuple<std::string, std::string, int>> seen;
+  std::map<std::string, Direction> bus_dirs;
+  std::map<std::string, Direction> ros_dirs;
+  std::map<std::string, std::string> bus_sources;
+  for (const auto &r : state.routes) {
+    if (!seen.emplace(r.ros_topic, r.bus_topic, static_cast<int>(r.direction)).second) {
+      problems.push_back(std::string("topic route ") + direction_label(r.direction) + " " +
+                         r.ros_topic + " <-> " + r.bus_topic + " is added twice");
+    }
+    auto bd = bus_dirs.emplace(r.bus_topic, r.direction).first;
+    if (bd->second != r.direction) {
+      problems.push_back("bus topic '" + r.bus_topic + "' is bridged in both directions (feedback loop)");
+    }
+    auto rd = ros_dirs.emplace(r.ros_topic, r.direction).first;
+    if (rd->second != r.direction) {
+      problems.push_back("ROS topic '" + r.ros_topic + "' is bridged in both directions (feedback loop)");
+    }
+    if (r.direction == Direction::Ros2ToBus) {
+      auto src = bus_sources.emplace(r.bus_topic, r.ros_topic).first;
+      if (src->second != r.ros_topic) {
+        problems.push_back("bus topic '" + r.bus_topic + "' is fed by two ROS topics ('" +
+                           src->second + "' and '" + r.ros_topic + "')");
+      }
+    }
+  }
+
+  // The side the bridge *serves* must be unique: two servers cannot share a name.
+  std::set<std::string> served;
+  for (const auto &r : state.services) {
+    const bool ros_side = r.direction == Direction::Ros2ToBus;
+    const auto &name = ros_side ? r.ros_service : r.bus_service;
+    if (!served.insert(std::string("service|") + (ros_side ? "ROS|" : "bus|") + name).second) {
+      problems.push_back(std::string(ros_side ? "ROS" : "bus") + " service '" + name +
+                         "' is served by two routes");
+    }
+  }
+  for (const auto &r : state.actions) {
+    const bool ros_side = r.direction == Direction::Ros2ToBus;
+    const auto &name = ros_side ? r.ros_action : r.bus_action;
+    if (!served.insert(std::string("action|") + (ros_side ? "ROS|" : "bus|") + name).second) {
+      problems.push_back(std::string(ros_side ? "ROS" : "bus") + " action '" + name +
+                         "' is served by two routes");
+    }
+  }
+  return problems;
+}
+
+}  // namespace
+
 Ros2Bridge Ros2BridgeBuilder::build() && {
   if (!state_) {
     throw Error("Ros2Bridge builder already consumed");
   }
   auto state = std::move(state_);
-  if (state->routes.empty() && state->services.empty() && state->actions.empty()) {
-    throw Error("Ros2Bridge requires at least one topic route, service, or action");
+  if (auto problems = validate_routes(*state); !problems.empty()) {
+    std::string msg = "invalid ros2 bridge configuration:";
+    for (const auto &p : problems) {
+      msg += "\n  - " + p;
+    }
+    throw Error(msg);
   }
 
+  bool owns_context = false;
   if (!rclcpp::ok()) {
     rclcpp::init(0, nullptr);
+    owns_context = state->ros_context == RosContextPolicy::Owned;
   }
 
-  auto impl = std::make_unique<Ros2Bridge::Impl>(make_bus_node(*state));
+  auto impl = std::make_unique<Ros2Bridge::Impl>(make_bus_node(*state, "_bus"),
+                                                 make_bus_node(*state, "_rpc"));
+  impl->context_guard.owns = owns_context;
   impl->ros_node = std::make_shared<rclcpp::Node>(state->name);
   impl->callback_group =
       impl->ros_node->create_callback_group(rclcpp::CallbackGroupType::Reentrant);
@@ -337,7 +510,7 @@ Ros2Bridge Ros2BridgeBuilder::build() && {
   }
   for (auto svc : state->services) {
     svc.health = std::make_shared<RouteHealth>();
-    wire_service(impl->ros_node, impl->bus_node, svc, impl->callback_group, impl->ros_srvs,
+    wire_service(impl->ros_node, impl->rpc_node, svc, impl->callback_group, impl->ros_srvs,
                  impl->ros_clients, impl->bus_clients, impl->keep_alive);
     impl->console_routes.push_back(ConsoleRoute{
         "service",
@@ -353,7 +526,7 @@ Ros2Bridge Ros2BridgeBuilder::build() && {
   }
   for (auto act : state->actions) {
     act.health = std::make_shared<RouteHealth>();
-    wire_action(impl->ros_node, impl->bus_node, act, impl->callback_group, impl->ros_actions,
+    wire_action(impl->ros_node, impl->rpc_node, act, impl->callback_group, impl->ros_actions,
                 impl->ros_action_clients, impl->bus_action_clients, impl->keep_alive);
     impl->console_routes.push_back(ConsoleRoute{
         "action",
@@ -370,7 +543,7 @@ Ros2Bridge Ros2BridgeBuilder::build() && {
 
   log_route_table(state->name, impl->console_routes);
   impl->bridge_name = state->name;
-  impl->bridge_id = state->name + "-" + std::to_string(RouteHealth::unix_ms());
+  impl->bridge_id = make_bridge_id();
   impl->bridges_pub = std::make_shared<TopicPublisher>(impl->bus_node.create_publisher(kBridges));
   impl->events_pub = std::make_shared<TopicPublisher>(impl->bus_node.create_publisher(kEvents));
 
@@ -382,10 +555,32 @@ Ros2Bridge Ros2BridgeBuilder::build() && {
   raw->spin_thread = std::thread([raw]() {
     // Humble MultiThreadedExecutor::spin() often ignores cancel() from another
     // thread. Timed spin_once lets ~Impl join after halt is set.
-    while (!raw->halt.load(std::memory_order_relaxed)) {
-      raw->executor->spin_once(std::chrono::milliseconds(50));
+    try {
+      while (!raw->halt.load(std::memory_order_relaxed) && rclcpp::ok()) {
+        raw->executor->spin_once(std::chrono::milliseconds(50));
+      }
+    } catch (const std::exception &e) {
+      raw->set_executor_error(std::string("ROS executor failed: ") + e.what());
+    } catch (...) {
+      raw->set_executor_error("ROS executor failed");
     }
   });
+  if (!state->services.empty() || !state->actions.empty()) {
+    raw->rpc_thread = std::thread([raw]() {
+      while (!raw->halt.load(std::memory_order_relaxed)) {
+        try {
+          raw->rpc_node.spin_once(0.05);
+        } catch (const Error &e) {
+          const std::string msg = e.what();
+          if (msg.find("nothing registered") == std::string::npos) {
+            raw->set_executor_error(std::string("bridge RPC node failed: ") + msg);
+            return;
+          }
+          std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+      }
+    });
+  }
 
   return Ros2Bridge(std::move(impl));
 }

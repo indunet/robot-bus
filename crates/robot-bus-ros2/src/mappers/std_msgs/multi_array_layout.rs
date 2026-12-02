@@ -6,7 +6,11 @@ pub(crate) fn multi_array_layout_to_bus(
     msg: ros_env::std_msgs::msg::MultiArrayLayout,
 ) -> robot_bus::std_msgs::msg::v1::MultiArrayLayout {
     robot_bus::std_msgs::msg::v1::MultiArrayLayout {
-        dim: msg.dim.into_iter().map(crate::mappers::std_msgs::multi_array_dimension::multi_array_dimension_to_bus).collect(),
+        dim: msg
+            .dim
+            .into_iter()
+            .map(crate::mappers::std_msgs::multi_array_dimension::multi_array_dimension_to_bus)
+            .collect(),
         data_offset: msg.data_offset.into(),
     }
 }
@@ -15,7 +19,11 @@ pub(crate) fn multi_array_layout_to_ros(
     bus: robot_bus::std_msgs::msg::v1::MultiArrayLayout,
 ) -> ros_env::std_msgs::msg::MultiArrayLayout {
     ros_env::std_msgs::msg::MultiArrayLayout {
-        dim: bus.dim.into_iter().map(crate::mappers::std_msgs::multi_array_dimension::multi_array_dimension_to_ros).collect(),
+        dim: bus
+            .dim
+            .into_iter()
+            .map(crate::mappers::std_msgs::multi_array_dimension::multi_array_dimension_to_ros)
+            .collect(),
         data_offset: bus.data_offset as _,
     }
 }

@@ -6,10 +6,12 @@ pub(crate) fn wrench_to_bus(
     msg: ros_env::geometry_msgs::msg::Wrench,
 ) -> robot_bus::geometry_msgs::msg::v1::Wrench {
     robot_bus::geometry_msgs::msg::v1::Wrench {
-        force: Some(crate::mappers::geometry_msgs::vector3::vector3_to_bus(msg.force)),
-        torque: Some(
-            crate::mappers::geometry_msgs::vector3::vector3_to_bus(msg.torque),
-        ),
+        force: Some(crate::mappers::geometry_msgs::vector3::vector3_to_bus(
+            msg.force,
+        )),
+        torque: Some(crate::mappers::geometry_msgs::vector3::vector3_to_bus(
+            msg.torque,
+        )),
     }
 }
 

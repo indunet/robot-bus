@@ -4,8 +4,10 @@
 /// Include after `ros2_bridge.hpp` definitions of WireContext / Mapper bases.
 /// Requires `ROBOT_BUS_HAS_ROS2`.
 
+#include <robot_bus/ros2_bridge_pool.hpp>
 #include <robot_bus/typed.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <future>
 #include <memory>
@@ -18,6 +20,16 @@
 #include <vector>
 
 namespace robot_bus {
+
+/// Decode a bus-side protobuf message; the library owns the bytes, mappers see messages.
+template <typename P>
+P bridge_decode_pb(BytesView view) {
+  P msg;
+  if (!msg.ParseFromArray(view.data, static_cast<int>(view.size))) {
+    throw BridgeDecodeError("protobuf ParseFromArray failed");
+  }
+  return msg;
+}
 
 /// Topic: Derived provides `ros_to_bus` / `bus_to_ros`.
 template <typename Derived, typename RosMsg>
@@ -81,8 +93,9 @@ class TypedTopicMapper : public TopicMapper {
   }
 };
 
-/// Service: Derived provides `ros_req_to_bus` / `bus_req_to_ros` /
-/// `ros_resp_to_bus` / `bus_resp_to_ros` (+ optional `error_response`).
+/// Service: Derived declares `using BusReq = ...; using BusResp = ...;` (protobuf types) and
+/// provides `ros_req_to_bus` / `bus_req_to_ros` / `ros_resp_to_bus` / `bus_resp_to_ros`
+/// (+ optional `error_response`). The library encodes / decodes the bytes.
 template <typename Derived, typename RosSrv>
 class TypedServiceMapper : public ServiceMapper {
  public:
@@ -94,16 +107,19 @@ class TypedServiceMapper : public ServiceMapper {
     const double timeout = ctx.timeout_secs;
     auto health = ctx.health;
     if (ctx.direction == Direction::Ros2ToBus) {
-      auto bus_client =
-          std::make_shared<ServiceClient>(
-              ctx.bus_node.create_client(ctx.bus_service.c_str(), ctx.bus_qos.depth()));
-      auto mtx = std::make_shared<std::mutex>();
+      // One bus client per concurrent call: a client serialises on its socket.
+      std::vector<std::shared_ptr<ServiceClient>> bus_clients;
+      for (std::size_t i = 0; i < ctx.concurrency; ++i) {
+        bus_clients.push_back(std::make_shared<ServiceClient>(
+            ctx.bus_node.create_client(ctx.bus_service.c_str(), ctx.bus_qos.hwm())));
+      }
+      auto clients = std::make_shared<BridgeClientPool<ServiceClient>>(std::move(bus_clients));
       // Deferred-response callback: the reply is sent explicitly below, so a failure
       // with no `error_response` can send nothing and the ROS caller times out,
       // instead of reading a default-constructed Response as a real result.
       auto srv = ctx.ros_node->template create_service<RosSrv>(
           ctx.ros_service,
-          [self, bus_client, mtx, timeout, health, name = ctx.ros_service](
+          [self, clients, timeout, health, name = ctx.ros_service](
               std::shared_ptr<rclcpp::Service<RosSrv>> service,
               std::shared_ptr<rmw_request_id_t> header, std::shared_ptr<Request> request) {
             RpcObservation call(health);
@@ -111,13 +127,17 @@ class TypedServiceMapper : public ServiceMapper {
             std::string status = "failed";
             std::string failure;
             try {
-              auto req_bytes = self->ros_req_to_bus(*request);
+              auto req_bytes = encode_pb(self->ros_req_to_bus(*request));
               std::vector<uint8_t> resp_bytes;
               {
-                std::lock_guard<std::mutex> lock(*mtx);
-                resp_bytes = bus_client->call(req_bytes, timeout);
+                const auto deadline = bridge_deadline(timeout);
+                auto lease = clients->acquire(deadline);
+                if (!lease) {
+                  throw BridgeRpcError("timeout", "timed out waiting for a free bus client");
+                }
+                resp_bytes = lease->call(req_bytes, bridge_remaining_secs(deadline));
               }
-              reply = self->bus_resp_to_ros(resp_bytes);
+              reply = self->bus_resp_to_ros(bridge_decode_pb<typename Derived::BusResp>(resp_bytes));
               call.finish();
             } catch (const std::exception &e) {
               status = rpc_failure_status(e);
@@ -149,8 +169,7 @@ class TypedServiceMapper : public ServiceMapper {
             if (reply) service->send_response(*header, *reply);
           },
           service_rmw_qos(ctx.ros_qos), ctx.callback_group);
-      ctx.retain(std::move(bus_client));
-      ctx.retain(std::move(mtx));
+      ctx.retain(std::move(clients));
       ctx.retain(std::move(srv));
     } else {
       auto ros_client = ctx.ros_node->template create_client<RosSrv>(
@@ -163,13 +182,14 @@ class TypedServiceMapper : public ServiceMapper {
             try {
               if (!ros_client->wait_for_service(std::chrono::duration<double>(timeout)))
                 throw BridgeRpcError("timeout", "timed out waiting for ROS service");
-              auto req = std::make_shared<Request>(self->bus_req_to_ros(body));
+              auto req = std::make_shared<Request>(
+                  self->bus_req_to_ros(bridge_decode_pb<typename Derived::BusReq>(body)));
               auto future = ros_client->async_send_request(req);
               if (future.wait_for(std::chrono::duration<double>(timeout)) != std::future_status::ready) {
                 ros_client->remove_pending_request(future);
                 throw BridgeRpcError("timeout", "timed out waiting for ROS response");
               }
-              auto out = self->ros_resp_to_bus(*future.get());
+              auto out = encode_pb(self->ros_resp_to_bus(*future.get()));
               call.finish();
               return out;
             } catch (const std::exception &e) {
@@ -181,7 +201,7 @@ class TypedServiceMapper : public ServiceMapper {
               return bridge_rpc_error_body("failed", "ROS service failed");
             }
           },
-          nullptr, ctx.bus_qos.depth())));
+          nullptr, ctx.bus_qos.hwm())));
     }
   }
 
@@ -195,7 +215,8 @@ class TypedServiceMapper : public ServiceMapper {
   }
 };
 
-/// Action (Ros2ToBus + BusToRos2): Derived provides goal/feedback/result converts.
+/// Action (Ros2ToBus + BusToRos2): Derived declares `BusGoal` / `BusFeedback` / `BusResultMsg`
+/// (protobuf types) and provides the six goal/feedback/result converts.
 template <typename Derived, typename RosAction>
 class TypedActionMapper : public ActionMapper {
  public:
@@ -209,9 +230,12 @@ class TypedActionMapper : public ActionMapper {
     const double timeout = ctx.timeout_secs;
     auto health = ctx.health;
     if (ctx.direction == Direction::Ros2ToBus) {
-      auto bus_client = std::make_shared<ActionClient>(
-          ctx.bus_node.create_action_client(ctx.bus_action.c_str(), ctx.bus_qos.depth()));
-      auto mtx = std::make_shared<std::mutex>();
+      std::vector<std::shared_ptr<ActionClient>> bus_clients;
+      for (std::size_t i = 0; i < ctx.concurrency; ++i) {
+        bus_clients.push_back(std::make_shared<ActionClient>(
+            ctx.bus_node.create_action_client(ctx.bus_action.c_str(), ctx.bus_qos.hwm())));
+      }
+      auto clients = std::make_shared<BridgeClientPool<ActionClient>>(std::move(bus_clients));
 
       auto live = std::make_shared<std::mutex>();
       auto bus_goals = std::make_shared<
@@ -231,29 +255,39 @@ class TypedActionMapper : public ActionMapper {
         }
         return rclcpp_action::CancelResponse::ACCEPT;
       };
-      auto handle_accepted = [self, bus_client, mtx, timeout, live, bus_goals, health](
-                                 const std::shared_ptr<GoalHandle> goal_handle) {
-        std::thread([self, bus_client, mtx, timeout, live, bus_goals, goal_handle, health]() {
+      // Goals run on a bounded pool; jobs own the mapper through `owner`, so a goal that is
+      // still running when the bridge is torn down never touches a freed mapper.
+      auto owner = std::static_pointer_cast<Derived>(this->shared_from_this());
+      auto pool = std::make_shared<BridgeWorkerPool>(ctx.concurrency, 64);
+      std::weak_ptr<BridgeWorkerPool> weak_pool = pool;
+      auto handle_accepted = [owner, weak_pool, clients, timeout, live, bus_goals,
+                              health](const std::shared_ptr<GoalHandle> goal_handle) {
+        auto submit = [owner, clients, timeout, live, bus_goals, goal_handle, health]() {
           RpcObservation call(health);
           const auto goal = goal_handle->get_goal();
           try {
-            auto goal_bytes = self->ros_goal_to_bus(*goal);
+            auto goal_bytes = encode_pb(owner->ros_goal_to_bus(*goal));
             auto handle = std::make_shared<ActionGoalHandle>([&]() {
-              std::lock_guard<std::mutex> lock(*mtx);
-              return bus_client->send_goal(
+              const auto deadline = bridge_deadline(timeout);
+              auto lease = clients->acquire(deadline);
+              if (!lease) {
+                throw BridgeRpcError("timeout", "timed out waiting for a free bus client");
+              }
+              return lease->send_goal(
                   goal_bytes,
-                  [self, goal_handle](const ActionMessage &message) {
+                  [owner, goal_handle](const ActionMessage &message) {
                     if (message.kind != "FEEDBACK") {
                       return;
                     }
                     try {
                       auto feedback = std::make_shared<Feedback>(
-                          self->bus_feedback_to_ros(message.body));
+                          owner->bus_feedback_to_ros(
+                              bridge_decode_pb<typename Derived::BusFeedback>(message.body)));
                       goal_handle->publish_feedback(feedback);
                     } catch (...) {
                     }
                   },
-                  nullptr, timeout);
+                  nullptr, bridge_remaining_secs(deadline));
             }());
             {
               std::lock_guard<std::mutex> lock(*live);
@@ -270,7 +304,8 @@ class TypedActionMapper : public ActionMapper {
                 goal_handle->abort(std::make_shared<Result>());
               }
             } else {
-              auto result = std::make_shared<Result>(self->bus_result_to_ros(result_msg.body));
+              auto result = std::make_shared<Result>(owner->bus_result_to_ros(
+                  bridge_decode_pb<typename Derived::BusResultMsg>(result_msg.body)));
               if (goal_handle->is_canceling()) {
                 call.finish("cancelled");
                 goal_handle->canceled(result);
@@ -298,15 +333,24 @@ class TypedActionMapper : public ActionMapper {
           }
           std::lock_guard<std::mutex> lock(*live);
           bus_goals->erase(goal_handle.get());
-        }).detach();
+        };
+        auto locked = weak_pool.lock();
+        if (!locked || !locked->try_submit(submit)) {
+          RpcObservation rejected(health);
+          rejected.finish("failed", "bridge action queue full or stopped");
+          try {
+            goal_handle->abort(std::make_shared<Result>());
+          } catch (...) {
+          }
+        }
       };
 
       auto server = rclcpp_action::create_server<RosAction>(
           ctx.ros_node, ctx.ros_action, handle_goal, handle_cancel, handle_accepted,
           action_server_qos(ctx.ros_qos), ctx.callback_group);
-      ctx.retain(std::move(bus_client));
-      ctx.retain(std::move(mtx));
+      ctx.retain(std::move(clients));
       ctx.retain(std::move(server));
+      ctx.retain(std::move(pool));
     } else {
       auto ros_client = rclcpp_action::create_client<RosAction>(
           ctx.ros_node, ctx.ros_action, ctx.callback_group, action_client_qos(ctx.ros_qos));
@@ -320,14 +364,14 @@ class TypedActionMapper : public ActionMapper {
             RpcObservation call(health);
             typename rclcpp_action::ClientGoalHandle<RosAction>::SharedPtr goal_handle;
             try {
-              auto goal = self->bus_goal_to_ros(body);
+              auto goal = self->bus_goal_to_ros(bridge_decode_pb<typename Derived::BusGoal>(body));
               if (!ros_client->wait_for_action_server(std::chrono::duration<double>(timeout)))
                 throw BridgeRpcError("timeout", "timed out waiting for ROS action server");
               typename rclcpp_action::Client<RosAction>::SendGoalOptions opts;
               opts.feedback_callback =
                   [self, actx, health](typename rclcpp_action::ClientGoalHandle<RosAction>::SharedPtr,
                                const std::shared_ptr<const Feedback> feedback) {
-                    try { actx.publish_feedback(self->ros_feedback_to_bus(*feedback)); }
+                    try { actx.publish_feedback(encode_pb(self->ros_feedback_to_bus(*feedback))); }
                     catch (...) { if (health) health->record_convert_fail(); }
                   };
               std::shared_future<typename rclcpp_action::ClientGoalHandle<RosAction>::SharedPtr> goal_future;
@@ -340,15 +384,22 @@ class TypedActionMapper : public ActionMapper {
               goal_handle = goal_future.get();
               if (!goal_handle) throw BridgeRpcError("rejected", "ROS action rejected goal");
               auto result_future = ros_client->async_get_result(goal_handle);
-              const auto deadline = std::chrono::steady_clock::now() + std::chrono::duration<double>(timeout);
+              const auto deadline = bridge_deadline(timeout);
               bool cancel_sent = false;
-              while (result_future.wait_for(std::chrono::milliseconds(20)) != std::future_status::ready) {
+              // The result wakes this thread as soon as it is ready; the slice only bounds
+              // how late a bus-side cancel request (a flag, not an event) is noticed.
+              constexpr auto kCancelSlice = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                  std::chrono::milliseconds(20));
+              for (;;) {
+                const auto now = std::chrono::steady_clock::now();
+                if (now >= deadline)
+                  throw BridgeRpcError("timeout", "timed out waiting for ROS action result");
+                const auto slice = std::min(kCancelSlice, deadline - now);
+                if (result_future.wait_for(slice) == std::future_status::ready) break;
                 if (actx.cancel_requested() && !cancel_sent) {
                   ros_client->async_cancel_goal(goal_handle);
                   cancel_sent = true;
                 }
-                if (std::chrono::steady_clock::now() >= deadline)
-                  throw BridgeRpcError("timeout", "timed out waiting for ROS action result");
               }
               auto wrapped = result_future.get();
               switch (wrapped.code) {
@@ -360,7 +411,7 @@ class TypedActionMapper : public ActionMapper {
                 default: throw BridgeRpcError("failed", "unknown ROS action result status");
               }
               if (!wrapped.result) throw BridgeRpcError("failed", "missing ROS action result");
-              auto out = self->ros_result_to_bus(*wrapped.result);
+              auto out = encode_pb(self->ros_result_to_bus(*wrapped.result));
               call.finish();
               return out;
             } catch (const std::exception &e) {
@@ -375,7 +426,7 @@ class TypedActionMapper : public ActionMapper {
               return bridge_rpc_error_body("failed", "ROS action failed");
             }
           },
-          nullptr, ctx.bus_qos.depth())));
+          nullptr, ctx.bus_qos.hwm())));
     }
   }
 };

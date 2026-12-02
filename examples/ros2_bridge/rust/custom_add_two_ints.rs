@@ -23,7 +23,7 @@ use std::{sync::Arc, time::Duration};
 
 use prost::Message as ProstMessage;
 use robot_bus::Node;
-use robot_bus_ros2::{Ros2Bridge, TopicQos, TypedServiceMapper};
+use robot_bus_ros2::{BusQos, Ros2Bridge, RosQos, TypedServiceMapper};
 use ros_env::example_interfaces::srv as ros_srv;
 
 use my_pkg::{AddTwoIntsRequest, AddTwoIntsResponse};
@@ -34,31 +34,40 @@ struct AddTwoIntsServiceMapper;
 
 impl TypedServiceMapper for AddTwoIntsServiceMapper {
     type Ros = ros_srv::AddTwoInts;
+    type BusReq = AddTwoIntsRequest;
+    type BusResp = AddTwoIntsResponse;
 
     fn type_name(&self) -> &str {
         // Smoke: system type with the same fields as ros2/my_pkg/srv/AddTwoInts.srv.
         "example_interfaces/srv/AddTwoInts"
     }
 
-    fn ros_req_to_bus(&self, req: &ros_srv::AddTwoInts_Request) -> robot_bus::Result<Vec<u8>> {
-        Ok(AddTwoIntsRequest { a: req.a, b: req.b }.encode_to_vec())
+    fn ros_req_to_bus(
+        &self,
+        req: &ros_srv::AddTwoInts_Request,
+    ) -> robot_bus::Result<AddTwoIntsRequest> {
+        Ok(AddTwoIntsRequest { a: req.a, b: req.b })
     }
 
-    fn bus_req_to_ros(&self, payload: &[u8]) -> robot_bus::Result<ros_srv::AddTwoInts_Request> {
-        let bus = AddTwoIntsRequest::decode(payload)
-            .map_err(|e| robot_bus::BusError::Protocol(format!("decode AddTwoIntsRequest: {e}")))?;
-        Ok(ros_srv::AddTwoInts_Request { a: bus.a, b: bus.b })
+    fn bus_req_to_ros(
+        &self,
+        req: &AddTwoIntsRequest,
+    ) -> robot_bus::Result<ros_srv::AddTwoInts_Request> {
+        Ok(ros_srv::AddTwoInts_Request { a: req.a, b: req.b })
     }
 
-    fn ros_resp_to_bus(&self, resp: &ros_srv::AddTwoInts_Response) -> robot_bus::Result<Vec<u8>> {
-        Ok(AddTwoIntsResponse { sum: resp.sum }.encode_to_vec())
+    fn ros_resp_to_bus(
+        &self,
+        resp: &ros_srv::AddTwoInts_Response,
+    ) -> robot_bus::Result<AddTwoIntsResponse> {
+        Ok(AddTwoIntsResponse { sum: resp.sum })
     }
 
-    fn bus_resp_to_ros(&self, payload: &[u8]) -> robot_bus::Result<ros_srv::AddTwoInts_Response> {
-        let bus = AddTwoIntsResponse::decode(payload).map_err(|e| {
-            robot_bus::BusError::Protocol(format!("decode AddTwoIntsResponse: {e}"))
-        })?;
-        Ok(ros_srv::AddTwoInts_Response { sum: bus.sum })
+    fn bus_resp_to_ros(
+        &self,
+        resp: &AddTwoIntsResponse,
+    ) -> robot_bus::Result<ros_srv::AddTwoInts_Response> {
+        Ok(ros_srv::AddTwoInts_Response { sum: resp.sum })
     }
 }
 
@@ -79,11 +88,11 @@ fn main() -> robot_bus::Result<()> {
     let mut bridge = Ros2Bridge::new("examples_ros2_bridge_custom")
         .bus_tcp("localhost")
         .service()
-        .from_ros("/examples/add_two_ints", TopicQos::default())
-        .to_bus("/examples/add_two_ints", TopicQos::bus())
+        .from_ros("/examples/add_two_ints", RosQos::default())
+        .to_bus("/examples/add_two_ints", BusQos::stream())
         .mapper(AddTwoIntsServiceMapper)
         .timeout(Duration::from_secs(5))
-        .add()?
+        .add()
         .build()?;
 
     println!(

@@ -7,7 +7,11 @@ pub(crate) fn diagnostic_array_to_bus(
 ) -> robot_bus::diagnostic_msgs::msg::v1::DiagnosticArray {
     robot_bus::diagnostic_msgs::msg::v1::DiagnosticArray {
         header: Some(crate::mappers::std_msgs::header::header_to_bus(msg.header)),
-        status: msg.status.into_iter().map(crate::mappers::diagnostic_msgs::diagnostic_status::diagnostic_status_to_bus).collect(),
+        status: msg
+            .status
+            .into_iter()
+            .map(crate::mappers::diagnostic_msgs::diagnostic_status::diagnostic_status_to_bus)
+            .collect(),
     }
 }
 
@@ -16,7 +20,11 @@ pub(crate) fn diagnostic_array_to_ros(
 ) -> ros_env::diagnostic_msgs::msg::DiagnosticArray {
     ros_env::diagnostic_msgs::msg::DiagnosticArray {
         header: crate::mappers::std_msgs::header::header_to_ros(bus.header.unwrap_or_default()),
-        status: bus.status.into_iter().map(crate::mappers::diagnostic_msgs::diagnostic_status::diagnostic_status_to_ros).collect(),
+        status: bus
+            .status
+            .into_iter()
+            .map(crate::mappers::diagnostic_msgs::diagnostic_status::diagnostic_status_to_ros)
+            .collect(),
     }
 }
 

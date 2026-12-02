@@ -7,22 +7,34 @@ from typing import Any
 from .config import (
     Direction,
     Ros2BridgeBuilder,
-    TopicQos,
-    _require_bus_best_effort,
-    _require_topic_qos,
-    _topic_supports_lazy,
+    BusQos,
+    RosQos,
+    _require_bus_qos,
+    _require_ros_qos,
 )
 from ..registry import resolve_mapper
 
+class Topic:
+    """After :meth:`Ros2BridgeBuilder.topic`: only ``from_ros`` / ``from_bus``."""
+
+    def __init__(self, parent: Ros2BridgeBuilder) -> None:
+        self._parent = parent
+
+    def from_ros(self, ros_topic: str, ros_qos: RosQos) -> "FromRos":
+        return FromRos(self._parent, ros_topic, _require_ros_qos(ros_qos, "from_ros"))
+
+    def from_bus(self, bus_topic: str, bus_qos: BusQos) -> "FromBus":
+        return FromBus(self._parent, bus_topic, _require_bus_qos(bus_qos, "from_bus"))
+
+
 class FromRos:
-    def __init__(self, parent: Ros2BridgeBuilder, ros_topic: str, ros_qos: TopicQos) -> None:
+    def __init__(self, parent: Ros2BridgeBuilder, ros_topic: str, ros_qos: RosQos) -> None:
         self._parent = parent
         self._ros_topic = ros_topic
         self._ros_qos = ros_qos
 
-    def to_bus(self, bus_topic: str, bus_qos: TopicQos) -> "FromRosToBus":
-        qos = _require_topic_qos(bus_qos, "to_bus")
-        _require_bus_best_effort(qos)
+    def to_bus(self, bus_topic: str, bus_qos: BusQos) -> "FromRosToBus":
+        qos = _require_bus_qos(bus_qos, "to_bus")
         return FromRosToBus(self._parent, self._ros_topic, self._ros_qos, bus_topic, qos)
 
 
@@ -31,9 +43,9 @@ class FromRosToBus:
         self,
         parent: Ros2BridgeBuilder,
         ros_topic: str,
-        ros_qos: TopicQos,
+        ros_qos: RosQos,
         bus_topic: str,
-        bus_qos: TopicQos,
+        bus_qos: BusQos,
     ) -> None:
         self._parent = parent
         self._ros_topic = ros_topic
@@ -60,9 +72,9 @@ class Ros2ToBusReady:
         self,
         parent: Ros2BridgeBuilder,
         ros_topic: str,
-        ros_qos: TopicQos,
+        ros_qos: RosQos,
         bus_topic: str,
-        bus_qos: TopicQos,
+        bus_qos: BusQos,
         mapper: Any,
     ) -> None:
         self._parent = parent
@@ -78,11 +90,6 @@ class Ros2ToBusReady:
         return self
 
     def add(self) -> Ros2BridgeBuilder:
-        if self._lazy and not _topic_supports_lazy(self._mapper):
-            raise ValueError(
-                "ros2 bridge route: .lazy() is not supported for this custom TopicMapper "
-                "(attach-only); implement ros_msg_type/ros_to_bus"
-            )
         self._parent._routes.append(
             {
                 "ros_topic": self._ros_topic,
@@ -98,16 +105,16 @@ class Ros2ToBusReady:
 
 
 class FromBus:
-    def __init__(self, parent: Ros2BridgeBuilder, bus_topic: str, bus_qos: TopicQos) -> None:
+    def __init__(self, parent: Ros2BridgeBuilder, bus_topic: str, bus_qos: BusQos) -> None:
         self._parent = parent
         self._bus_topic = bus_topic
         self._bus_qos = bus_qos
 
-    def to_ros(self, ros_topic: str, ros_qos: TopicQos) -> "FromBusToRos":
+    def to_ros(self, ros_topic: str, ros_qos: RosQos) -> "FromBusToRos":
         return FromBusToRos(
             self._parent,
             ros_topic,
-            _require_topic_qos(ros_qos, "to_ros"),
+            _require_ros_qos(ros_qos, "to_ros"),
             self._bus_topic,
             self._bus_qos,
         )
@@ -118,9 +125,9 @@ class FromBusToRos:
         self,
         parent: Ros2BridgeBuilder,
         ros_topic: str,
-        ros_qos: TopicQos,
+        ros_qos: RosQos,
         bus_topic: str,
-        bus_qos: TopicQos,
+        bus_qos: BusQos,
     ) -> None:
         self._parent = parent
         self._ros_topic = ros_topic
@@ -147,9 +154,9 @@ class BusToRos2Ready:
         self,
         parent: Ros2BridgeBuilder,
         ros_topic: str,
-        ros_qos: TopicQos,
+        ros_qos: RosQos,
         bus_topic: str,
-        bus_qos: TopicQos,
+        bus_qos: BusQos,
         mapper: Any,
     ) -> None:
         self._parent = parent

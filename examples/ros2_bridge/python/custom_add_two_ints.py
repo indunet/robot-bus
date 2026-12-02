@@ -27,11 +27,14 @@ from __future__ import annotations
 import robot_bus
 from example_interfaces.srv import AddTwoInts as RosAddTwoInts
 from my_pkg.srv.v1 import add_two_ints_pb2 as pb
-from robot_bus.ros2_bridge import Ros2Bridge, TopicQos
+from robot_bus.ros2_bridge import BusQos, Ros2Bridge, RosQos, ServiceMapper
 
 
-class AddTwoIntsServiceMapper:
-    """Glue: ROS AddTwoInts ↔ bus ``my_pkg.srv.v1`` protobuf."""
+class AddTwoIntsServiceMapper(ServiceMapper):
+    """Glue: ROS AddTwoInts ↔ bus ``my_pkg.srv.v1`` protobuf (the bridge owns the bytes)."""
+
+    bus_req = pb.AddTwoIntsRequest
+    bus_resp = pb.AddTwoIntsResponse
 
     def type_name(self) -> str:
         # Smoke: system type with the same fields as ros2/my_pkg/srv/AddTwoInts.srv.
@@ -41,25 +44,21 @@ class AddTwoIntsServiceMapper:
     def ros_srv_type(self):
         return RosAddTwoInts
 
-    def ros_req_to_bus(self, req) -> bytes:
-        return pb.AddTwoIntsRequest(a=int(req.a), b=int(req.b)).SerializeToString()
+    def ros_req_to_bus(self, req) -> pb.AddTwoIntsRequest:
+        return pb.AddTwoIntsRequest(a=int(req.a), b=int(req.b))
 
-    def bus_req_to_ros(self, payload: bytes):
-        bus = pb.AddTwoIntsRequest()
-        bus.ParseFromString(payload)
+    def bus_req_to_ros(self, req: pb.AddTwoIntsRequest):
         out = RosAddTwoInts.Request()
-        out.a = int(bus.a)
-        out.b = int(bus.b)
+        out.a = int(req.a)
+        out.b = int(req.b)
         return out
 
-    def ros_resp_to_bus(self, resp) -> bytes:
-        return pb.AddTwoIntsResponse(sum=int(resp.sum)).SerializeToString()
+    def ros_resp_to_bus(self, resp) -> pb.AddTwoIntsResponse:
+        return pb.AddTwoIntsResponse(sum=int(resp.sum))
 
-    def bus_resp_to_ros(self, payload: bytes):
-        bus = pb.AddTwoIntsResponse()
-        bus.ParseFromString(payload)
+    def bus_resp_to_ros(self, resp: pb.AddTwoIntsResponse):
         out = RosAddTwoInts.Response()
-        out.sum = int(bus.sum)
+        out.sum = int(resp.sum)
         return out
 
 
@@ -86,8 +85,8 @@ def main() -> None:
         Ros2Bridge.new("examples_ros2_bridge_custom")
         .bus_tcp("localhost")
         .service()
-        .from_ros("/examples/add_two_ints", TopicQos.default())
-        .to_bus("/examples/add_two_ints", TopicQos.bus())
+        .from_ros("/examples/add_two_ints", RosQos.default())
+        .to_bus("/examples/add_two_ints", BusQos.stream())
         .mapper(AddTwoIntsServiceMapper())
         .timeout(5.0)
         .add()

@@ -2,13 +2,17 @@
 
 use crate::mapper::TypedTopicMapper;
 
-pub(crate) fn uint8_to_bus(msg: ros_env::std_msgs::msg::UInt8) -> robot_bus::std_msgs::msg::v1::UInt8 {
+pub(crate) fn uint8_to_bus(
+    msg: ros_env::std_msgs::msg::UInt8,
+) -> robot_bus::std_msgs::msg::v1::UInt8 {
     robot_bus::std_msgs::msg::v1::UInt8 {
         data: u32::from(msg.data),
     }
 }
 
-pub(crate) fn uint8_to_ros(bus: robot_bus::std_msgs::msg::v1::UInt8) -> ros_env::std_msgs::msg::UInt8 {
+pub(crate) fn uint8_to_ros(
+    bus: robot_bus::std_msgs::msg::v1::UInt8,
+) -> ros_env::std_msgs::msg::UInt8 {
     ros_env::std_msgs::msg::UInt8 {
         data: bus.data as u8,
     }

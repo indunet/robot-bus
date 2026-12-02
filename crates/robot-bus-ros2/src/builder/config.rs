@@ -1,5 +1,6 @@
 use std::any::Any;
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -7,25 +8,33 @@ use std::time::Duration;
 
 use rclrs::{Context as RosContext, CreateBasicExecutor, SpinOptions};
 
+use crate::drop_stats::RouteHealth;
+use crate::mapper::{ActionMapper, BusQos, Direction, RosQos, ServiceMapper, TopicMapper};
+use crate::observe::{self, ConsoleRoute};
 use robot_bus::console_topics;
 use robot_bus::discovery::DiscoverOpts;
 use robot_bus::errors::{BusError, Result};
-use crate::drop_stats::{DropStats, RouteHealth};
-use crate::mapper::{ActionMapper, Direction, ServiceMapper, TopicMapper};
-use crate::observe::{self, ConsoleRoute};
 use robot_bus::runtime::{MultiThreadedExecutor, Node, NodeOptions, QosProfile};
 
 use super::bridge::Ros2Bridge;
-use super::specs::{
-    ActionRouteSpec, LazyRos2ToBus, RouteSpec, ServiceRouteSpec, reject_bus_reliable,
-};
+use super::specs::{ActionRouteSpec, LazyRos2ToBus, RouteSpec, ServiceRouteSpec};
 use super::wire::{subscribe_demand, wire_action_route, wire_route, wire_service_route};
-use super::{IntoTopicMapper, TopicQos};
+
+/// Which ROS context the bridge runs in.
+pub enum RosContextPolicy {
+    /// The bridge creates its own context from the environment (default).
+    Owned,
+    /// Reuse a context the application already created (several nodes, one `rclrs`
+    /// context, one shutdown).
+    Shared(RosContext),
+}
 
 /// Fluent builder: `Ros2Bridge::new(...).from_ros(...).to_bus(...).mapper(...).add()`.
 pub struct Ros2BridgeBuilder {
     name: String,
     bus_options: NodeOptions,
+    discover: Option<DiscoverOpts>,
+    ros_context: RosContextPolicy,
     pub(crate) routes: Vec<RouteSpec>,
     pub(crate) services: Vec<ServiceRouteSpec>,
     pub(crate) actions: Vec<ActionRouteSpec>,
@@ -36,6 +45,8 @@ impl Ros2Bridge {
         Ros2BridgeBuilder {
             name: name.into(),
             bus_options: NodeOptions::tcp(),
+            discover: None,
+            ros_context: RosContextPolicy::Owned,
             routes: Vec::new(),
             services: Vec::new(),
             actions: Vec::new(),
@@ -46,48 +57,43 @@ impl Ros2Bridge {
 impl Ros2BridgeBuilder {
     pub fn bus_tcp(mut self, host: impl Into<String>) -> Self {
         self.bus_options = NodeOptions::tcp_at(host);
+        self.discover = None;
         self
     }
 
     pub fn bus_ipc(mut self) -> Self {
         self.bus_options = NodeOptions::ipc();
+        self.discover = None;
         self
     }
 
     pub fn bus_ipc_at(mut self, dir: impl AsRef<str>) -> Self {
         self.bus_options = NodeOptions::ipc_at(dir);
+        self.discover = None;
         self
     }
 
     /// Override bus [`NodeOptions`] (tests / custom binds). Prefer `bus_tcp` /
-    /// `bus_discover` for normal use.
+    /// `bus_discover` for normal use. The last transport call wins.
     pub fn bus_options(mut self, options: NodeOptions) -> Self {
         self.bus_options = options;
+        self.discover = None;
         self
     }
 
-    /// Discover a broker via HTTP API, then connect over TCP.
-    pub fn bus_discover(self, api_url: impl Into<String>) -> Result<Self> {
-        self.bus_discover_ex(api_url, None, None)
+    /// Choose the ROS context ([`RosContextPolicy::Owned`] by default).
+    pub fn ros_context(mut self, policy: RosContextPolicy) -> Self {
+        self.ros_context = policy;
+        self
     }
 
-    /// Discover with optional timeout (seconds) and broker id filter.
-    pub fn bus_discover_ex(
-        mut self,
-        api_url: impl Into<String>,
-        timeout_secs: Option<f64>,
-        broker_id: Option<String>,
-    ) -> Result<Self> {
-        let mut opts = DiscoverOpts {
-            api_url: api_url.into(),
-            ..Default::default()
-        };
-        if let Some(t) = timeout_secs {
-            opts.timeout = Duration::from_secs_f64(t);
-        }
-        opts.broker_id = broker_id;
-        self.bus_options = NodeOptions::tcp().discover(opts)?;
-        Ok(self)
+    /// Discover a broker via its HTTP API and connect over TCP.
+    ///
+    /// Discovery (a network call) runs in [`build`](Self::build), not here, so this
+    /// builder step cannot fail. Use [`DiscoverOpts`] for the timeout / broker id.
+    pub fn bus_discover(mut self, opts: DiscoverOpts) -> Self {
+        self.discover = Some(opts);
+        self
     }
 
     pub(crate) fn push_route(
@@ -98,15 +104,9 @@ impl Ros2BridgeBuilder {
         type_name: String,
         direction: Direction,
         lazy: bool,
-        ros_qos: TopicQos,
-        bus_qos: TopicQos,
-    ) -> Result<Self> {
-        reject_bus_reliable(bus_qos)?;
-        if lazy && direction != Direction::Ros2ToBus {
-            return Err(BusError::Protocol(
-                "ros2 bridge route: .lazy() is only valid for ROS2→bus".into(),
-            ));
-        }
+        ros_qos: RosQos,
+        bus_qos: BusQos,
+    ) -> Self {
         self.routes.push(RouteSpec {
             ros_topic,
             bus_topic,
@@ -117,7 +117,7 @@ impl Ros2BridgeBuilder {
             ros_qos,
             bus_qos,
         });
-        Ok(self)
+        self
     }
 
     pub(crate) fn push_service(
@@ -127,20 +127,21 @@ impl Ros2BridgeBuilder {
         mapper: Arc<dyn ServiceMapper>,
         direction: Direction,
         timeout: Duration,
-        ros_qos: TopicQos,
-        bus_qos: TopicQos,
-    ) -> Result<Self> {
-        reject_bus_reliable(bus_qos)?;
+        concurrency: usize,
+        ros_qos: RosQos,
+        bus_qos: BusQos,
+    ) -> Self {
         self.services.push(ServiceRouteSpec {
             ros_service,
             bus_service,
             mapper,
             direction,
             timeout,
+            concurrency: concurrency.max(1),
             ros_qos,
             bus_qos,
         });
-        Ok(self)
+        self
     }
 
     pub(crate) fn push_action(
@@ -150,76 +151,71 @@ impl Ros2BridgeBuilder {
         mapper: Arc<dyn ActionMapper>,
         direction: Direction,
         timeout: Duration,
-        ros_qos: TopicQos,
-        bus_qos: TopicQos,
-    ) -> Result<Self> {
-        reject_bus_reliable(bus_qos)?;
+        concurrency: usize,
+        ros_qos: RosQos,
+        bus_qos: BusQos,
+    ) -> Self {
         self.actions.push(ActionRouteSpec {
             ros_action,
             bus_action,
             mapper,
             direction,
             timeout,
+            concurrency: concurrency.max(1),
             ros_qos,
             bus_qos,
         });
-        Ok(self)
+        self
     }
 
-    /// Add a topic route with an explicit [`TopicMapper`].
-    pub fn add_route_mapper<M: IntoTopicMapper>(
-        self,
-        ros_topic: impl Into<String>,
-        bus_topic: impl Into<String>,
-        mapper: M,
-        direction: Direction,
-        ros_qos: TopicQos,
-        bus_qos: TopicQos,
-    ) -> Result<Self> {
-        let rust_name = std::any::type_name::<M>();
-        let mapper = mapper.into_topic_mapper();
-        let type_name = super::topic_mapper_label(&*mapper, rust_name);
-        self.push_route(
-            ros_topic.into(),
-            bus_topic.into(),
-            mapper,
-            type_name,
-            direction,
-            false,
-            ros_qos,
-            bus_qos,
-        )
-    }
-
+    /// Validate the configured routes and start the bridge.
+    ///
+    /// All configuration checks (empty bridge, duplicate or conflicting routes) happen
+    /// here rather than in `.add()`, so a bad route list is reported once, together.
     pub fn build(self) -> Result<Ros2Bridge> {
-        if self.routes.is_empty() && self.services.is_empty() && self.actions.is_empty() {
-            return Err(BusError::Protocol(
-                "Ros2Bridge requires at least one topic route, service, or action".into(),
-            ));
-        }
+        self.validate()?;
 
-        let context = RosContext::default_from_env().map_err(|e| {
-            BusError::Protocol(format!(
-                "rclrs Context::default_from_env failed ({e}); source ROS 2 first"
-            ))
-        })?;
+        let context = match &self.ros_context {
+            RosContextPolicy::Owned => RosContext::default_from_env().map_err(|e| {
+                BusError::Protocol(format!(
+                    "rclrs Context::default_from_env failed ({e}); source ROS 2 first"
+                ))
+            })?,
+            RosContextPolicy::Shared(context) => context.clone(),
+        };
         let mut ros_executor = context.create_basic_executor();
         let ros_node = ros_executor
             .create_node(self.name.as_str())
             .map_err(|e| BusError::Protocol(format!("rclrs create_node: {e}")))?;
 
-        let mut bus_node =
-            Node::with_options(format!("{}_bus", self.name), self.bus_options.clone());
-        let rpc_executor = MultiThreadedExecutor::new(4);
-        let mut rpc_node = rpc_executor
-            .create_node_with_options(format!("{}_rpc", self.name), self.bus_options)?;
+        let bus_options = match self.discover.clone() {
+            Some(opts) => NodeOptions::tcp().discover(opts)?,
+            None => self.bus_options.clone(),
+        };
+        let mut bus_node = Node::with_options(format!("{}_bus", self.name), bus_options.clone());
+        // Bus→ROS handlers run here, up to `concurrency` at a time per route.
+        let rpc_threads = self
+            .services
+            .iter()
+            .filter(|s| s.direction == Direction::BusToRos2)
+            .map(|s| s.concurrency)
+            .chain(
+                self.actions
+                    .iter()
+                    .filter(|a| a.direction == Direction::BusToRos2)
+                    .map(|a| a.concurrency),
+            )
+            .sum::<usize>()
+            .max(4);
+        let rpc_executor = MultiThreadedExecutor::new(rpc_threads);
+        let mut rpc_node =
+            rpc_executor.create_node_with_options(format!("{}_rpc", self.name), bus_options)?;
 
         let mut ros_subs = Vec::new();
         let mut bus_pubs = HashMap::new();
         let mut lazy_routes: HashMap<String, LazyRos2ToBus> = HashMap::new();
         let mut eager_bus_topics = HashSet::new();
         let mut ros_entities: Vec<Box<dyn Any + Send + Sync>> = Vec::new();
-        let drop_stats = Arc::new(DropStats::new());
         let mut console_routes: Vec<ConsoleRoute> = Vec::new();
 
         for route in &self.routes {
@@ -233,7 +229,6 @@ impl Ros2BridgeBuilder {
                 route,
                 &mut ros_subs,
                 &mut ros_entities,
-                Arc::clone(&drop_stats),
                 Arc::clone(&health),
             )?;
             console_routes.push(ConsoleRoute::topic(
@@ -340,7 +335,6 @@ impl Ros2BridgeBuilder {
             _ros_entities: ros_entities,
             ros_commands,
             _ros_spin: Some(ros_spin),
-            drop_stats,
             bridge_id,
             bridge_name,
             console_routes,
@@ -348,6 +342,7 @@ impl Ros2BridgeBuilder {
             events_pub,
             last_snapshot_at: None,
             event_seq: 0,
+            stop: Arc::new(AtomicBool::new(false)),
         })
     }
 }

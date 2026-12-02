@@ -15,12 +15,8 @@ pub(crate) fn pose_stamped_to_ros(
     bus: robot_bus::geometry_msgs::msg::v1::PoseStamped,
 ) -> ros_env::geometry_msgs::msg::PoseStamped {
     ros_env::geometry_msgs::msg::PoseStamped {
-        header: crate::mappers::std_msgs::header::header_to_ros(
-            bus.header.unwrap_or_default(),
-        ),
-        pose: crate::mappers::geometry_msgs::pose::pose_to_ros(
-            bus.pose.unwrap_or_default(),
-        ),
+        header: crate::mappers::std_msgs::header::header_to_ros(bus.header.unwrap_or_default()),
+        pose: crate::mappers::geometry_msgs::pose::pose_to_ros(bus.pose.unwrap_or_default()),
     }
 }
 

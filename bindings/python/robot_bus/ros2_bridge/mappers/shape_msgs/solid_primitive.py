@@ -31,6 +31,7 @@ def solid_primitive_to_ros(bus):
 
     out = RosMsg()
     out.type = bus.type
+    _convert.check_max_len("shape_msgs/SolidPrimitive.dimensions", len(bus.dimensions), 3)
     out.dimensions = list(bus.dimensions)
     out.polygon = polygon_to_ros(bus.polygon)
     return out

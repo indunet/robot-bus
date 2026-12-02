@@ -2,7 +2,9 @@
 
 use crate::mapper::TypedTopicMapper;
 
-pub(crate) fn goals_to_bus(msg: ros_env::nav_msgs::msg::Goals) -> robot_bus::nav_msgs::msg::v1::Goals {
+pub(crate) fn goals_to_bus(
+    msg: ros_env::nav_msgs::msg::Goals,
+) -> robot_bus::nav_msgs::msg::v1::Goals {
     robot_bus::nav_msgs::msg::v1::Goals {
         header: Some(crate::mappers::std_msgs::header::header_to_bus(msg.header)),
         goals: msg
@@ -13,11 +15,11 @@ pub(crate) fn goals_to_bus(msg: ros_env::nav_msgs::msg::Goals) -> robot_bus::nav
     }
 }
 
-pub(crate) fn goals_to_ros(bus: robot_bus::nav_msgs::msg::v1::Goals) -> ros_env::nav_msgs::msg::Goals {
+pub(crate) fn goals_to_ros(
+    bus: robot_bus::nav_msgs::msg::v1::Goals,
+) -> ros_env::nav_msgs::msg::Goals {
     ros_env::nav_msgs::msg::Goals {
-        header: crate::mappers::std_msgs::header::header_to_ros(
-            bus.header.unwrap_or_default(),
-        ),
+        header: crate::mappers::std_msgs::header::header_to_ros(bus.header.unwrap_or_default()),
         goals: bus
             .goals
             .into_iter()

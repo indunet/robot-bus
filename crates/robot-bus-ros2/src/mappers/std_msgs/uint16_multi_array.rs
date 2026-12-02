@@ -7,9 +7,7 @@ pub(crate) fn uint16_multi_array_to_bus(
 ) -> robot_bus::std_msgs::msg::v1::UInt16MultiArray {
     robot_bus::std_msgs::msg::v1::UInt16MultiArray {
         layout: Some(
-            crate::mappers::std_msgs::multi_array_layout::multi_array_layout_to_bus(
-                msg.layout,
-            ),
+            crate::mappers::std_msgs::multi_array_layout::multi_array_layout_to_bus(msg.layout),
         ),
         data: crate::mappers::convert::u32_seq(msg.data),
     }
@@ -19,10 +17,9 @@ pub(crate) fn uint16_multi_array_to_ros(
     bus: robot_bus::std_msgs::msg::v1::UInt16MultiArray,
 ) -> ros_env::std_msgs::msg::UInt16MultiArray {
     ros_env::std_msgs::msg::UInt16MultiArray {
-        layout:
-            crate::mappers::std_msgs::multi_array_layout::multi_array_layout_to_ros(
-                bus.layout.unwrap_or_default(),
-            ),
+        layout: crate::mappers::std_msgs::multi_array_layout::multi_array_layout_to_ros(
+            bus.layout.unwrap_or_default(),
+        ),
         data: crate::mappers::convert::FromU32Seq::from_u32_seq(bus.data),
     }
 }

@@ -11,22 +11,18 @@ pub(crate) fn image_marker_to_bus(
         id: msg.id.into(),
         r#type: msg.type_.into(),
         action: msg.action.into(),
-        position: Some(
-            crate::mappers::geometry_msgs::point::point_to_bus(msg.position),
-        ),
+        position: Some(crate::mappers::geometry_msgs::point::point_to_bus(
+            msg.position,
+        )),
         scale: msg.scale,
-        outline_color: Some(
-            crate::mappers::std_msgs::color_rgba::color_rgba_to_bus(msg.outline_color),
-        ),
+        outline_color: Some(crate::mappers::std_msgs::color_rgba::color_rgba_to_bus(
+            msg.outline_color,
+        )),
         filled: msg.filled.into(),
-        fill_color: Some(
-            crate::mappers::std_msgs::color_rgba::color_rgba_to_bus(msg.fill_color),
-        ),
-        lifetime: Some(
-            crate::mappers::builtin_interfaces::duration::duration_to_bus(
-                msg.lifetime,
-            ),
-        ),
+        fill_color: Some(crate::mappers::std_msgs::color_rgba::color_rgba_to_bus(
+            msg.fill_color,
+        )),
+        lifetime: Some(crate::mappers::builtin_interfaces::duration::duration_to_bus(msg.lifetime)),
         points: msg
             .points
             .into_iter()
@@ -44,9 +40,7 @@ pub(crate) fn image_marker_to_ros(
     bus: robot_bus::visualization_msgs::msg::v1::ImageMarker,
 ) -> ros_env::visualization_msgs::msg::ImageMarker {
     ros_env::visualization_msgs::msg::ImageMarker {
-        header: crate::mappers::std_msgs::header::header_to_ros(
-            bus.header.unwrap_or_default(),
-        ),
+        header: crate::mappers::std_msgs::header::header_to_ros(bus.header.unwrap_or_default()),
         ns: crate::mappers::convert::to_ros_string(bus.ns),
         id: bus.id as _,
         type_: bus.r#type as _,

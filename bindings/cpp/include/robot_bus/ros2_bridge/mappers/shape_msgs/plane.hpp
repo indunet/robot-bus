@@ -25,6 +25,7 @@ inline ::shape_msgs::msg::v1::Plane plane_to_bus(const ::shape_msgs::msg::Plane 
 
 inline ::shape_msgs::msg::Plane plane_to_ros(const ::shape_msgs::msg::v1::Plane &bus) {
   ::shape_msgs::msg::Plane out;
+  ::robot_bus::ros2_bridge_mappers::check_len("shape_msgs/Plane.coef", static_cast<std::size_t>(bus.coef().size()), 4);
   ::robot_bus::ros2_bridge_mappers::copy_seq(out.coef, bus.coef());
   return out;
 }

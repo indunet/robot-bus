@@ -6,12 +6,12 @@ pub(crate) fn accel_to_bus(
     msg: ros_env::geometry_msgs::msg::Accel,
 ) -> robot_bus::geometry_msgs::msg::v1::Accel {
     robot_bus::geometry_msgs::msg::v1::Accel {
-        linear: Some(
-            crate::mappers::geometry_msgs::vector3::vector3_to_bus(msg.linear),
-        ),
-        angular: Some(
-            crate::mappers::geometry_msgs::vector3::vector3_to_bus(msg.angular),
-        ),
+        linear: Some(crate::mappers::geometry_msgs::vector3::vector3_to_bus(
+            msg.linear,
+        )),
+        angular: Some(crate::mappers::geometry_msgs::vector3::vector3_to_bus(
+            msg.angular,
+        )),
     }
 }
 

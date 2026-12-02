@@ -37,6 +37,7 @@ inline ::sensor_msgs::msg::NavSatFix nav_sat_fix_to_ros(const ::sensor_msgs::msg
   out.latitude = bus.latitude();
   out.longitude = bus.longitude();
   out.altitude = bus.altitude();
+  ::robot_bus::ros2_bridge_mappers::check_len("sensor_msgs/NavSatFix.position_covariance", static_cast<std::size_t>(bus.position_covariance().size()), 9);
   ::robot_bus::ros2_bridge_mappers::copy_seq(out.position_covariance, bus.position_covariance());
   out.position_covariance_type = bus.position_covariance_type();
   return out;

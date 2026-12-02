@@ -11,7 +11,7 @@ use robot_bus::RobotBusBroker;
 use robot_bus::std_srvs::srv::v1::{Trigger, TriggerRequest, TriggerResponse};
 use robot_bus::{Node, NodeOptions};
 use robot_bus_ros2::vendor::std_srvs::srv as ros_srv;
-use robot_bus_ros2::{Ros2Bridge, TopicQos, TriggerServiceMapper};
+use robot_bus_ros2::{BusQos, Ros2Bridge, RosQos, TriggerServiceMapper};
 
 fn node_options_from_broker(broker: &RobotBusBroker) -> NodeOptions {
     NodeOptions {
@@ -49,12 +49,11 @@ fn trigger_ros2_to_bus_roundtrip() {
     let mut bridge = Ros2Bridge::new(format!("trigger_bridge_{}", std::process::id()))
         .bus_options(opts)
         .service()
-        .from_ros(&ros_svc, TopicQos::keep_last(10).reliable())
-        .to_bus(&bus_svc, TopicQos::keep_last(8).best_effort())
+        .from_ros(&ros_svc, RosQos::keep_last(10).reliable())
+        .to_bus(&bus_svc, BusQos::stream())
         .mapper(TriggerServiceMapper)
         .timeout(Duration::from_secs(3))
         .add()
-        .expect("add service")
         .build()
         .expect("build bridge");
 
@@ -121,12 +120,11 @@ fn trigger_ros2_to_bus_failure_replies_with_error_response() {
     let mut bridge = Ros2Bridge::new(format!("trigger_fail_bridge_{}", std::process::id()))
         .bus_options(opts)
         .service()
-        .from_ros(&ros_svc, TopicQos::keep_last(10).reliable())
-        .to_bus(&bus_svc, TopicQos::keep_last(8).best_effort())
+        .from_ros(&ros_svc, RosQos::keep_last(10).reliable())
+        .to_bus(&bus_svc, BusQos::stream())
         .mapper(TriggerServiceMapper)
         .timeout(Duration::from_secs(1))
         .add()
-        .expect("add service")
         .build()
         .expect("build bridge");
 
@@ -181,8 +179,26 @@ fn trigger_ros2_to_bus_failure_replies_with_error_response() {
 struct AddTwoIntsNoErrorResponse;
 
 #[cfg(feature = "demo")]
+#[derive(Clone, PartialEq, prost::Message)]
+struct NoErrReq {
+    #[prost(int64, tag = "1")]
+    a: i64,
+    #[prost(int64, tag = "2")]
+    b: i64,
+}
+
+#[cfg(feature = "demo")]
+#[derive(Clone, PartialEq, prost::Message)]
+struct NoErrResp {
+    #[prost(int64, tag = "1")]
+    sum: i64,
+}
+
+#[cfg(feature = "demo")]
 impl robot_bus_ros2::TypedServiceMapper for AddTwoIntsNoErrorResponse {
     type Ros = ros_env::example_interfaces::srv::AddTwoInts;
+    type BusReq = NoErrReq;
+    type BusResp = NoErrResp;
 
     fn type_name(&self) -> &str {
         "example_interfaces/srv/AddTwoInts"
@@ -190,31 +206,26 @@ impl robot_bus_ros2::TypedServiceMapper for AddTwoIntsNoErrorResponse {
     fn ros_req_to_bus(
         &self,
         req: &ros_env::example_interfaces::srv::AddTwoInts_Request,
-    ) -> robot_bus::Result<Vec<u8>> {
-        Ok([req.a.to_le_bytes(), req.b.to_le_bytes()].concat())
+    ) -> robot_bus::Result<NoErrReq> {
+        Ok(NoErrReq { a: req.a, b: req.b })
     }
     fn bus_req_to_ros(
         &self,
-        _payload: &[u8],
+        _req: &NoErrReq,
     ) -> robot_bus::Result<ros_env::example_interfaces::srv::AddTwoInts_Request> {
         unreachable!("bus -> ROS direction is not used")
     }
     fn ros_resp_to_bus(
         &self,
         resp: &ros_env::example_interfaces::srv::AddTwoInts_Response,
-    ) -> robot_bus::Result<Vec<u8>> {
-        Ok(resp.sum.to_le_bytes().to_vec())
+    ) -> robot_bus::Result<NoErrResp> {
+        Ok(NoErrResp { sum: resp.sum })
     }
     fn bus_resp_to_ros(
         &self,
-        payload: &[u8],
+        resp: &NoErrResp,
     ) -> robot_bus::Result<ros_env::example_interfaces::srv::AddTwoInts_Response> {
-        let bytes: [u8; 8] = payload
-            .try_into()
-            .map_err(|_| robot_bus::BusError::Protocol("bad AddTwoInts response".into()))?;
-        Ok(ros_env::example_interfaces::srv::AddTwoInts_Response {
-            sum: i64::from_le_bytes(bytes),
-        })
+        Ok(ros_env::example_interfaces::srv::AddTwoInts_Response { sum: resp.sum })
     }
 }
 
@@ -235,12 +246,11 @@ fn custom_service_failure_without_error_response_sends_no_reply() {
     let mut bridge = Ros2Bridge::new(format!("add_fail_bridge_{}", std::process::id()))
         .bus_options(opts)
         .service()
-        .from_ros(&ros_svc, TopicQos::keep_last(10).reliable())
-        .to_bus(&bus_svc, TopicQos::keep_last(8).best_effort())
+        .from_ros(&ros_svc, RosQos::keep_last(10).reliable())
+        .to_bus(&bus_svc, BusQos::stream())
         .mapper(AddTwoIntsNoErrorResponse)
         .timeout(Duration::from_secs(1))
         .add()
-        .expect("add service")
         .build()
         .expect("build bridge");
 
@@ -322,12 +332,11 @@ fn trigger_bus_to_ros2_roundtrip() {
     let mut bridge = Ros2Bridge::new(format!("trigger_b2r_bridge_{}", std::process::id()))
         .bus_options(opts.clone())
         .service()
-        .from_bus(&bus_svc, TopicQos::keep_last(8).best_effort())
-        .to_ros(&ros_svc, TopicQos::keep_last(10).reliable())
+        .from_bus(&bus_svc, BusQos::stream())
+        .to_ros(&ros_svc, RosQos::keep_last(10).reliable())
         .mapper(TriggerServiceMapper)
         .timeout(Duration::from_secs(5))
         .add()
-        .expect("add service")
         .build()
         .expect("build bridge");
 

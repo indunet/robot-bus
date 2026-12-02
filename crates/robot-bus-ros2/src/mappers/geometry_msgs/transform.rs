@@ -6,12 +6,10 @@ pub(crate) fn transform_to_bus(
     msg: ros_env::geometry_msgs::msg::Transform,
 ) -> robot_bus::geometry_msgs::msg::v1::Transform {
     robot_bus::geometry_msgs::msg::v1::Transform {
-        translation: Some(
-            crate::mappers::geometry_msgs::vector3::vector3_to_bus(msg.translation),
-        ),
-        rotation: Some(
-            crate::mappers::geometry_msgs::quaternion::quaternion_to_bus(msg.rotation),
-        ),
+        translation: Some(crate::mappers::geometry_msgs::vector3::vector3_to_bus(
+            msg.translation,
+        )),
+        rotation: Some(crate::mappers::geometry_msgs::quaternion::quaternion_to_bus(msg.rotation)),
     }
 }
 

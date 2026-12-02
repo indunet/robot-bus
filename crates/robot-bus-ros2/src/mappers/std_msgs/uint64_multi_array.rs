@@ -7,9 +7,7 @@ pub(crate) fn uint64_multi_array_to_bus(
 ) -> robot_bus::std_msgs::msg::v1::UInt64MultiArray {
     robot_bus::std_msgs::msg::v1::UInt64MultiArray {
         layout: Some(
-            crate::mappers::std_msgs::multi_array_layout::multi_array_layout_to_bus(
-                msg.layout,
-            ),
+            crate::mappers::std_msgs::multi_array_layout::multi_array_layout_to_bus(msg.layout),
         ),
         data: msg.data.into_iter().collect(),
     }
@@ -19,10 +17,9 @@ pub(crate) fn uint64_multi_array_to_ros(
     bus: robot_bus::std_msgs::msg::v1::UInt64MultiArray,
 ) -> ros_env::std_msgs::msg::UInt64MultiArray {
     ros_env::std_msgs::msg::UInt64MultiArray {
-        layout:
-            crate::mappers::std_msgs::multi_array_layout::multi_array_layout_to_ros(
-                bus.layout.unwrap_or_default(),
-            ),
+        layout: crate::mappers::std_msgs::multi_array_layout::multi_array_layout_to_ros(
+            bus.layout.unwrap_or_default(),
+        ),
         data: bus.data,
     }
 }

@@ -13,9 +13,9 @@ pub(crate) fn interactive_marker_feedback_to_bus(
         event_type: msg.event_type.into(),
         pose: Some(crate::mappers::geometry_msgs::pose::pose_to_bus(msg.pose)),
         menu_entry_id: msg.menu_entry_id.into(),
-        mouse_point: Some(
-            crate::mappers::geometry_msgs::point::point_to_bus(msg.mouse_point),
-        ),
+        mouse_point: Some(crate::mappers::geometry_msgs::point::point_to_bus(
+            msg.mouse_point,
+        )),
         mouse_point_valid: msg.mouse_point_valid,
     }
 }
@@ -24,16 +24,12 @@ pub(crate) fn interactive_marker_feedback_to_ros(
     bus: robot_bus::visualization_msgs::msg::v1::InteractiveMarkerFeedback,
 ) -> ros_env::visualization_msgs::msg::InteractiveMarkerFeedback {
     ros_env::visualization_msgs::msg::InteractiveMarkerFeedback {
-        header: crate::mappers::std_msgs::header::header_to_ros(
-            bus.header.unwrap_or_default(),
-        ),
+        header: crate::mappers::std_msgs::header::header_to_ros(bus.header.unwrap_or_default()),
         client_id: crate::mappers::convert::to_ros_string(bus.client_id),
         marker_name: crate::mappers::convert::to_ros_string(bus.marker_name),
         control_name: crate::mappers::convert::to_ros_string(bus.control_name),
         event_type: bus.event_type as _,
-        pose: crate::mappers::geometry_msgs::pose::pose_to_ros(
-            bus.pose.unwrap_or_default(),
-        ),
+        pose: crate::mappers::geometry_msgs::pose::pose_to_ros(bus.pose.unwrap_or_default()),
         menu_entry_id: bus.menu_entry_id as _,
         mouse_point: crate::mappers::geometry_msgs::point::point_to_ros(
             bus.mouse_point.unwrap_or_default(),

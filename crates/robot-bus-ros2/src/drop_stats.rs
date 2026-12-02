@@ -1,11 +1,11 @@
-//! Per-bridge drop counters and per-route health (console snapshots / idle).
+//! Per-route health counters (console snapshots / idle) and the derived bridge-wide drops.
 
 use robot_bus::errors::BusError;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Point-in-time copy of [`DropStats`].
+/// Bridge-wide topic drops (convert / decode / publish), derived from [`RouteHealth`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DropStatsSnapshot {
     pub convert_fail: u64,
@@ -13,37 +13,15 @@ pub struct DropStatsSnapshot {
     pub publish_fail: u64,
 }
 
-/// Atomic drop counters shared with ROS and bus callbacks.
-#[derive(Debug, Default)]
-pub struct DropStats {
-    convert_fail: AtomicU64,
-    decode_fail: AtomicU64,
-    publish_fail: AtomicU64,
-}
-
-impl DropStats {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn snapshot(&self) -> DropStatsSnapshot {
-        DropStatsSnapshot {
-            convert_fail: self.convert_fail.load(Ordering::Relaxed),
-            decode_fail: self.decode_fail.load(Ordering::Relaxed),
-            publish_fail: self.publish_fail.load(Ordering::Relaxed),
-        }
-    }
-
-    pub fn record_convert_fail(&self) {
-        self.convert_fail.fetch_add(1, Ordering::Relaxed);
-    }
-
-    pub fn record_decode_fail(&self) {
-        self.decode_fail.fetch_add(1, Ordering::Relaxed);
-    }
-
-    pub fn record_publish_fail(&self) {
-        self.publish_fail.fetch_add(1, Ordering::Relaxed);
+impl DropStatsSnapshot {
+    /// Sum of the topic drop counters of several routes (the bridge-wide totals are
+    /// derived from per-route health, there is no second set of counters to keep in sync).
+    pub fn sum<'a>(routes: impl IntoIterator<Item = &'a RouteHealth>) -> Self {
+        routes.into_iter().fold(Self::default(), |acc, r| Self {
+            convert_fail: acc.convert_fail + r.convert_fail(),
+            decode_fail: acc.decode_fail + r.decode_fail(),
+            publish_fail: acc.publish_fail + r.publish_fail(),
+        })
     }
 }
 
@@ -266,17 +244,26 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_starts_zero_and_counts() {
-        let stats = DropStats::new();
-        assert_eq!(stats.snapshot(), DropStatsSnapshot::default());
-        stats.record_convert_fail();
-        stats.record_decode_fail();
-        stats.record_publish_fail();
-        stats.record_publish_fail();
-        let snap = stats.snapshot();
-        assert_eq!(snap.convert_fail, 1);
-        assert_eq!(snap.decode_fail, 1);
-        assert_eq!(snap.publish_fail, 2);
+    fn snapshot_sums_drops_across_routes() {
+        let first = RouteHealth::new();
+        let second = RouteHealth::new();
+        assert_eq!(DropStatsSnapshot::sum([]), DropStatsSnapshot::default());
+        assert_eq!(
+            DropStatsSnapshot::sum([&first, &second]),
+            DropStatsSnapshot::default()
+        );
+        first.record_convert_fail();
+        first.record_publish_fail();
+        second.record_decode_fail();
+        second.record_publish_fail();
+        assert_eq!(
+            DropStatsSnapshot::sum([&first, &second]),
+            DropStatsSnapshot {
+                convert_fail: 1,
+                decode_fail: 1,
+                publish_fail: 2,
+            }
+        );
     }
 
     #[test]

@@ -62,6 +62,10 @@ build-full: gen-rust console
 gen-topic-mappers:
 	python3 scripts/generate_topic_mappers.py
 
+# ROS2 bridge constants shared by Rust / Python / C++ (source: tests/ros2_bridge_conformance/constants.yaml)
+gen-ros2-constants:
+	python3 scripts/generate_ros2_constants.py
+
 # All language stubs (protoc 35.1)
 gen-all: gen-rust proto gen-typescript gen-cpp gen-java gen-android
 
@@ -211,6 +215,17 @@ test-python: proto
 	PYTHONPATH=bindings/python python3 bindings/python/tests/test_ros2_bridge_rpc_wait.py
 	PYTHONPATH=bindings/python python3 bindings/python/tests/test_ros2_bridge_image_mapper.py
 	PYTHONPATH=bindings/python python3 bindings/python/tests/test_ros2_bridge_topic_mappers.py
+
+# Cross-language ROS2 bridge conformance (tests/ros2_bridge_conformance). Rust-without-ROS,
+# Python and C++ runners need neither ROS nor a broker. The Rust route-validation runner lives
+# in robot-bus-ros2 and runs with `cargo test -p robot-bus-ros2 --lib conformance` once ROS is sourced.
+test-ros2-conformance:
+	python3 scripts/generate_ros2_constants.py --check
+	PYTHONPATH=bindings/python python3 -m pytest bindings/python/tests/test_ros2_bridge_conformance.py -q
+	cargo test -p robot-bus --no-default-features --test ros2_conformance
+	python3 scripts/export_ros2_conformance.py target/ros2_conformance
+	${CXX:-c++} -std=c++17 -Ibindings/cpp/include bindings/cpp/tests/ros2_bridge_conformance.cpp -o target/ros2_conformance/cpp_runner
+	./target/ros2_conformance/cpp_runner target/ros2_conformance
 
 # Native Python integration (requires `just python-dev`; fails if extension missing)
 test-python-native:

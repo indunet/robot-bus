@@ -34,15 +34,15 @@ except ImportError:  # pragma: no cover - CI uses pytest
 
 
 def _qos_ros():
-    from robot_bus.ros2_bridge import TopicQos
+    from robot_bus.ros2_bridge import RosQos
 
-    return TopicQos.keep_last(10).reliable()
+    return RosQos.keep_last(10).reliable()
 
 
 def _qos_bus():
-    from robot_bus.ros2_bridge import TopicQos
+    from robot_bus.ros2_bridge import BusQos
 
-    return TopicQos.keep_last(8).best_effort()
+    return BusQos.stream()
 
 
 class Dummy:
@@ -57,32 +57,34 @@ class Dummy:
 
 
 def test_topic_qos_presets():
-    from robot_bus.ros2_bridge import TopicQos
+    from robot_bus.ros2_bridge import RosQos
 
-    assert TopicQos.sensor_data() == TopicQos.keep_last(5).best_effort()
-    assert TopicQos.default() == TopicQos.keep_last(10).reliable()
-    assert TopicQos.latched() == TopicQos.keep_last(1).reliable().transient_local()
-    assert TopicQos.bus() == TopicQos.keep_last(8).best_effort()
-    assert TopicQos.sensor_data().is_best_effort is True
-    assert TopicQos.default().is_reliable is True
-    assert TopicQos.latched().is_transient_local is True
-    assert TopicQos.bus().is_best_effort is True
-    assert TopicQos.bus().depth == 8
-    assert TopicQos.default().console_label() == "keep_last(10).reliable"
-    assert TopicQos.latched().console_label() == "keep_last(1).reliable.transient_local"
+    assert RosQos.sensor_data() == RosQos.keep_last(5).best_effort()
+    assert RosQos.default() == RosQos.keep_last(10).reliable()
+    assert RosQos.latched() == RosQos.keep_last(1).reliable().transient_local()
+    from robot_bus.ros2_bridge import BusQos
+
+    assert BusQos.stream() == BusQos.depth(8)
+    assert BusQos.depth(0).hwm == 1
+    assert BusQos.stream().console_label() == "keep_last(8).best_effort"
+    assert RosQos.sensor_data().is_best_effort is True
+    assert RosQos.default().is_reliable is True
+    assert RosQos.latched().is_transient_local is True
+    assert RosQos.default().console_label() == "keep_last(10).reliable"
+    assert RosQos.latched().console_label() == "keep_last(1).reliable.transient_local"
 
 
 def test_topic_qos_requires_reliability():
-    from robot_bus.ros2_bridge import TopicQos
+    from robot_bus.ros2_bridge import RosQos
 
-    q = TopicQos.keep_last(10).reliable()
+    q = RosQos.keep_last(10).reliable()
     assert q.depth == 10
     assert q.is_reliable is True
     assert q.is_volatile is True
     assert q.is_transient_local is False
-    be = TopicQos.keep_last(5).best_effort()
+    be = RosQos.keep_last(5).best_effort()
     assert be.is_best_effort is True
-    latched = TopicQos.keep_last(1).reliable().transient_local()
+    latched = RosQos.keep_last(1).reliable().transient_local()
     assert latched.is_transient_local is True
     assert latched.is_volatile is False
     assert latched.is_reliable is True
@@ -90,10 +92,10 @@ def test_topic_qos_requires_reliability():
 
 
 def test_incomplete_topic_qos_rejected():
-    from robot_bus.ros2_bridge import Ros2Bridge, TopicQos
+    from robot_bus.ros2_bridge import Ros2Bridge, RosQos
 
-    with pytest.raises(TypeError, match="TopicQos"):
-        Ros2Bridge.new("t").from_ros("/a", TopicQos.keep_last(10))
+    with pytest.raises(TypeError, match="RosQos"):
+        Ros2Bridge.new("t").from_ros("/a", RosQos.keep_last(10))
 
 
 def test_builder_accepts_concrete_mappers_without_build():
@@ -172,15 +174,16 @@ def test_lazy_rejects_attach_only_mapper():
         def attach(self, ctx) -> None:
             raise AssertionError("should not attach during add()")
 
+    b = (
+        Ros2Bridge.new("t")
+        .from_ros("/a", _qos_ros())
+        .to_bus("/a", _qos_bus())
+        .mapper(AttachOnly())
+        .lazy()
+        .add()
+    )
     with pytest.raises(ValueError, match="lazy"):
-        (
-            Ros2Bridge.new("t")
-            .from_ros("/a", _qos_ros())
-            .to_bus("/a", _qos_bus())
-            .mapper(AttachOnly())
-            .lazy()
-            .add()
-        )
+        b.build()
 
 
 def test_lazy_and_eager_routes_independent():
@@ -203,15 +206,15 @@ def test_lazy_and_eager_routes_independent():
 
 
 def test_qos_stored_per_endpoint():
-    from robot_bus.ros2_bridge import Ros2Bridge, TopicQos
+    from robot_bus.ros2_bridge import BusQos, Ros2Bridge, RosQos
 
-    ros = TopicQos.keep_last(20).best_effort()
-    bus = TopicQos.keep_last(4).best_effort()
+    ros = RosQos.keep_last(20).best_effort()
+    bus = BusQos.depth(4)
     b = Ros2Bridge.new("t").from_ros("/a", ros).to_bus("/a", bus).mapper(Dummy()).add()
     assert b._routes[0]["ros_qos"] == ros
     assert b._routes[0]["bus_qos"] == bus
 
-    latched = TopicQos.keep_last(1).reliable().transient_local()
+    latched = RosQos.keep_last(1).reliable().transient_local()
     b2 = (
         Ros2Bridge.new("t")
         .from_ros("/tf_static", latched)
@@ -222,7 +225,7 @@ def test_qos_stored_per_endpoint():
     assert b2._routes[0]["ros_qos"] == latched
     assert b2._routes[0]["ros_qos"].is_transient_local is True
 
-    latched = TopicQos.keep_last(1).reliable().transient_local()
+    latched = RosQos.keep_last(1).reliable().transient_local()
     b2 = (
         Ros2Bridge.new("t")
         .from_ros("/tf_static", latched)
@@ -234,17 +237,36 @@ def test_qos_stored_per_endpoint():
     assert b2._routes[0]["ros_qos"].is_transient_local is True
 
 
-def test_bus_reliable_rejected():
-    from robot_bus.ros2_bridge import Ros2Bridge, TopicQos
+def test_bus_endpoint_requires_bus_qos():
+    from robot_bus.ros2_bridge import Ros2Bridge, RosQos
 
-    with pytest.raises(ValueError, match="best_effort"):
-        (
-            Ros2Bridge.new("t")
-            .from_ros("/a", _qos_ros())
-            .to_bus("/a", TopicQos.keep_last(8).reliable())
-            .mapper(Dummy())
-            .add()
-        )
+    with pytest.raises(TypeError, match="BusQos"):
+        Ros2Bridge.new("t").from_ros("/a", _qos_ros()).to_bus("/a", RosQos.default())
+
+
+def test_build_rejects_invalid_topic_routes():
+    from robot_bus.ros2_bridge import Ros2Bridge
+
+    def add(b, ros, bus, to_bus=True):
+        t = b.topic()
+        if to_bus:
+            return t.from_ros(ros, _qos_ros()).to_bus(bus, _qos_bus()).mapper(Dummy()).add()
+        return t.from_bus(bus, _qos_bus()).to_ros(ros, _qos_ros()).mapper(Dummy()).add()
+
+    with pytest.raises(ValueError, match="at least one"):
+        Ros2Bridge.new("t").build()
+
+    dup = add(add(Ros2Bridge.new("t"), "/a", "/a"), "/a", "/a")
+    assert any("twice" in p for p in dup.problems())
+
+    loop = add(add(Ros2Bridge.new("t"), "/a", "/a"), "/b", "/a", to_bus=False)
+    assert any("feedback loop" in p for p in loop.problems())
+
+    fan_in = add(add(Ros2Bridge.new("t"), "/a", "/x"), "/b", "/x")
+    assert any("fed by two ROS topics" in p for p in fan_in.problems())
+
+    ok = add(add(Ros2Bridge.new("t"), "/a", "/a"), "/b", "/b")
+    assert ok.problems() == []
 
 
 def test_service_from_bus_to_ros():
@@ -290,17 +312,17 @@ def test_action_stores_ros_qos():
 
 
 def test_service_qos_required_on_ros_endpoint():
-    from robot_bus.ros2_bridge import Ros2Bridge, TopicQos
+    from robot_bus.ros2_bridge import Ros2Bridge, RosQos
 
     class DummyService:
         def type_name(self) -> str:
             return "test/srv/Dummy"
 
-    with pytest.raises(TypeError, match="TopicQos"):
+    with pytest.raises(TypeError, match="RosQos"):
         (
             Ros2Bridge.new("t")
             .service()
-            .from_ros("/a", TopicQos.keep_last(10))
+            .from_ros("/a", RosQos.keep_last(10))
             .to_bus("/a", _qos_bus())
             .mapper(DummyService())
             .add()
@@ -308,72 +330,63 @@ def test_service_qos_required_on_ros_endpoint():
 
 
 def test_service_qos_required_on_bus_endpoint():
-    from robot_bus.ros2_bridge import Ros2Bridge, TopicQos
+    from robot_bus.ros2_bridge import Ros2Bridge, RosQos
 
     class DummyService:
         def type_name(self) -> str:
             return "test/srv/Dummy"
 
-    with pytest.raises(TypeError, match="TopicQos"):
+    with pytest.raises(TypeError, match="BusQos"):
         (
             Ros2Bridge.new("t")
             .service()
             .from_ros("/a", _qos_ros())
-            .to_bus("/a", TopicQos.keep_last(8))
-            .mapper(DummyService())
-            .add()
-        )
-
-    with pytest.raises(ValueError, match="best_effort"):
-        (
-            Ros2Bridge.new("t")
-            .service()
-            .from_ros("/a", _qos_ros())
-            .to_bus("/a", TopicQos.keep_last(8).reliable())
+            .to_bus("/a", RosQos.default())
             .mapper(DummyService())
             .add()
         )
 
 
-def test_drop_stats_helper_counts_convert_decode_publish():
+def test_drop_stats_are_summed_from_route_health():
     from google.protobuf.message import DecodeError
 
     from robot_bus.ros2_bridge.builder.drop_stats import (
-        DropStats,
+        RouteHealth,
         forward_bus_to_ros,
         forward_ros_to_bus,
+        sum_drops,
     )
 
-    stats = DropStats()
-    assert stats.snapshot() == {"convert_fail": 0, "decode_fail": 0, "publish_fail": 0}
+    health = RouteHealth()
+    other = RouteHealth()
+    assert sum_drops([health, other]) == {"convert_fail": 0, "decode_fail": 0, "publish_fail": 0}
 
     published: list[bytes] = []
 
     def boom_convert(_msg) -> bytes:
         raise ValueError("bad ros")
 
-    forward_ros_to_bus(stats, "/cam", boom_convert, published.append, object())
-    assert stats.snapshot()["convert_fail"] == 1
+    forward_ros_to_bus("/cam", boom_convert, published.append, object(), health)
+    assert sum_drops([health, other])["convert_fail"] == 1
     assert published == []
 
     def boom_publish(_payload: bytes) -> None:
         raise RuntimeError("bus down")
 
-    forward_ros_to_bus(stats, "/cam", lambda _m: b"ok", boom_publish, object())
-    assert stats.snapshot()["publish_fail"] == 1
+    forward_ros_to_bus("/cam", lambda _m: b"ok", boom_publish, object(), other)
+    assert sum_drops([health, other])["publish_fail"] == 1
 
     def boom_decode(_payload: bytes):
         raise DecodeError("truncated")
 
-    forward_bus_to_ros(stats, "/cam", boom_decode, lambda _m: None, b"xx")
-    assert stats.snapshot()["decode_fail"] == 1
+    forward_bus_to_ros("/cam", boom_decode, lambda _m: None, b"xx", other)
+    assert sum_drops([health, other]) == {"convert_fail": 1, "decode_fail": 1, "publish_fail": 1}
 
     def boom_bus_convert(_payload: bytes):
         raise TypeError("mapper")
 
-    forward_bus_to_ros(stats, "/cam", boom_bus_convert, lambda _m: None, b"xx")
-    snap = stats.snapshot()
-    assert snap == {"convert_fail": 2, "decode_fail": 1, "publish_fail": 1}
+    forward_bus_to_ros("/cam", boom_bus_convert, lambda _m: None, b"xx", other)
+    assert sum_drops([health, other]) == {"convert_fail": 2, "decode_fail": 1, "publish_fail": 1}
 
 
 def test_route_health_idle_and_warn_rate_limit():
@@ -394,19 +407,16 @@ def test_route_health_idle_and_warn_rate_limit():
 
 def test_forward_with_health_counts_route_and_bridge():
     from robot_bus.ros2_bridge.builder.drop_stats import (
-        DropStats,
         RouteHealth,
         forward_ros_to_bus,
     )
 
-    stats = DropStats()
     health = RouteHealth()
 
     def boom(_msg) -> bytes:
         raise ValueError("bad ros")
 
-    forward_ros_to_bus(stats, "/cam", boom, lambda _p: None, object(), health)
-    assert stats.snapshot()["convert_fail"] == 1
+    forward_ros_to_bus("/cam", boom, lambda _p: None, object(), health)
     assert health.convert_fail == 1
     assert health.rx == 1
     assert health.tx == 0
@@ -708,12 +718,13 @@ if __name__ == "__main__":
     test_lazy_rejects_attach_only_mapper()
     test_lazy_and_eager_routes_independent()
     test_qos_stored_per_endpoint()
-    test_bus_reliable_rejected()
+    test_bus_endpoint_requires_bus_qos()
+    test_build_rejects_invalid_topic_routes()
     test_service_from_bus_to_ros()
     test_service_qos_required_on_ros_endpoint()
     test_service_qos_required_on_bus_endpoint()
     test_action_stores_ros_qos()
-    test_drop_stats_helper_counts_convert_decode_publish()
+    test_drop_stats_are_summed_from_route_health()
     test_route_health_idle_and_warn_rate_limit()
     test_forward_with_health_counts_route_and_bridge()
     test_bridge_snapshot_proto_roundtrip()

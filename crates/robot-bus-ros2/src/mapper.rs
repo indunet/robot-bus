@@ -8,20 +8,18 @@
 //! Route mounting is always via concrete mapper objects (`.mapper(...)`).
 
 use std::any::Any;
-use std::collections::HashMap;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use prost::Message as ProstMessage;
 use rclrs::IntoPrimitiveOptions;
 use rosidl_runtime_rs::{Action as ActionIdl, Message as RosMessage, Service as ServiceIdl};
 
+use crate::drop_stats::RouteHealth;
 use robot_bus::errors::{BusError, Result as BusResult};
-use crate::drop_stats::{DropStats, RouteHealth};
 use robot_bus::runtime::{Node, TopicPublisherRaw};
 
 use super::mappers::BUILTIN_MAPPER_LIST;
-use super::typed_rpc;
 use super::typed_wire::{
     attach_typed_bus_to_ros, create_typed_ros2_to_bus_sub, wire_typed_action, wire_typed_service,
 };
@@ -29,7 +27,7 @@ use super::typed_wire::{
 type Result<T> = std::result::Result<T, BusError>;
 
 /// Topic / service / action bridge direction.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Direction {
     Ros2ToBus,
     BusToRos2,
@@ -44,67 +42,65 @@ impl Direction {
     }
 }
 
-/// Reliability for [`TopicQos`]. Must be chosen explicitly (no default).
+/// Reliability for [`RosQos`]. Must be chosen explicitly (no default).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TopicReliability {
+pub enum RosReliability {
     Reliable,
     BestEffort,
 }
 
-/// Durability for [`TopicQos`]. Defaults to [`Volatile`](TopicDurability::Volatile);
-/// call [`.transient_local()`](TopicQos::transient_local) for latched ROS topics
+/// Durability for [`RosQos`]. Defaults to [`Volatile`](RosDurability::Volatile);
+/// call [`.transient_local()`](RosQos::transient_local) for latched ROS topics
 /// (`/tf_static`, maps, …).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TopicDurability {
+pub enum RosDurability {
     Volatile,
     TransientLocal,
 }
 
-/// Intermediate after [`TopicQos::keep_last`]; call [`.reliable()`](TopicQosKeepLast::reliable)
-/// or [`.best_effort()`](TopicQosKeepLast::best_effort) to finish.
+/// Intermediate after [`RosQos::keep_last`]; call [`.reliable()`](RosQosKeepLast::reliable)
+/// or [`.best_effort()`](RosQosKeepLast::best_effort) to finish.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TopicQosKeepLast {
-    depth: i32,
+pub struct RosQosKeepLast {
+    depth: u32,
 }
 
-impl TopicQosKeepLast {
-    pub fn reliable(self) -> TopicQos {
-        TopicQos {
+impl RosQosKeepLast {
+    pub fn reliable(self) -> RosQos {
+        RosQos {
             depth: self.depth,
-            reliability: TopicReliability::Reliable,
-            durability: TopicDurability::Volatile,
+            reliability: RosReliability::Reliable,
+            durability: RosDurability::Volatile,
         }
     }
 
-    pub fn best_effort(self) -> TopicQos {
-        TopicQos {
+    pub fn best_effort(self) -> RosQos {
+        RosQos {
             depth: self.depth,
-            reliability: TopicReliability::BestEffort,
-            durability: TopicDurability::Volatile,
+            reliability: RosReliability::BestEffort,
+            durability: RosDurability::Volatile,
         }
     }
 }
 
-/// Bridge QoS: KeepLast depth plus reliability and optional ROS durability.
+/// QoS of a **ROS** endpoint: KeepLast depth, reliability and durability.
 ///
-/// Same type on **ROS** and **bus** endpoints for topics, services, and actions.
-/// ROS honors depth + reliability + durability. Bus uses depth as ZMQ HWM
-/// (PUB/SUB or DEALER) and must be [`.best_effort()`](TopicQosKeepLast::best_effort)
-/// (no DDS reliability); durability is ignored on bus.
+/// Bus endpoints use [`BusQos`] instead: the bus has no DDS reliability or durability,
+/// so those knobs do not exist there and cannot be set by mistake.
 ///
 /// Usual routes use named presets ([`sensor_data`](Self::sensor_data),
-/// [`default`](Self::default), [`latched`](Self::latched), [`bus`](Self::bus)).
+/// [`default`](Self::default), [`latched`](Self::latched)).
 /// Custom depth still uses [`keep_last`](Self::keep_last).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TopicQos {
-    depth: i32,
-    reliability: TopicReliability,
-    durability: TopicDurability,
+pub struct RosQos {
+    depth: u32,
+    reliability: RosReliability,
+    durability: RosDurability,
 }
 
-impl TopicQos {
-    pub fn keep_last(depth: i32) -> TopicQosKeepLast {
-        TopicQosKeepLast { depth }
+impl RosQos {
+    pub fn keep_last(depth: u32) -> RosQosKeepLast {
+        RosQosKeepLast { depth }
     }
 
     /// ROS `SensorDataQoS`: KeepLast 5, best effort, volatile.
@@ -126,37 +122,32 @@ impl TopicQos {
         Self::keep_last(1).reliable().transient_local()
     }
 
-    /// Typical bus endpoint: KeepLast [`robot_bus::HighWaterMark::STREAM`] (8), best effort.
-    pub fn bus() -> Self {
-        Self::keep_last(robot_bus::HighWaterMark::STREAM.snd).best_effort()
-    }
-
-    pub fn depth(self) -> i32 {
+    pub fn depth(self) -> u32 {
         self.depth
     }
 
-    pub fn reliability(self) -> TopicReliability {
+    pub fn reliability(self) -> RosReliability {
         self.reliability
     }
 
-    pub fn durability(self) -> TopicDurability {
+    pub fn durability(self) -> RosDurability {
         self.durability
     }
 
     pub fn is_reliable(self) -> bool {
-        matches!(self.reliability, TopicReliability::Reliable)
+        matches!(self.reliability, RosReliability::Reliable)
     }
 
     pub fn is_best_effort(self) -> bool {
-        matches!(self.reliability, TopicReliability::BestEffort)
+        matches!(self.reliability, RosReliability::BestEffort)
     }
 
     pub fn is_transient_local(self) -> bool {
-        matches!(self.durability, TopicDurability::TransientLocal)
+        matches!(self.durability, RosDurability::TransientLocal)
     }
 
     pub fn is_volatile(self) -> bool {
-        matches!(self.durability, TopicDurability::Volatile)
+        matches!(self.durability, RosDurability::Volatile)
     }
 
     /// Compact QoS for startup logs and console snapshots.
@@ -177,7 +168,7 @@ impl TopicQos {
     /// from latched publishers, and to match subscribers that request it.
     pub fn transient_local(self) -> Self {
         Self {
-            durability: TopicDurability::TransientLocal,
+            durability: RosDurability::TransientLocal,
             ..self
         }
     }
@@ -185,16 +176,81 @@ impl TopicQos {
     /// ROS `VOLATILE` (default). New subscribers only see subsequent samples.
     pub fn volatile(self) -> Self {
         Self {
-            durability: TopicDurability::Volatile,
+            durability: RosDurability::Volatile,
             ..self
         }
     }
 }
 
-pub(crate) fn ros_topic_options(topic: &str, qos: TopicQos) -> rclrs::PrimitiveOptions<'_> {
-    let mut opts = topic
-        .into_primitive_options()
-        .keep_last(qos.depth().max(0) as u32);
+/// QoS of a **bus** endpoint: only the KeepLast depth (used as the ZMQ high-water mark).
+///
+/// Unlike [`RosQos`] there is no reliability or durability to choose, so a bus endpoint
+/// cannot be configured with something the transport does not provide.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BusQos {
+    depth: std::num::NonZeroU32,
+}
+
+impl BusQos {
+    /// Typical streaming endpoint: depth [`robot_bus::HighWaterMark::STREAM`] (8).
+    pub fn stream() -> Self {
+        Self::depth(robot_bus::HighWaterMark::STREAM.snd.max(1) as u32)
+    }
+
+    /// KeepLast `n` (clamped to at least 1).
+    pub fn depth(n: u32) -> Self {
+        Self {
+            depth: std::num::NonZeroU32::new(n).unwrap_or(std::num::NonZeroU32::MIN),
+        }
+    }
+
+    /// Depth as the high-water mark handed to `robot_bus::runtime::QosProfile::keep_last`.
+    pub fn hwm(self) -> i32 {
+        i32::try_from(self.depth.get()).unwrap_or(i32::MAX)
+    }
+
+    /// Compact label for startup logs and console snapshots. Matches the label other
+    /// language bindings print for bus endpoints.
+    pub fn console_label(self) -> String {
+        format!("keep_last({}).best_effort", self.depth)
+    }
+}
+
+fn apply_ros_qos(profile: rclrs::QoSProfile, qos: RosQos) -> rclrs::QoSProfile {
+    let p = profile.keep_last(qos.depth());
+    let p = if qos.is_best_effort() {
+        p.best_effort()
+    } else {
+        p.reliable()
+    };
+    if qos.is_transient_local() {
+        p.transient_local()
+    } else {
+        p.volatile()
+    }
+}
+
+/// Which ROS default a bridged entity starts from before [`RosQos`] is applied.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum RosProfileBase {
+    /// Service request/response endpoints.
+    Services,
+    /// Action feedback / status topics.
+    Topics,
+}
+
+pub(crate) fn ros_qos_profile(base: RosProfileBase, qos: RosQos) -> rclrs::QoSProfile {
+    apply_ros_qos(
+        match base {
+            RosProfileBase::Services => rclrs::QoSProfile::services_default(),
+            RosProfileBase::Topics => rclrs::QoSProfile::topics_default(),
+        },
+        qos,
+    )
+}
+
+pub(crate) fn ros_topic_options(topic: &str, qos: RosQos) -> rclrs::PrimitiveOptions<'_> {
+    let mut opts = topic.into_primitive_options().keep_last(qos.depth());
     if qos.is_best_effort() {
         opts = opts.best_effort();
     } else {
@@ -208,46 +264,15 @@ pub(crate) fn ros_topic_options(topic: &str, qos: TopicQos) -> rclrs::PrimitiveO
     opts
 }
 
-pub(crate) fn ros_service_qos_profile(qos: TopicQos) -> rclrs::QoSProfile {
-    let mut p = rclrs::QoSProfile::services_default().keep_last(qos.depth().max(0) as u32);
-    if qos.is_best_effort() {
-        p = p.best_effort();
-    } else {
-        p = p.reliable();
-    }
-    if qos.is_transient_local() {
-        p = p.transient_local();
-    } else {
-        p = p.volatile();
-    }
-    p
-}
-
-pub(crate) fn ros_action_feedback_qos_profile(qos: TopicQos) -> rclrs::QoSProfile {
-    let mut p = rclrs::QoSProfile::topics_default().keep_last(qos.depth().max(0) as u32);
-    if qos.is_best_effort() {
-        p = p.best_effort();
-    } else {
-        p = p.reliable();
-    }
-    if qos.is_transient_local() {
-        p = p.transient_local();
-    } else {
-        p = p.volatile();
-    }
-    p
-}
-
 /// Context passed to [`TopicMapper::attach_bus_to_ros`].
 pub struct TopicWireContext<'a> {
     pub ros_node: &'a rclrs::Node,
     pub bus_node: &'a mut Node,
     pub ros_topic: &'a str,
     pub bus_topic: &'a str,
-    pub ros_qos: TopicQos,
-    pub bus_qos: TopicQos,
+    pub ros_qos: RosQos,
+    pub bus_qos: BusQos,
     pub ros_entities: &'a mut Vec<Box<dyn Any + Send + Sync>>,
-    pub drop_stats: Arc<DropStats>,
     pub route_health: Arc<RouteHealth>,
 }
 
@@ -275,8 +300,7 @@ pub trait TopicMapper: Send + Sync {
         ros_node: &rclrs::Node,
         bus_pub: TopicPublisherRaw,
         ros_topic: &str,
-        qos: TopicQos,
-        drop_stats: Arc<DropStats>,
+        qos: RosQos,
         route_health: Arc<RouteHealth>,
     ) -> Result<Box<dyn Any + Send + Sync>>;
 
@@ -292,19 +316,10 @@ where
         ros_node: &rclrs::Node,
         bus_pub: TopicPublisherRaw,
         ros_topic: &str,
-        qos: TopicQos,
-        drop_stats: Arc<DropStats>,
+        qos: RosQos,
         route_health: Arc<RouteHealth>,
     ) -> Result<Box<dyn Any + Send + Sync>> {
-        create_typed_ros2_to_bus_sub(
-            self,
-            ros_node,
-            bus_pub,
-            ros_topic,
-            qos,
-            drop_stats,
-            route_health,
-        )
+        create_typed_ros2_to_bus_sub(self, ros_node, bus_pub, ros_topic, qos, route_health)
     }
 
     fn attach_bus_to_ros(&self, ctx: TopicWireContext<'_>) -> Result<()> {
@@ -320,22 +335,47 @@ pub struct ServiceWireContext<'a> {
     pub bus_service: &'a str,
     pub direction: Direction,
     pub timeout: Duration,
-    pub ros_qos: TopicQos,
-    pub bus_qos: TopicQos,
+    /// Calls bridged in parallel on this route (bus clients / worker threads).
+    pub concurrency: usize,
+    pub ros_qos: RosQos,
+    pub bus_qos: BusQos,
     pub ros_entities: &'a mut Vec<Box<dyn Any + Send + Sync>>,
     pub route_health: Arc<RouteHealth>,
 }
 
+/// Encode a bus-side protobuf message (library-owned: mappers never touch bytes).
+pub(crate) fn encode_proto<P: prost::Message>(msg: &P) -> Vec<u8> {
+    msg.encode_to_vec()
+}
+
+/// Decode a bus-side protobuf message; failure is a protocol error naming `what`.
+pub(crate) fn decode_proto<P: prost::Message + Default>(bytes: &[u8], what: &str) -> BusResult<P> {
+    P::decode(bytes).map_err(|e| BusError::Protocol(format!("decode {what}: {e}")))
+}
+
 /// Custom service codec: convert methods only; library calls [`wire_typed_service`].
+///
+/// The bus side is described by protobuf types (`BusReq` / `BusResp`); the library
+/// owns the byte encoding, so a codec is pure ROS ↔ proto conversion.
 pub trait TypedServiceMapper: Clone + Send + Sync + 'static {
     type Ros: ServiceIdl;
+    /// Bus request message.
+    type BusReq: prost::Message + Default + 'static;
+    /// Bus response message.
+    type BusResp: prost::Message + Default + 'static;
 
     fn type_name(&self) -> &str;
 
-    fn ros_req_to_bus(&self, req: &<Self::Ros as ServiceIdl>::Request) -> BusResult<Vec<u8>>;
-    fn bus_req_to_ros(&self, payload: &[u8]) -> BusResult<<Self::Ros as ServiceIdl>::Request>;
-    fn ros_resp_to_bus(&self, resp: &<Self::Ros as ServiceIdl>::Response) -> BusResult<Vec<u8>>;
-    fn bus_resp_to_ros(&self, payload: &[u8]) -> BusResult<<Self::Ros as ServiceIdl>::Response>;
+    fn ros_req_to_bus(&self, req: &<Self::Ros as ServiceIdl>::Request) -> BusResult<Self::BusReq>;
+    fn bus_req_to_ros(&self, req: &Self::BusReq) -> BusResult<<Self::Ros as ServiceIdl>::Request>;
+    fn ros_resp_to_bus(
+        &self,
+        resp: &<Self::Ros as ServiceIdl>::Response,
+    ) -> BusResult<Self::BusResp>;
+    fn bus_resp_to_ros(
+        &self,
+        resp: &Self::BusResp,
+    ) -> BusResult<<Self::Ros as ServiceIdl>::Response>;
 
     /// ROS response used when bridging a ROS client's call fails (timeout / decode /
     /// bus error).
@@ -353,14 +393,14 @@ pub trait TypedServiceMapper: Clone + Send + Sync + 'static {
     }
 }
 
-/// Service type codec. Prefer [`TypedServiceMapper`]; override `attach` only when needed.
+/// Object-safe service plugin. Implement [`TypedServiceMapper`] instead: the blanket
+/// impl wires it. A hand-written `ServiceMapper` must provide `attach` (there is no
+/// type-name dispatch).
 pub trait ServiceMapper: Send + Sync {
     fn type_name(&self) -> &str;
 
-    /// Attach ROS↔bus forwarding. Default dispatches known builtins by `type_name`.
-    fn attach(&self, ctx: ServiceWireContext<'_>) -> BusResult<()> {
-        typed_rpc::attach_builtin_service(self.type_name(), ctx)
-    }
+    /// Attach ROS↔bus forwarding.
+    fn attach(&self, ctx: ServiceWireContext<'_>) -> BusResult<()>;
 }
 
 impl<T> ServiceMapper for T
@@ -386,36 +426,54 @@ pub struct ActionWireContext<'a> {
     pub bus_action: &'a str,
     pub direction: Direction,
     pub timeout: Duration,
-    pub ros_qos: TopicQos,
-    pub bus_qos: TopicQos,
+    /// Goals bridged in parallel on this route (bus clients / worker threads).
+    pub concurrency: usize,
+    pub ros_qos: RosQos,
+    pub bus_qos: BusQos,
     pub ros_entities: &'a mut Vec<Box<dyn Any + Send + Sync>>,
     pub route_health: Arc<RouteHealth>,
 }
 
 /// Custom action codec: convert methods only; library calls [`wire_typed_action`].
+///
+/// The bus side is described by protobuf types; the library owns the byte encoding.
 pub trait TypedActionMapper: Clone + Send + Sync + 'static {
     type Ros: ActionIdl;
+    /// Bus goal message.
+    type BusGoal: prost::Message + Default + 'static;
+    /// Bus feedback message.
+    type BusFeedback: prost::Message + Default + 'static;
+    /// Bus result message.
+    type BusResultMsg: prost::Message + Default + 'static;
 
     fn type_name(&self) -> &str;
 
-    fn ros_goal_to_bus(&self, goal: &<Self::Ros as ActionIdl>::Goal) -> BusResult<Vec<u8>>;
-    fn bus_goal_to_ros(&self, payload: &[u8]) -> BusResult<<Self::Ros as ActionIdl>::Goal>;
+    fn ros_goal_to_bus(&self, goal: &<Self::Ros as ActionIdl>::Goal) -> BusResult<Self::BusGoal>;
+    fn bus_goal_to_ros(&self, goal: &Self::BusGoal) -> BusResult<<Self::Ros as ActionIdl>::Goal>;
     fn ros_feedback_to_bus(
         &self,
         feedback: &<Self::Ros as ActionIdl>::Feedback,
-    ) -> BusResult<Vec<u8>>;
-    fn bus_feedback_to_ros(&self, payload: &[u8]) -> BusResult<<Self::Ros as ActionIdl>::Feedback>;
-    fn ros_result_to_bus(&self, result: &<Self::Ros as ActionIdl>::Result) -> BusResult<Vec<u8>>;
-    fn bus_result_to_ros(&self, payload: &[u8]) -> BusResult<<Self::Ros as ActionIdl>::Result>;
+    ) -> BusResult<Self::BusFeedback>;
+    fn bus_feedback_to_ros(
+        &self,
+        feedback: &Self::BusFeedback,
+    ) -> BusResult<<Self::Ros as ActionIdl>::Feedback>;
+    fn ros_result_to_bus(
+        &self,
+        result: &<Self::Ros as ActionIdl>::Result,
+    ) -> BusResult<Self::BusResultMsg>;
+    fn bus_result_to_ros(
+        &self,
+        result: &Self::BusResultMsg,
+    ) -> BusResult<<Self::Ros as ActionIdl>::Result>;
 }
 
-/// Action type codec. Prefer [`TypedActionMapper`]; override `attach` only when needed.
+/// Object-safe action plugin. Implement [`TypedActionMapper`] instead: the blanket
+/// impl wires it. A hand-written `ActionMapper` must provide `attach`.
 pub trait ActionMapper: Send + Sync {
     fn type_name(&self) -> &str;
 
-    fn attach(&self, ctx: ActionWireContext<'_>) -> BusResult<()> {
-        typed_rpc::attach_builtin_action(self.type_name(), ctx)
-    }
+    fn attach(&self, ctx: ActionWireContext<'_>) -> BusResult<()>;
 }
 
 impl<T> ActionMapper for T
@@ -434,64 +492,9 @@ where
     }
 }
 
-struct RefTopicMapper(&'static dyn TopicMapper);
-
-impl TopicMapper for RefTopicMapper {
-    fn create_ros2_to_bus_subscription(
-        &self,
-        ros_node: &rclrs::Node,
-        bus_pub: TopicPublisherRaw,
-        ros_topic: &str,
-        qos: TopicQos,
-        drop_stats: Arc<DropStats>,
-        route_health: Arc<RouteHealth>,
-    ) -> Result<Box<dyn Any + Send + Sync>> {
-        self.0.create_ros2_to_bus_subscription(
-            ros_node,
-            bus_pub,
-            ros_topic,
-            qos,
-            drop_stats,
-            route_health,
-        )
-    }
-
-    fn attach_bus_to_ros(&self, ctx: TopicWireContext<'_>) -> Result<()> {
-        self.0.attach_bus_to_ros(ctx)
-    }
-}
-
-static BUILTIN_MAPPERS: LazyLock<HashMap<&'static str, &'static dyn TopicMapper>> =
-    LazyLock::new(|| {
-        let mut map = HashMap::with_capacity(BUILTIN_MAPPER_LIST.len());
-        for (name, m) in BUILTIN_MAPPER_LIST {
-            map.insert(*name, *m);
-        }
-        map
-    });
-
-/// Look up a registered topic mapper by ROS type string (registry introspection / tests).
-///
-/// Not a route-mounting API — use `.mapper(ConcreteMapper)` on the builder.
-pub fn lookup_topic_mapper(type_name: &str) -> Result<&'static dyn TopicMapper> {
-    BUILTIN_MAPPERS.get(type_name).copied().ok_or_else(|| {
-        BusError::Protocol(format!(
-            "unsupported ros2 bridge topic type {type_name:?}; \
-             registered types are Humble/Jazzy core bridge builtins ({} total), see registered_topic_types(); \
-             for custom / extension types use .mapper(...) on the route",
-            BUILTIN_MAPPERS.len()
-        ))
-    })
-}
-
-/// Builtin topic mapper as [`Arc`] (registry / tests).
-pub fn lookup_topic_mapper_arc(type_name: &str) -> Result<Arc<dyn TopicMapper>> {
-    Ok(Arc::new(RefTopicMapper(lookup_topic_mapper(type_name)?)))
-}
-
-/// Sorted list of registered topic type names (for docs / errors / tests).
+/// Sorted ROS type names of the builtin topic mappers (docs / errors / tests).
 pub fn registered_topic_types() -> Vec<&'static str> {
-    let mut v: Vec<&'static str> = BUILTIN_MAPPERS.keys().copied().collect();
+    let mut v: Vec<&'static str> = BUILTIN_MAPPER_LIST.iter().map(|(name, _)| *name).collect();
     v.sort_unstable();
     v
 }
@@ -502,34 +505,33 @@ mod tests {
 
     #[test]
     fn topic_qos_requires_reliability() {
-        let reliable = TopicQos::keep_last(10).reliable();
+        let reliable = RosQos::keep_last(10).reliable();
         assert_eq!(reliable.depth(), 10);
         assert!(reliable.is_reliable());
         assert!(!reliable.is_best_effort());
-        let be = TopicQos::keep_last(5).best_effort();
+        let be = RosQos::keep_last(5).best_effort();
         assert_eq!(be.depth(), 5);
         assert!(be.is_best_effort());
-        let latched = TopicQos::keep_last(1).reliable().transient_local();
+        let latched = RosQos::keep_last(1).reliable().transient_local();
         assert!(latched.is_transient_local());
         assert!(!latched.is_volatile());
-        assert!(!TopicQos::keep_last(10).reliable().is_transient_local());
+        assert!(!RosQos::keep_last(10).reliable().is_transient_local());
+        assert_eq!(RosQos::sensor_data(), RosQos::keep_last(5).best_effort());
+        assert_eq!(RosQos::default(), RosQos::keep_last(10).reliable());
         assert_eq!(
-            TopicQos::sensor_data(),
-            TopicQos::keep_last(5).best_effort()
+            RosQos::latched(),
+            RosQos::keep_last(1).reliable().transient_local()
         );
-        assert_eq!(TopicQos::default(), TopicQos::keep_last(10).reliable());
+        assert_eq!(BusQos::stream(), BusQos::depth(8));
+        assert_eq!(BusQos::stream().hwm(), robot_bus::HighWaterMark::STREAM.snd);
+        assert_eq!(BusQos::depth(0).hwm(), 1);
+        assert_eq!(BusQos::stream().console_label(), "keep_last(8).best_effort");
         assert_eq!(
-            TopicQos::latched(),
-            TopicQos::keep_last(1).reliable().transient_local()
-        );
-        assert_eq!(TopicQos::bus(), TopicQos::keep_last(8).best_effort());
-        assert_eq!(TopicQos::bus().depth(), robot_bus::HighWaterMark::STREAM.snd);
-        assert_eq!(
-            TopicQos::keep_last(10).reliable().console_label(),
+            RosQos::keep_last(10).reliable().console_label(),
             "keep_last(10).reliable"
         );
         assert_eq!(
-            TopicQos::latched().console_label(),
+            RosQos::latched().console_label(),
             "keep_last(1).reliable.transient_local"
         );
     }
@@ -563,20 +565,5 @@ mod tests {
                 "{unexpected} must not be a default bridge builtin"
             );
         }
-    }
-
-    #[test]
-    fn registry_lookup_succeeds_for_each_key() {
-        for t in registered_topic_types() {
-            assert!(lookup_topic_mapper(t).is_ok(), "{t}");
-        }
-    }
-
-    #[test]
-    fn lookup_unknown_reports_unsupported() {
-        let Err(e) = lookup_topic_mapper("my_pkg/msg/Foo") else {
-            panic!("expected lookup failure");
-        };
-        assert!(e.to_string().contains("unsupported"));
     }
 }

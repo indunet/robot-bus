@@ -26,9 +26,7 @@ pub(crate) fn point_cloud2_to_ros(
     bus: robot_bus::sensor_msgs::msg::v1::PointCloud2,
 ) -> ros_env::sensor_msgs::msg::PointCloud2 {
     ros_env::sensor_msgs::msg::PointCloud2 {
-        header: crate::mappers::std_msgs::header::header_to_ros(
-            bus.header.unwrap_or_default(),
-        ),
+        header: crate::mappers::std_msgs::header::header_to_ros(bus.header.unwrap_or_default()),
         height: bus.height as _,
         width: bus.width as _,
         fields: bus

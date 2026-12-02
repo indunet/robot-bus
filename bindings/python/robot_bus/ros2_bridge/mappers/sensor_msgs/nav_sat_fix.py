@@ -40,6 +40,7 @@ def nav_sat_fix_to_ros(bus):
     out.latitude = bus.latitude
     out.longitude = bus.longitude
     out.altitude = bus.altitude
+    _convert.check_len("sensor_msgs/NavSatFix.position_covariance", len(bus.position_covariance), 9)
     out.position_covariance = list(bus.position_covariance)
     out.position_covariance_type = bus.position_covariance_type
     return out

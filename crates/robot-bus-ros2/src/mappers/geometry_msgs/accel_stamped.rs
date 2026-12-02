@@ -7,7 +7,9 @@ pub(crate) fn accel_stamped_to_bus(
 ) -> robot_bus::geometry_msgs::msg::v1::AccelStamped {
     robot_bus::geometry_msgs::msg::v1::AccelStamped {
         header: Some(crate::mappers::std_msgs::header::header_to_bus(msg.header)),
-        accel: Some(crate::mappers::geometry_msgs::accel::accel_to_bus(msg.accel)),
+        accel: Some(crate::mappers::geometry_msgs::accel::accel_to_bus(
+            msg.accel,
+        )),
     }
 }
 
@@ -15,12 +17,8 @@ pub(crate) fn accel_stamped_to_ros(
     bus: robot_bus::geometry_msgs::msg::v1::AccelStamped,
 ) -> ros_env::geometry_msgs::msg::AccelStamped {
     ros_env::geometry_msgs::msg::AccelStamped {
-        header: crate::mappers::std_msgs::header::header_to_ros(
-            bus.header.unwrap_or_default(),
-        ),
-        accel: crate::mappers::geometry_msgs::accel::accel_to_ros(
-            bus.accel.unwrap_or_default(),
-        ),
+        header: crate::mappers::std_msgs::header::header_to_ros(bus.header.unwrap_or_default()),
+        accel: crate::mappers::geometry_msgs::accel::accel_to_ros(bus.accel.unwrap_or_default()),
     }
 }
 

@@ -30,6 +30,7 @@ def twist_with_covariance_to_ros(bus):
 
     out = RosMsg()
     out.twist = twist_to_ros(bus.twist)
+    _convert.check_len("geometry_msgs/TwistWithCovariance.covariance", len(bus.covariance), 36)
     out.covariance = list(bus.covariance)
     return out
 

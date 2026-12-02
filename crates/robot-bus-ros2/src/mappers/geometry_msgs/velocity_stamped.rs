@@ -8,12 +8,10 @@ pub(crate) fn velocity_stamped_to_bus(
     robot_bus::geometry_msgs::msg::v1::VelocityStamped {
         header: Some(crate::mappers::std_msgs::header::header_to_bus(msg.header)),
         body_frame_id: crate::mappers::convert::from_ros_string(msg.body_frame_id),
-        reference_frame_id: crate::mappers::convert::from_ros_string(
-            msg.reference_frame_id,
-        ),
-        velocity: Some(
-            crate::mappers::geometry_msgs::twist::twist_to_bus(msg.velocity),
-        ),
+        reference_frame_id: crate::mappers::convert::from_ros_string(msg.reference_frame_id),
+        velocity: Some(crate::mappers::geometry_msgs::twist::twist_to_bus(
+            msg.velocity,
+        )),
     }
 }
 
@@ -21,13 +19,9 @@ pub(crate) fn velocity_stamped_to_ros(
     bus: robot_bus::geometry_msgs::msg::v1::VelocityStamped,
 ) -> ros_env::geometry_msgs::msg::VelocityStamped {
     ros_env::geometry_msgs::msg::VelocityStamped {
-        header: crate::mappers::std_msgs::header::header_to_ros(
-            bus.header.unwrap_or_default(),
-        ),
+        header: crate::mappers::std_msgs::header::header_to_ros(bus.header.unwrap_or_default()),
         body_frame_id: crate::mappers::convert::to_ros_string(bus.body_frame_id),
-        reference_frame_id: crate::mappers::convert::to_ros_string(
-            bus.reference_frame_id,
-        ),
+        reference_frame_id: crate::mappers::convert::to_ros_string(bus.reference_frame_id),
         velocity: crate::mappers::geometry_msgs::twist::twist_to_ros(
             bus.velocity.unwrap_or_default(),
         ),

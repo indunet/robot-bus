@@ -2,7 +2,7 @@
 //!
 //! Sources live under `benches/ros2_bridge_perf/`.
 //! Run: `just perf-ros2-bridge` or
-//! `cargo run --release --bin ros2_bridge_perf --features ros2`
+//! `cargo run --release -p robot-bus-ros2-perf --bin ros2_bridge_perf`
 
 #[path = "../robot_bus_perf/support.rs"]
 mod support;
@@ -19,7 +19,7 @@ fn main() {
 
     use rclrs::{CreateBasicExecutor, SpinOptions};
     use robot_bus_ros2::{
-        FibonacciActionMapper, Ros2Bridge, SensorMsgsImageMapper, StdMsgsStringMapper, TopicQos,
+        BusQos, FibonacciActionMapper, Ros2Bridge, RosQos, SensorMsgsImageMapper, StdMsgsStringMapper,
         TriggerServiceMapper,
     };
     use robot_bus::{Context};
@@ -51,54 +51,46 @@ use robot_bus::{RobotBusBroker};
     let broker = RobotBusBroker::start_with_context(&ctx, perf_broker_config()).expect("broker");
     thread::sleep(Duration::from_millis(300));
 
-    let qos_ros = TopicQos::keep_last(MSG_HWM).best_effort();
-    let qos_bus = TopicQos::keep_last(MSG_HWM).best_effort();
+    let qos_ros = RosQos::keep_last(MSG_HWM as u32).best_effort();
+    let qos_bus = BusQos::depth(MSG_HWM as u32);
     let mut bridge = Ros2Bridge::new("ros2_bridge_perf")
         .bus_tcp("localhost")
         .from_ros("/perf/r2b/str", qos_ros)
         .to_bus("/perf/r2b/str", qos_bus)
         .mapper(StdMsgsStringMapper)
         .add()
-        .expect("r2b str")
         .from_bus("/perf/b2r/str", qos_bus)
         .to_ros("/perf/b2r/str", qos_ros)
         .mapper(StdMsgsStringMapper)
         .add()
-        .expect("b2r str")
         .from_ros("/perf/r2b/img", qos_ros)
         .to_bus("/perf/r2b/img", qos_bus)
         .mapper(SensorMsgsImageMapper)
         .add()
-        .expect("r2b img")
         .from_bus("/perf/b2r/img", qos_bus)
         .to_ros("/perf/b2r/img", qos_ros)
         .mapper(SensorMsgsImageMapper)
         .add()
-        .expect("b2r img")
         .service()
         .from_ros("/perf/r2b/trigger", qos_ros)
         .to_bus("/perf/r2b/trigger", qos_bus)
         .mapper(TriggerServiceMapper)
         .add()
-        .expect("r2b trigger")
         .service()
         .from_bus("/perf/b2r/trigger", qos_bus)
         .to_ros("/perf/b2r/trigger", qos_ros)
         .mapper(TriggerServiceMapper)
         .add()
-        .expect("b2r trigger")
         .action()
         .from_ros("/perf/r2b/fib", qos_ros)
         .to_bus("/perf/r2b/fib", qos_bus)
         .mapper(FibonacciActionMapper)
         .add()
-        .expect("r2b fib")
         .action()
         .from_bus("/perf/b2r/fib", qos_bus)
         .to_ros("/perf/b2r/fib", qos_ros)
         .mapper(FibonacciActionMapper)
         .add()
-        .expect("b2r fib")
         .build()
         .expect("bridge build");
 

@@ -15,21 +15,16 @@ pub(crate) fn range_to_bus(
     }
 }
 
-// Jazzy adds variance, which has no field in the bus message.
-#[allow(clippy::needless_update)]
 pub(crate) fn range_to_ros(
     bus: robot_bus::sensor_msgs::msg::v1::Range,
 ) -> ros_env::sensor_msgs::msg::Range {
     ros_env::sensor_msgs::msg::Range {
-        header: crate::mappers::std_msgs::header::header_to_ros(
-            bus.header.unwrap_or_default(),
-        ),
+        header: crate::mappers::std_msgs::header::header_to_ros(bus.header.unwrap_or_default()),
         radiation_type: bus.radiation_type as _,
         field_of_view: bus.field_of_view,
         min_range: bus.min_range,
         max_range: bus.max_range,
         range: bus.range,
-        ..Default::default()
     }
 }
 

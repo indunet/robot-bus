@@ -38,10 +38,13 @@ def imu_to_ros(bus):
     out = RosMsg()
     out.header = header_to_ros(bus.header)
     out.orientation = quaternion_to_ros(bus.orientation)
+    _convert.check_len("sensor_msgs/Imu.orientation_covariance", len(bus.orientation_covariance), 9)
     out.orientation_covariance = list(bus.orientation_covariance)
     out.angular_velocity = vector3_to_ros(bus.angular_velocity)
+    _convert.check_len("sensor_msgs/Imu.angular_velocity_covariance", len(bus.angular_velocity_covariance), 9)
     out.angular_velocity_covariance = list(bus.angular_velocity_covariance)
     out.linear_acceleration = vector3_to_ros(bus.linear_acceleration)
+    _convert.check_len("sensor_msgs/Imu.linear_acceleration_covariance", len(bus.linear_acceleration_covariance), 9)
     out.linear_acceleration_covariance = list(bus.linear_acceleration_covariance)
     return out
 

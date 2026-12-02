@@ -1,16 +1,14 @@
 //! Startup route dump, 1 Hz [`BridgeSnapshot`], and idle ConsoleEvent.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use prost::Message;
 
-use robot_bus::robot_bus_interfaces::msg::v1::{BridgeRoute, BridgeSnapshot, ConsoleEvent};
 use crate::drop_stats::{RouteHealth, unix_ms};
-use crate::mapper::{Direction, TopicQos};
+use crate::mapper::{BusQos, Direction, RosQos};
+use robot_bus::robot_bus_interfaces::msg::v1::{BridgeRoute, BridgeSnapshot, ConsoleEvent};
 
-pub const IDLE_GRACE: Duration = Duration::from_secs(15);
-pub const SNAPSHOT_INTERVAL: Duration = Duration::from_secs(1);
+pub use crate::constants::{IDLE_GRACE, SNAPSHOT_INTERVAL};
 
 /// Static route row plus live [`RouteHealth`] for console / idle.
 pub struct ConsoleRoute {
@@ -32,13 +30,13 @@ impl ConsoleRoute {
         bus_name: impl Into<String>,
         direction: Direction,
         type_name: impl Into<String>,
-        ros_qos: TopicQos,
-        bus_qos: TopicQos,
+        ros_qos: RosQos,
+        bus_qos: BusQos,
         lazy: bool,
         health: Arc<RouteHealth>,
     ) -> Self {
         health.latched.store(
-            ros_qos.durability() == super::mapper::TopicDurability::TransientLocal,
+            ros_qos.durability() == super::mapper::RosDurability::TransientLocal,
             std::sync::atomic::Ordering::Relaxed,
         );
         Self {
@@ -61,8 +59,8 @@ impl ConsoleRoute {
         bus_name: impl Into<String>,
         direction: Direction,
         type_name: impl Into<String>,
-        ros_qos: TopicQos,
-        bus_qos: TopicQos,
+        ros_qos: RosQos,
+        bus_qos: BusQos,
         health: Arc<RouteHealth>,
     ) -> Self {
         Self {
@@ -187,7 +185,7 @@ pub fn encode_idle_event(bridge_name: &str, event_id: u64, route: &ConsoleRoute)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mapper::{Direction, TopicQos};
+    use crate::mapper::{BusQos, Direction, RosQos};
     use std::sync::Arc;
 
     #[test]
@@ -198,8 +196,8 @@ mod tests {
             "/cam",
             Direction::Ros2ToBus,
             "SensorMsgsImageMapper",
-            TopicQos::keep_last(10).best_effort(),
-            TopicQos::keep_last(8).best_effort(),
+            RosQos::keep_last(10).best_effort(),
+            BusQos::stream(),
             true,
             health,
         );

@@ -39,6 +39,11 @@ pub enum BusError {
     #[error("Executor is closed")]
     Closed,
 
+    /// `spin_once` / `spin_some` was called on a node with no subscription, worker or timer.
+    /// Benign for publish-only nodes (e.g. a ROS→bus-only bridge).
+    #[error("nothing registered; connect_subscriber, register worker, or create_timer first")]
+    NothingRegistered,
+
     #[error("parameter '{name}' is already declared")]
     ParameterAlreadyDeclared { name: String },
 

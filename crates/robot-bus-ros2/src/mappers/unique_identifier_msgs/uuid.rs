@@ -10,6 +10,14 @@ pub(crate) fn uuid_to_bus(
     }
 }
 
+/// Rejects payloads that do not fit this message's fixed-size ROS arrays.
+pub(crate) fn uuid_check(
+    bus: &robot_bus::unique_identifier_msgs::msg::v1::Uuid,
+) -> robot_bus::errors::Result<()> {
+    crate::mappers::convert::check_len("unique_identifier_msgs/UUID.uuid", bus.uuid.len(), 16)?;
+    Ok(())
+}
+
 pub(crate) fn uuid_to_ros(
     bus: robot_bus::unique_identifier_msgs::msg::v1::Uuid,
 ) -> ros_env::unique_identifier_msgs::msg::UUID {
@@ -30,6 +38,7 @@ impl TypedTopicMapper for UniqueIdentifierMsgsUuidMapper {
     }
 
     fn bus_to_ros(&self, msg: Self::Bus) -> robot_bus::errors::Result<Self::Ros> {
+        uuid_check(&msg)?;
         Ok(uuid_to_ros(msg))
     }
 }

@@ -8,9 +8,7 @@ pub(crate) fn quaternion_stamped_to_bus(
     robot_bus::geometry_msgs::msg::v1::QuaternionStamped {
         header: Some(crate::mappers::std_msgs::header::header_to_bus(msg.header)),
         quaternion: Some(
-            crate::mappers::geometry_msgs::quaternion::quaternion_to_bus(
-                msg.quaternion,
-            ),
+            crate::mappers::geometry_msgs::quaternion::quaternion_to_bus(msg.quaternion),
         ),
     }
 }
@@ -19,9 +17,7 @@ pub(crate) fn quaternion_stamped_to_ros(
     bus: robot_bus::geometry_msgs::msg::v1::QuaternionStamped,
 ) -> ros_env::geometry_msgs::msg::QuaternionStamped {
     ros_env::geometry_msgs::msg::QuaternionStamped {
-        header: crate::mappers::std_msgs::header::header_to_ros(
-            bus.header.unwrap_or_default(),
-        ),
+        header: crate::mappers::std_msgs::header::header_to_ros(bus.header.unwrap_or_default()),
         quaternion: crate::mappers::geometry_msgs::quaternion::quaternion_to_ros(
             bus.quaternion.unwrap_or_default(),
         ),

@@ -3,7 +3,7 @@
 
 Reads proto/*/msg/v1/*.proto plus existing mapper file headers, then rewrites:
 
-- Rust: src/ros2_bridge/mappers/<pkg>/<msg>.rs (except gold samples)
+- Rust: crates/robot-bus-ros2/src/mappers/<pkg>/<msg>.rs (except gold samples)
 - Python: bindings/python/robot_bus/ros2_bridge/mappers/<pkg>/<msg>.py
 - C++: bindings/cpp/include/robot_bus/ros2_bridge/mappers/<pkg>/<msg>.hpp
   and umbrella bindings/cpp/include/robot_bus/ros2_bridge_topic_mappers.hpp
@@ -16,14 +16,16 @@ Typed*Mapper themselves. Service/action builtins stay hand-written.
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PROTO = ROOT / "proto"
-MAPPERS = ROOT / "src" / "ros2_bridge" / "mappers"
-GENERATED = ROOT / "src" / "generated"
+MAPPERS = ROOT / "crates" / "robot-bus-ros2" / "src" / "mappers"
+GENERATED = ROOT / "crates" / "robot-bus" / "src" / "generated"
 
 GOLD = {
     MAPPERS / "std_msgs" / "string.rs",
@@ -74,6 +76,56 @@ WRAPPER_CAST = {
     ("sensor_msgs/msg/NavSatStatus", "service"): ("u16", "u32::from({ros})", "{bus} as u16"),
     ("action_msgs/msg/GoalStatus", "status"): ("i8", "i32::from({ros})", "{bus} as i8"),
 }
+
+# ROS fixed-size arrays (`T[N]`) and bounded sequences (`T[<=N]`) that arrive as protobuf
+# `repeated`/`bytes`. The wire format cannot express the bound, so every language checks it
+# before converting instead of silently padding / truncating.
+# (ros_type, field) -> ("exact" | "max", N)
+FIXED_ARRAYS = {
+    ("geometry_msgs/msg/PoseWithCovariance", "covariance"): ("exact", 36),
+    ("geometry_msgs/msg/TwistWithCovariance", "covariance"): ("exact", 36),
+    ("geometry_msgs/msg/AccelWithCovariance", "covariance"): ("exact", 36),
+    ("sensor_msgs/msg/Imu", "orientation_covariance"): ("exact", 9),
+    ("sensor_msgs/msg/Imu", "angular_velocity_covariance"): ("exact", 9),
+    ("sensor_msgs/msg/Imu", "linear_acceleration_covariance"): ("exact", 9),
+    ("sensor_msgs/msg/MagneticField", "magnetic_field_covariance"): ("exact", 9),
+    ("sensor_msgs/msg/NavSatFix", "position_covariance"): ("exact", 9),
+    ("sensor_msgs/msg/CameraInfo", "k"): ("exact", 9),
+    ("sensor_msgs/msg/CameraInfo", "r"): ("exact", 9),
+    ("sensor_msgs/msg/CameraInfo", "p"): ("exact", 12),
+    ("shape_msgs/msg/Plane", "coef"): ("exact", 4),
+    ("shape_msgs/msg/MeshTriangle", "vertex_indices"): ("exact", 3),
+    ("shape_msgs/msg/SolidPrimitive", "dimensions"): ("max", 3),
+    ("unique_identifier_msgs/msg/UUID", "uuid"): ("exact", 16),
+}
+
+# Filled by main(): ros_type -> Msg, used to follow nested messages when deciding
+# whether a mapper needs a length check.
+ALL_MSGS: dict = {}
+_NEEDS_CHECK_MEMO: dict[str, bool] = {}
+
+
+def needs_check(ros_type: str, existing: dict, _stack: tuple = ()) -> bool:
+    """True when converting `ros_type` bus→ROS can hit a fixed-array bound."""
+    if ros_type in _NEEDS_CHECK_MEMO:
+        return _NEEDS_CHECK_MEMO[ros_type]
+    msg = ALL_MSGS.get(ros_type)
+    result = False
+    if msg is not None and ros_type not in _stack:
+        for f in msg.fields:
+            if (ros_type, f.name) in FIXED_ARRAYS:
+                result = True
+            elif (
+                f.nested_ros_type
+                and f.nested_ros_type in existing
+                and needs_check(f.nested_ros_type, existing, _stack + (ros_type,))
+            ):
+                result = True
+            if result:
+                break
+    _NEEDS_CHECK_MEMO[ros_type] = result
+    return result
+
 
 SCALAR_ROS = {
     "bool": "bool",
@@ -320,7 +372,7 @@ def load_all_msgs(enum_names: set[str]) -> dict[str, Msg]:
 def existing_mappers() -> list[tuple[Path, str, str]]:
     out = []
     skip = {"mod.rs", "common.rs", "convert.rs"}
-    for path in MAPPERS.rglob("*.rs"):
+    for path in sorted(MAPPERS.rglob("*.rs")):
         if path.name in skip or path.parent.name in {
             "action",
             "service",
@@ -353,7 +405,7 @@ def nested_fn_path(ros_type: str, existing: dict[str, tuple[Path, str]]) -> str 
     rel = path.relative_to(MAPPERS)
     pkg = rel.parts[0]
     stem = rel.stem
-    return f"crate::ros2_bridge::mappers::{pkg}::{stem}::{stem}"
+    return f"crate::mappers::{pkg}::{stem}::{stem}"
 
 
 def to_bus_expr(msg: Msg, f: Field, existing: dict[str, tuple[Path, str]]) -> str:
@@ -362,27 +414,27 @@ def to_bus_expr(msg: Msg, f: Field, existing: dict[str, tuple[Path, str]]) -> st
     if key in WRAPPER_CAST:
         return WRAPPER_CAST[key][1].format(ros=ros, bus="unused")
     if key in OCTET_BOOL:
-        return f"crate::ros2_bridge::mappers::convert::octet_to_bool({ros})"
+        return f"crate::mappers::convert::octet_to_bool({ros})"
     if f.is_timestamp:
-        conv = "crate::ros2_bridge::mappers::convert::time_to_timestamp"
+        conv = "crate::mappers::convert::time_to_timestamp"
         if f.optional:
             return f"{ros}.map({conv})"
         return f"Some({conv}({ros}))"
     if f.is_duration:
-        conv = "crate::ros2_bridge::mappers::convert::duration_to_proto"
+        conv = "crate::mappers::convert::duration_to_proto"
         if f.optional:
             return f"{ros}.map({conv})"
         return f"Some({conv}({ros}))"
     if f.is_enum:
         return f"{ros} as i32"
     if f.is_bytes and key in INT8_BYTES:
-        return f"crate::ros2_bridge::mappers::convert::i8_seq_to_bytes({ros})"
+        return f"crate::mappers::convert::i8_seq_to_bytes({ros})"
     if f.is_bytes:
-        return f"crate::ros2_bridge::mappers::convert::IntoU8Vec::into_u8_vec({ros})"
+        return f"crate::mappers::convert::IntoU8Vec::into_u8_vec({ros})"
     if f.is_string and f.repeated:
-        return f"crate::ros2_bridge::mappers::convert::string_seq({ros})"
+        return f"crate::mappers::convert::string_seq({ros})"
     if f.is_string:
-        return f"crate::ros2_bridge::mappers::convert::from_ros_string({ros})"
+        return f"crate::mappers::convert::from_ros_string({ros})"
     if f.nested_ros_type:
         base = nested_fn_path(f.nested_ros_type, existing)
         if not base:
@@ -396,15 +448,15 @@ def to_bus_expr(msg: Msg, f: Field, existing: dict[str, tuple[Path, str]]) -> st
         return f"Some({base}_to_bus({ros}))"
     if f.repeated:
         if f.proto_type == "double":
-            return f"crate::ros2_bridge::mappers::convert::f64_seq({ros})"
+            return f"crate::mappers::convert::f64_seq({ros})"
         if f.proto_type == "float":
-            return f"crate::ros2_bridge::mappers::convert::f32_seq({ros})"
+            return f"crate::mappers::convert::f32_seq({ros})"
         if f.proto_type == "int32":
-            return f"crate::ros2_bridge::mappers::convert::i32_seq({ros})"
+            return f"crate::mappers::convert::i32_seq({ros})"
         if f.proto_type == "int64":
-            return f"crate::ros2_bridge::mappers::convert::i64_seq({ros})"
+            return f"crate::mappers::convert::i64_seq({ros})"
         if f.proto_type in ("uint32", "fixed32"):
-            return f"crate::ros2_bridge::mappers::convert::u32_seq({ros})"
+            return f"crate::mappers::convert::u32_seq({ros})"
         return f"{ros}.into_iter().collect()"
     if f.optional and f.proto_type in SCALAR_ROS:
         return ros
@@ -420,27 +472,27 @@ def to_ros_expr(msg: Msg, f: Field, existing: dict[str, tuple[Path, str]]) -> st
     if key in WRAPPER_CAST:
         return WRAPPER_CAST[key][2].format(ros="unused", bus=bus)
     if key in OCTET_BOOL:
-        return f"crate::ros2_bridge::mappers::convert::bool_to_octet({bus})"
+        return f"crate::mappers::convert::bool_to_octet({bus})"
     if f.is_timestamp:
-        conv = "crate::ros2_bridge::mappers::convert::timestamp_to_time"
+        conv = "crate::mappers::convert::timestamp_to_time"
         if f.optional:
             return f"{bus}.map({conv})"
         return f"{conv}({bus}.unwrap_or_default())"
     if f.is_duration:
-        conv = "crate::ros2_bridge::mappers::convert::proto_to_duration"
+        conv = "crate::mappers::convert::proto_to_duration"
         if f.optional:
             return f"{bus}.map({conv})"
         return f"{conv}({bus}.unwrap_or_default())"
     if f.is_enum:
         return f"{bus} as i32"
     if f.is_bytes and key in INT8_BYTES:
-        return f"crate::ros2_bridge::mappers::convert::bytes_to_i8_seq({bus})"
+        return f"crate::mappers::convert::bytes_to_i8_seq({bus})"
     if f.is_bytes:
-        return f"crate::ros2_bridge::mappers::convert::FromByteSeq::from_byte_seq({bus})"
+        return f"crate::mappers::convert::FromByteSeq::from_byte_seq({bus})"
     if f.is_string and f.repeated:
-        return f"crate::ros2_bridge::mappers::convert::ros_string_seq({bus})"
+        return f"crate::mappers::convert::ros_string_seq({bus})"
     if f.is_string:
-        return f"crate::ros2_bridge::mappers::convert::to_ros_string({bus})"
+        return f"crate::mappers::convert::to_ros_string({bus})"
     if f.nested_ros_type:
         base = nested_fn_path(f.nested_ros_type, existing)
         if f.repeated:
@@ -449,11 +501,11 @@ def to_ros_expr(msg: Msg, f: Field, existing: dict[str, tuple[Path, str]]) -> st
             return f"{bus}.map({base}_to_ros)"
         return f"{base}_to_ros({bus}.unwrap_or_default())"
     if f.repeated and f.proto_type == "double":
-        return f"crate::ros2_bridge::mappers::convert::FromF64Seq::from_f64_seq({bus})"
+        return f"crate::mappers::convert::FromF64Seq::from_f64_seq({bus})"
     if f.repeated and f.proto_type == "int32":
-        return f"crate::ros2_bridge::mappers::convert::FromI32Seq::from_i32_seq({bus})"
+        return f"crate::mappers::convert::FromI32Seq::from_i32_seq({bus})"
     if f.repeated and f.proto_type in ("uint32", "fixed32"):
-        return f"crate::ros2_bridge::mappers::convert::FromU32Seq::from_u32_seq({bus})"
+        return f"crate::mappers::convert::FromU32Seq::from_u32_seq({bus})"
     if f.repeated:
         return bus
     # Infer the integer width from the ROS field type.
@@ -470,7 +522,7 @@ def rust_ros_path(ros_type: str) -> str:
 def rust_bus_path(ros_type: str, prost_names: dict[str, str]) -> str:
     pkg, _, name = ros_type.partition("/msg/")
     rust = prost_names.get(name, to_upper_camel(name))
-    return f"crate::{pkg}::msg::v1::{rust}"
+    return f"robot_bus::{pkg}::msg::v1::{rust}"
 
 
 def emit_mapper(
@@ -498,15 +550,48 @@ def emit_mapper(
     else:
         to_bus_init = f"{bus_ty} {{}}"
         to_ros_init = f"{ros_ty} {{}}"
+    check_fn = ""
+    check_call = ""
+    if needs_check(msg.ros_type, existing):
+        stmts = []
+        for f in msg.fields:
+            spec = FIXED_ARRAYS.get((msg.ros_type, f.name))
+            label = f"{msg.ros_type.replace('/msg/', '/')}.{f.name}"
+            if spec:
+                helper = "check_len" if spec[0] == "exact" else "check_max_len"
+                stmts.append(
+                    f'    crate::mappers::convert::{helper}("{label}", bus.{bus_field(f.name)}.len(), {spec[1]})?;'
+                )
+            elif (
+                f.nested_ros_type
+                and f.nested_ros_type in existing
+                and needs_check(f.nested_ros_type, existing)
+            ):
+                nested = f"{nested_fn_path(f.nested_ros_type, existing)}_check"
+                if f.repeated:
+                    stmts.append(
+                        f"    for item in &bus.{bus_field(f.name)} {{\n        {nested}(item)?;\n    }}"
+                    )
+                else:
+                    stmts.append(
+                        f"    if let Some(item) = &bus.{bus_field(f.name)} {{\n        {nested}(item)?;\n    }}"
+                    )
+        check_body = "\n".join(stmts)
+        check_fn = (
+            f"/// Rejects payloads that do not fit this message's fixed-size ROS arrays.\n"
+            f"pub(crate) fn {fn}_check({fn_bus}: &{bus_ty}) -> robot_bus::errors::Result<()> {{\n"
+            f"{check_body}\n    Ok(())\n}}\n\n"
+        ).replace(f"{fn_bus}: &{bus_ty}", f"bus: &{bus_ty}")
+        check_call = f"{fn}_check(&msg)?;\n        "
     return f'''//! Typed mapper for `{msg.ros_type}`.
 
-use crate::ros2_bridge::mapper::TypedTopicMapper;
+use crate::mapper::TypedTopicMapper;
 
 pub(crate) fn {fn}_to_bus({fn_msg}: {ros_ty}) -> {bus_ty} {{
     {to_bus_init}
 }}
 
-pub(crate) fn {fn}_to_ros({fn_bus}: {bus_ty}) -> {ros_ty} {{
+{check_fn}pub(crate) fn {fn}_to_ros({fn_bus}: {bus_ty}) -> {ros_ty} {{
     {to_ros_init}
 }}
 
@@ -517,12 +602,12 @@ impl TypedTopicMapper for {struct} {{
     type Ros = {ros_ty};
     type Bus = {bus_ty};
 
-    fn ros_to_bus(&self, msg: Self::Ros) -> crate::errors::Result<Self::Bus> {{
+    fn ros_to_bus(&self, msg: Self::Ros) -> robot_bus::errors::Result<Self::Bus> {{
         Ok({fn}_to_bus(msg))
     }}
 
-    fn bus_to_ros(&self, msg: Self::Bus) -> crate::errors::Result<Self::Ros> {{
-        Ok({fn}_to_ros(msg))
+    fn bus_to_ros(&self, msg: Self::Bus) -> robot_bus::errors::Result<Self::Ros> {{
+        {check_call}Ok({fn}_to_ros(msg))
     }}
 }}
 '''
@@ -653,6 +738,11 @@ def emit_python(struct: str, msg: Msg, existing: dict[str, tuple[Path, str]]) ->
         else:
             to_bus_lines.append(f"    bus.{f.name} = {val}")
         b = f"bus.{f.name}"
+        spec = FIXED_ARRAYS.get((msg.ros_type, f.name))
+        if spec:
+            helper = "check_len" if spec[0] == "exact" else "check_max_len"
+            label = f"{msg.ros_type.replace('/msg/', '/')}.{f.name}"
+            to_ros_lines.append(f'    _convert.{helper}("{label}", len({b}), {spec[1]})')
         to_ros_lines.append(f"    out.{f.name} = {py_bus_to_ros_value(msg, f, b)}")
     to_bus_body = "\n".join(to_bus_lines) if to_bus_lines else "    pass"
     to_ros_body = "\n".join(to_ros_lines) if to_ros_lines else "    pass"
@@ -777,6 +867,19 @@ def cpp_to_bus_stmt(msg: Msg, f: Field, existing: dict[str, tuple[Path, str]]) -
 
 
 def cpp_to_ros_stmt(msg: Msg, f: Field, existing: dict[str, tuple[Path, str]]) -> str:
+    stmt = _cpp_to_ros_stmt(msg, f, existing)
+    spec = FIXED_ARRAYS.get((msg.ros_type, f.name))
+    if not spec:
+        return stmt
+    helper = "check_len" if spec[0] == "exact" else "check_max_len"
+    label = f"{msg.ros_type.replace('/msg/', '/')}.{f.name}"
+    return (
+        f'  ::robot_bus::ros2_bridge_mappers::{helper}("{label}", '
+        f"static_cast<std::size_t>(bus.{f.name}().size()), {spec[1]});\n{stmt}"
+    )
+
+
+def _cpp_to_ros_stmt(msg: Msg, f: Field, existing: dict[str, tuple[Path, str]]) -> str:
     bus = f"bus.{f.name}()"
     key = (msg.ros_type, f.name)
     if key in WRAPPER_CAST:
@@ -824,7 +927,9 @@ def emit_cpp_convert_hpp() -> str:
     return '''#pragma once
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -837,6 +942,24 @@ def emit_cpp_convert_hpp() -> str:
 
 namespace robot_bus {
 namespace ros2_bridge_mappers {
+
+/// Reject a payload that cannot fill a fixed-size ROS array (`T[N]`).
+inline void check_len(const char *field, std::size_t actual, std::size_t expected) {
+  if (actual != expected) {
+    throw std::invalid_argument(std::string(field) + ": expected exactly " +
+                                std::to_string(expected) + " elements, got " +
+                                std::to_string(actual));
+  }
+}
+
+/// Reject a payload that exceeds a bounded ROS sequence (`T[<=N]`).
+inline void check_max_len(const char *field, std::size_t actual, std::size_t max) {
+  if (actual > max) {
+    throw std::invalid_argument(std::string(field) + ": expected at most " +
+                                std::to_string(max) + " elements, got " +
+                                std::to_string(actual));
+  }
+}
 
 /// `std::vector` (and ROS bounded vectors) have `assign`; ROS fixed arrays do not.
 template <typename Dst, typename Src>
@@ -1052,6 +1175,18 @@ from __future__ import annotations
 import array
 
 
+def check_len(field: str, actual: int, expected: int) -> None:
+    """Reject a payload that cannot fill a fixed-size ROS array (`T[N]`)."""
+    if actual != expected:
+        raise ValueError(f"{field}: expected exactly {expected} elements, got {actual}")
+
+
+def check_max_len(field: str, actual: int, max_len: int) -> None:
+    """Reject a payload that exceeds a bounded ROS sequence (`T[<=N]`)."""
+    if actual > max_len:
+        raise ValueError(f"{field}: expected at most {max_len} elements, got {actual}")
+
+
 def i8_seq_to_bytes(data) -> bytes:
     """Bulk `int8[]` → proto `bytes` (no per-cell Python ints)."""
     if isinstance(data, (bytes, bytearray, memoryview)):
@@ -1103,10 +1238,23 @@ def proto_to_duration(d):
 '''
 
 
+def format_rust(paths: list[Path]) -> None:
+    """Best-effort rustfmt so regenerated files produce no formatting churn."""
+    exe = shutil.which("rustfmt") or str(Path.home() / ".cargo" / "bin" / "rustfmt")
+    if not Path(exe).exists():
+        print("warning: rustfmt not found; generated Rust mappers are unformatted")
+        return
+    for i in range(0, len(paths), 50):
+        subprocess.run(
+            [exe, "--edition", "2021", *map(str, paths[i : i + 50])], check=True
+        )
+
+
 def main() -> None:
     enum_names = collect_enum_names()
     prost_names = load_prost_names()
     all_msgs = load_all_msgs(enum_names)
+    ALL_MSGS.update(all_msgs)
     mappers = existing_mappers()
     existing_by_type = {ros: (path, struct) for path, struct, ros in mappers}
 
@@ -1129,6 +1277,8 @@ def main() -> None:
         msg = all_msgs[ros_type]
         path.write_text(emit_mapper(path, struct, msg, existing_by_type, prost_names))
         written += 1
+
+    format_rust([p for p, _, _ in mappers if p not in GOLD])
 
     PY_MAPPERS.mkdir(parents=True, exist_ok=True)
     (PY_MAPPERS / "_convert.py").write_text(emit_python_convert())
