@@ -247,6 +247,14 @@ executor.spin()?;
 
 Callbacks within a `MutuallyExclusive` group remain serial (at most one in flight, occupying one worker).
 
+### Topic buffers and ownership
+
+- `TopicPublisherRaw::publish(&buf)` borrows the bytes only for the call. The native ZeroMQ path uses `zmq_send` to copy the bytes for asynchronous delivery. You can modify or reuse `buf` when the call returns.
+- `TopicPublisherRaw::publish_owned(buf)` consumes the `Vec<u8>`; the caller can no longer use it. For ordinary native ZeroMQ topics, a payload of **64 KiB (65,536 bytes)** or more is handed to ZeroMQ with its release callback through `zmq_msg_init_data`, without copying the payload. ZeroMQ releases the buffer when it no longer needs it; successful publication does not mean a subscriber received it. Smaller payloads, stateful topics, and WebSocket use the existing send path.
+- Typed `publish(&msg)` still serializes the message first. It transfers the resulting buffer automatically only for ordinary native `inproc` topics with a **serialized payload** of at least 64 KiB. The caller still owns `msg` and can modify it after the call returns. TCP, IPC, and WebSocket do not switch automatically.
+
+This saves one user-space payload copy at the ZeroMQ send boundary. It is not end-to-end zero-copy across processes: TCP and IPC still use kernel sockets. Native Node raw subscription callbacks read the received frame directly. The `&[u8]` is valid only during the callback; copy it if you need to keep it.
+
 ### Callback group
 
 Close to ROS 2: `MutuallyExclusive` (exclusive within the group — at most one callback in flight, extras queued per group) and `Reentrant` (parallel within the group, with `MultiThreadedExecutor`'s resident worker pool). The node has a default mutually exclusive group; when `callback_group` is `None`, the default group is used (same as ROS 2 passing the group as a parameter). On `SingleThreadedExecutor` both group types run serially on the poll thread.

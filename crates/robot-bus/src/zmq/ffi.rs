@@ -66,7 +66,15 @@ unsafe extern "C" {
         flags: c_int,
     ) -> c_int;
     pub(super) fn zmq_msg_init(message: *mut Message) -> c_int;
+    pub(super) fn zmq_msg_init_data(
+        message: *mut Message,
+        data: *mut c_void,
+        length: usize,
+        free: unsafe extern "C" fn(*mut c_void, *mut c_void),
+        hint: *mut c_void,
+    ) -> c_int;
     pub(super) fn zmq_msg_close(message: *mut Message) -> c_int;
+    pub(super) fn zmq_msg_send(message: *mut Message, socket: *mut c_void, flags: c_int) -> c_int;
     pub(super) fn zmq_msg_recv(message: *mut Message, socket: *mut c_void, flags: c_int) -> c_int;
     pub(super) fn zmq_msg_size(message: *const Message) -> usize;
     pub(super) fn zmq_msg_data(message: *mut Message) -> *mut c_void;

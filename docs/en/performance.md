@@ -2,7 +2,7 @@ English | [中文](../zh/performance.md)
 
 # Robot Bus and ROS 2 performance comparison
 
-[Pre-encoded CDR Topic](#matched-pre-encoded-cdr-topic-workload) · [Sensor payloads](#camera-and-lidar-sizes) · [Native Topic, Service, and Action APIs](#native-api-performance) · [Archive and reproduction](#archive-and-reproduction)
+[Pre-encoded CDR Topic](#matched-pre-encoded-cdr-topic-workload) · [Sensor payloads](#camera-and-lidar-sizes) · [One-to-many fan-out](#one-to-many-fan-out) · [Native Topic, Service, and Action APIs](#native-api-performance) · [Archive and reproduction](#archive-and-reproduction)
 
 ## 2026-11-20 same-host retest
 
@@ -128,11 +128,57 @@ A round passed when both send-window rates reached 90% of the target and loss af
 | 1920×1080 RGB | 30 | ROS 2 SHM | 30 [30–30] | 30 [30–30] | 0.00 [0.00–0.00] | 2,715 [2,713–2,718] | 14,185 [14,019–14,237] | 14,467 [14,319–14,560] | 3/3 |
 | 1920×1080 RGB | 30 | ROS 2 UDPv4 | 30 [30–30] | 29 [12–30] | 3.33 [0.00–60.00] | — | 3,475 [3,329–4,261] | 4,299 [3,488–4,690] | 1/3 |
 
+**Latencies in the table are in microseconds (µs)**: 2,900 µs is 2.9 ms, not 2.9 s. For example, at 640×480 RGB and 30 frames/s, Robot Bus TCP had a loaded p50 of 2,841 µs (2.841 ms) and a loaded p99 of 2,942 µs (2.942 ms). The one-at-a-time p50 is from a separate test that waits for the callback before sending again.
+
 1080p at 30 messages/s is about 187 MB/s of application data. Robot Bus TCP, IPC, and inproc, and ROS 2 SHM, delivered every frame in all three rounds. One-at-a-time median p50 on that row was 2.7 ms for SHM, 5.5 ms for inproc, 23.2 ms for TCP, and 25.2 ms for IPC. A Robot Bus message passes through the broker, so a large frame is copied an extra time. SHM shares the frame between the publisher and subscriber.
 
 UDP delivered both 256 KiB rates and 640×480 at 30 messages/s in all three rounds. On the first run, the larger frames did not arrive within 2 s during one-at-a-time sampling, so the rate trial was skipped. Those cells were rerun at the same fixed rate with one-at-a-time sampling turned off. The rerun lost a median 13.33% at 640×480 and 10 messages/s, 10.00% at 1080p and 10 messages/s (one round delivered nothing), and 3.33% at 1080p and 30 messages/s, where only one round passed. A dash in the one-at-a-time column means that cell has no complete serial sample. The kernel UDP socket buffer is 208 KiB, which is smaller than these frames, so fragments are dropped. The rerun logs are in `bench-results/20261120-2132-sensor-payload/udp-rate/`.
 
 Logs are in `bench-results/20261120-2132-sensor-payload/`. To reproduce, build both Release binaries in the same container and run [run_sensor.sh](../../benches/topic_cdr_perf/run_sensor.sh). The defaults are the sizes and rates above, with queue depth 8. The 64 B runner and its Fast DDS profiles are unchanged.
+
+### One-to-many fan-out
+
+On 2026-12-01, Robot Bus 3.3.0 and ROS 2 Humble were compared on an AMD EPYC 9554. One publisher sent pre-encoded CDR on one topic to 1, 2, 4, or 8 subscribers. The workloads were 64 B at 10,000 messages/s and 640×480 RGB (921,600 B/frame) at 10 or 30 frames/s. Each system ran in a single process with a separate node and callback executor thread for each subscriber. Robot Bus used a separate SUB socket per node and routed through its broker. ROS 2 used a dedicated Fast DDS SHM transport profile with intra-process delivery disabled. These results do not measure fan-out across processes or loaned-message zero-copy.
+
+Both Release binaries ran sequentially in the same isolated container with CPUs 32–39, 8 GiB of memory, and 512 MiB of `/dev/shm`. Robot Bus ZeroMQ HWM and ROS 2 best-effort KeepLast depth were 2048 for small messages and 8 for images. Each cell covers three rounds: wait for a warmup message to reach every subscriber, send at a fixed rate for 3 seconds, then drain for 100 ms. Completion latency is measured from before publish to the last subscriber entering its callback for that sequence number. P50 and p99 use only sequences that arrived at every subscriber before the cutoff; the summary also reports the worst subscriber's delivery rate and the fraction that reached everyone. At 10 fps, each round has at most 30 frames, so p99 is the slowest frame in that round.
+
+**All 144 trials delivered every message to every subscriber.** The slowest subscriber received at least 9,998 messages/s inside each small-message window and approximately 10 or 30 frames/s in the respective image windows. These are fixed-load results, not maximum throughput. No UDP output was observed in the 36 SHM trials.
+
+Median completion p50 across the three rounds, in order of **1 / 2 / 4 / 8 subscribers**:
+
+- **64 B at 10,000 messages/s (µs)**: ROS 2 SHM `23 / 26 / 33 / 58`; Robot Bus TCP `101 / 119 / 93 / 217`, IPC `103 / 118 / 90 / 112`, inproc `50 / 54 / 62 / 68`.
+- **640×480 RGB at 10 fps (ms)**: ROS 2 SHM `0.78 / 0.82 / 0.84 / 0.97`; Robot Bus TCP `1.46 / 1.95 / 2.94 / 4.90`, IPC `1.22 / 1.63 / 2.45 / 3.96`, inproc `0.41 / 0.43 / 0.48 / 0.49`.
+- **640×480 RGB at 30 fps (ms)**: ROS 2 SHM `0.75 / 0.75 / 0.80 / 0.91`; Robot Bus TCP `1.41 / 1.81 / 2.64 / 4.29`, IPC `1.25 / 1.65 / 2.34 / 3.66`, inproc `0.40 / 0.41 / 0.44 / 0.45`.
+
+With **8 subscribers**, small-message TCP and IPC p50 were 3.7× and 1.9× the SHM p50. Their p99 values were 3.09 ms and 0.96 ms versus 0.070 ms for SHM. At both image rates, TCP p50 was about 5× SHM, IPC about 4×, and inproc about half. At 10 fps, completion p99 for TCP / IPC / inproc / SHM was 13.07 / 4.21 / 0.70 / 1.06 ms; at 30 fps it was 12.43 / 3.96 / 0.69 / 1.13 ms.
+
+Raw callback timestamps, execution logs, binary hashes, and the full results are in `bench-results/20261201-cdr-fanout/`. The `summary.csv` includes the three-round ranges and ratios to SHM for p50 and p99 at every setting.
+
+Build both Release binaries and source Humble and the benchmark overlay, then run [run_fanout.sh](../../benches/topic_cdr_perf/run_fanout.sh) and validate and export the results with [summarize_fanout.py](../../benches/topic_cdr_perf/summarize_fanout.py):
+
+```bash
+bash benches/topic_cdr_perf/run_fanout.sh \
+  target/release/robot_bus_perf \
+  benches/ros2_perf/_ws/install/ros2_perf/lib/ros2_perf/ros2_perf_bench \
+  bench-results/replay-fanout
+python3 benches/topic_cdr_perf/summarize_fanout.py bench-results/replay-fanout
+```
+
+#### CPU usage at matched load
+
+The same three workloads, CPU affinity, and process layout were rerun for three rounds with 1 and 8 subscribers. The Linux process CPU clock counts user and kernel CPU time across all threads, including the Robot Bus broker and ZeroMQ threads or the ROS 2 Fast DDS threads. Only the 3-second send window is counted, excluding connection setup, warm-up, drain, and reporting. **100% means one logical CPU was fully busy**; multi-threaded totals can exceed 100%. Divide by eight to express usage as a percentage of all eight assigned logical CPUs.
+
+The publisher busy-waits to pace the 10,000 messages/s test. At the lower image rates, it sleeps first and spins briefly before each send. The CSV separates publisher-thread CPU from all other threads, but publisher-thread CPU still combines pacing and synchronous publishing. The process total is the measured cost of this benchmark, not an estimate of a production application's CPU budget.
+
+**All 72 trials delivered every message to every subscriber.** Median total process CPU across the three rounds, from **1 → 8 subscribers**:
+
+- **64 B at 10,000 messages/s**: ROS 2 SHM `130% → 287%`; Robot Bus TCP `220% → 336%`, IPC `222% → 364%`, inproc `166% → 372%`.
+- **640×480 RGB at 10 fps**: ROS 2 SHM `1.79% → 4.83%`; Robot Bus TCP `2.67% → 10.44%`, IPC `2.41% → 6.77%`, inproc `1.54% → 3.43%`.
+- **640×480 RGB at 30 fps**: ROS 2 SHM `4.88% → 12.15%`; Robot Bus TCP `6.86% → 22.33%`, IPC `6.37% → 17.68%`, inproc `3.79% → 8.77%`.
+
+At eight subscribers, both small-message publisher threads were close to 100%, but Robot Bus TCP still used about 17% more total CPU than SHM. At 10/30 fps, TCP used 2.16×/1.84× the SHM total and IPC used 1.40×/1.46×. The same-process-only inproc path used about 0.7× the SHM total at both image rates.
+
+Raw CPU times, per-round logs, and `summary.csv` with ranges and ratios to SHM are in `bench-results/20261201-cdr-fanout-cpu/`. To reproduce, rebuild both Release binaries, prefix the runner command above with `TOPIC_CDR_FANOUT_COUNTS='1 8'`, and specify a new output directory.
 
 ## Native API performance
 

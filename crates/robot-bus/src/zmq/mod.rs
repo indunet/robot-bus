@@ -167,20 +167,53 @@ impl Socket {
         self.send(last.as_ref(), flags)
     }
 
+    pub(crate) fn send_topic_owned(&self, topic: &[u8], payload: Vec<u8>) -> Result<()> {
+        // Small frames favor libzmq's inline/copy path over an allocation and
+        // external-buffer bookkeeping. The borrowed API can still reuse buffers.
+        if payload.len() < 64 * 1024 {
+            return self.send_multipart([topic, payload.as_slice()], 0);
+        }
+        // Initialize before sending the topic so an allocation failure cannot
+        // leave a partial multipart message on the socket.
+        let mut message = Message::from_vec(payload)?;
+        self.send(topic, ffi::SNDMORE)?;
+        self.send_message(&mut message, 0)
+    }
+
+    fn send_message(&self, message: &mut Message, flags: c_int) -> Result<()> {
+        // SAFETY: On success libzmq consumes the contents and resets the message;
+        // on failure it remains owned by the caller. Both states can be closed.
+        check(unsafe { ffi::zmq_msg_send(message.0.as_mut_ptr(), self.raw.as_ptr(), flags) })
+            .map(drop)
+    }
+
     pub fn recv_bytes(&self, flags: c_int) -> Result<Vec<u8>> {
-        Ok(self.recv(flags)?.bytes())
+        Ok(self.recv(flags)?.as_bytes().to_vec())
     }
 
     pub fn recv_multipart(&self, flags: c_int) -> Result<Vec<Vec<u8>>> {
         let mut parts = Vec::new();
         loop {
-            let mut message = self.recv(flags)?;
-            parts.push(message.bytes());
-            // SAFETY: message was initialized and contains the received part.
-            if unsafe { ffi::zmq_msg_more(message.0.as_ptr()) } == 0 {
+            let message = self.recv(flags)?;
+            parts.push(message.as_bytes().to_vec());
+            if !message.has_more() {
                 return Ok(parts);
             }
         }
+    }
+
+    /// Receive the topic and payload without copying, draining any extra parts.
+    pub(crate) fn recv_topic(&self, flags: c_int) -> Result<Option<(Message, Message)>> {
+        let topic = self.recv(flags)?;
+        if !topic.has_more() {
+            return Ok(None);
+        }
+        let payload = self.recv(flags)?;
+        let mut more = payload.has_more();
+        while more {
+            more = self.recv(flags)?.has_more();
+        }
+        Ok(Some((topic, payload)))
     }
 
     fn recv(&self, flags: c_int) -> Result<Message> {
@@ -329,19 +362,58 @@ impl Socket {
     }
 }
 
-struct Message(MaybeUninit<ffi::Message>);
+pub(crate) struct Message(MaybeUninit<ffi::Message>);
+
+// SAFETY: A message owns its libzmq reference independently of the socket.
+// libzmq's shared buffer reference counting and the external free callback
+// support release on any thread. Shared Rust access is read-only; sending or
+// closing the message requires exclusive access.
+unsafe impl Send for Message {}
+unsafe impl Sync for Message {}
 
 impl Message {
-    fn bytes(&mut self) -> Vec<u8> {
-        // SAFETY: The initialized message owns the data pointer for its whole
-        // length. Handle an empty message without making a slice from its pointer.
+    pub(super) fn from_vec(payload: Vec<u8>) -> Result<Self> {
+        unsafe extern "C" fn free_vec(_: *mut c_void, hint: *mut c_void) {
+            // SAFETY: This is the Box transferred by from_vec. libzmq calls
+            // this once when it no longer needs the payload.
+            drop(unsafe { Box::from_raw(hint.cast::<Vec<u8>>()) });
+        }
+        debug_assert!(!payload.is_empty());
+        let mut payload = Box::new(payload);
+        let data = payload.as_mut_ptr().cast();
+        let len = payload.len();
+        let hint = Box::into_raw(payload);
+        let mut raw = MaybeUninit::uninit();
+        // SAFETY: The buffer is live and uniquely owned, and hint owns its
+        // allocation. A successful init transfers that owner to libzmq.
+        let initialized = check(unsafe {
+            ffi::zmq_msg_init_data(raw.as_mut_ptr(), data, len, free_vec, hint.cast())
+        });
+        if let Err(err) = initialized {
+            // SAFETY: Failed init did not take ownership or call free_vec.
+            drop(unsafe { Box::from_raw(hint) });
+            return Err(err);
+        }
+        Ok(Self(raw))
+    }
+
+    fn has_more(&self) -> bool {
+        // SAFETY: The message has been initialized.
+        unsafe { ffi::zmq_msg_more(self.0.as_ptr()) != 0 }
+    }
+
+    pub(crate) fn as_bytes(&self) -> &[u8] {
+        // SAFETY: In bundled libzmq, zmq_msg_data only reads the message despite
+        // taking a mutable C pointer. It may point into this message (inline
+        // storage) or to a refcounted buffer. Both remain valid and immutable
+        // for the duration of this shared Rust borrow.
         unsafe {
-            let raw = self.0.as_mut_ptr();
+            let raw = self.0.as_ptr();
             let length = ffi::zmq_msg_size(raw);
             if length == 0 {
-                return Vec::new();
+                return &[];
             }
-            std::slice::from_raw_parts(ffi::zmq_msg_data(raw).cast::<u8>(), length).to_vec()
+            std::slice::from_raw_parts(ffi::zmq_msg_data(raw.cast_mut()).cast::<u8>(), length)
         }
     }
 }
@@ -464,5 +536,66 @@ mod tests {
             [vec![], payload, vec![]],
         );
         assert_eq!(recv.recv_multipart(DONTWAIT), Err(Error::EAGAIN));
+    }
+
+    #[test]
+    fn owned_topic_keeps_the_same_buffer_alive_across_threads() {
+        let context = Context::new();
+        let recv = context.socket(SocketType::PAIR).unwrap();
+        let send = context.socket(SocketType::PAIR).unwrap();
+        let endpoint = "inproc://zmq-owned-topic-test";
+        recv.bind(endpoint).unwrap();
+        send.connect(endpoint).unwrap();
+
+        let payload = vec![0xa5; 128 * 1024];
+        let address = payload.as_ptr() as usize;
+        send.send_topic_owned(b"/test", payload).unwrap();
+        let (topic, payload) = recv.recv_topic(0).unwrap().unwrap();
+        assert_eq!(topic.as_bytes(), b"/test");
+        drop((recv, send, context));
+        let payload = Arc::new(payload);
+        let other = Arc::clone(&payload);
+        std::thread::spawn(move || {
+            assert_eq!(other.as_bytes().as_ptr() as usize, address);
+            assert_eq!(other.as_bytes().len(), 128 * 1024);
+            assert!(other.as_bytes().iter().all(|&b| b == 0xa5));
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
+    fn recv_topic_drains_extra_parts_and_accepts_an_empty_payload() {
+        let context = Context::new();
+        let recv = context.socket(SocketType::PAIR).unwrap();
+        let send = context.socket(SocketType::PAIR).unwrap();
+        let endpoint = "inproc://zmq-topic-framing-test";
+        recv.bind(endpoint).unwrap();
+        send.connect(endpoint).unwrap();
+        send.send(b"single", 0).unwrap();
+        send.send_multipart([b"topic".as_slice(), b"", b"extra"], 0)
+            .unwrap();
+        send.send_topic_owned(b"next", vec![7]).unwrap();
+
+        assert!(recv.recv_topic(0).unwrap().is_none());
+        let (topic, payload) = recv.recv_topic(0).unwrap().unwrap();
+        assert_eq!(topic.as_bytes(), b"topic");
+        assert!(payload.as_bytes().is_empty());
+        let (topic, payload) = recv.recv_topic(0).unwrap().unwrap();
+        assert_eq!(topic.as_bytes(), b"next");
+        assert_eq!(payload.as_bytes(), &[7]);
+    }
+
+    #[test]
+    fn failed_owned_send_leaves_the_message_owned_by_the_caller() {
+        let context = Context::new();
+        let send = context.socket(SocketType::PAIR).unwrap();
+        let mut payload = Message::from_vec(vec![5; 64 * 1024]).unwrap();
+        assert_eq!(
+            send.send_message(&mut payload, DONTWAIT),
+            Err(Error::EAGAIN)
+        );
+        assert_eq!(payload.as_bytes().len(), 64 * 1024);
+        assert_eq!(payload.as_bytes()[0], 5);
     }
 }

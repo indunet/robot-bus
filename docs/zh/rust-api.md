@@ -247,6 +247,14 @@ executor.spin()?;
 
 `MutuallyExclusive`组内仍串行（同时最多一个在跑，只占一条 worker）。
 
+### Topic 缓冲区与所有权
+
+- `TopicPublisherRaw::publish(&buf)` 只在调用期间借用字节。原生 ZeroMQ 路径会用 `zmq_send` 复制一份，供异步发送使用；调用返回后可以修改或复用 `buf`。
+- `TopicPublisherRaw::publish_owned(buf)` 消耗 `Vec<u8>`，调用方不能再用它。对于原生 ZeroMQ 普通话题，载荷达到 **64 KiB（65,536 字节）** 时，SDK 用 `zmq_msg_init_data` 把原缓冲区和释放回调交给 ZeroMQ，而不复制载荷。ZeroMQ 不再需要该缓冲区时才释放它；发布成功不代表订阅者已收到。小包、状态话题和 WebSocket 仍走原有发送路径。
+- 类型化 `publish(&msg)` 仍先序列化。只有原生 ZeroMQ 普通话题走 `inproc`，且**序列化后的载荷**达到 64 KiB，才自动走所有权转移路径。交出的是序列化生成的 `Vec`，不是 `msg`；调用返回后仍可修改原对象。TCP、IPC 和 WebSocket 不会自动切换。
+
+这里省掉的是交给 ZeroMQ 时的一次用户态载荷复制，不是跨进程端到端零拷贝；TCP 和 IPC 仍经过内核 socket。原生 Node 的 raw 订阅回调直接读取接收帧，`&[u8]` 只在回调期间有效，需要保留时应自行复制。
+
 ### Callback group
 
 接近 ROS2：`MutuallyExclusive`（组内互斥，同时最多一个回调，多余的在组内排队）与 `Reentrant`（组内可并行，配合 `MultiThreadedExecutor`的常驻线程池）。节点默认有一个互斥 group；`callback_group`传 `None`时用默认组（与 ROS2把 group作为参数传入一致）。`SingleThreadedExecutor`上两种 group都在 poll线程串行执行。

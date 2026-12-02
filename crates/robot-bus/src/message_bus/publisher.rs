@@ -100,6 +100,14 @@ impl Publisher {
         sock.send_multipart([topic.as_bytes(), payload], 0)?;
         Ok(())
     }
+
+    /// Publish an owned payload. For large messages, ZeroMQ takes ownership
+    /// of the buffer instead of copying it at the send boundary.
+    pub fn publish_owned(&self, topic: &str, payload: Vec<u8>) -> Result<()> {
+        let sock = self.lock_socket()?;
+        sock.send_topic_owned(topic.as_bytes(), payload)?;
+        Ok(())
+    }
 }
 
 impl Drop for Publisher {

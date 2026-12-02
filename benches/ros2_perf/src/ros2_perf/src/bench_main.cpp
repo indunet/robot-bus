@@ -11,6 +11,7 @@
 #include <functional>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <numeric>
@@ -20,6 +21,7 @@
 #include <thread>
 #include <tuple>
 #include <vector>
+#include <time.h>
 
 #include "rclcpp/rclcpp.hpp"
 #include "rclcpp/serialization.hpp"
@@ -267,6 +269,23 @@ size_t trial_msg_count_fixed()
   return env_size("ROS2_PERF_GOODPUT_TRIAL_MSGS", kDefaultGoodputTrialMsgs);
 }
 
+rclcpp::SerializedMessage cdr_fixture()
+{
+  // Verify the fixture against the installed RMW before any timed send.
+  rclcpp::SerializedMessage serialized;
+  std_msgs::msg::UInt8MultiArray fixture;
+  fixture.data.resize(g_payload_len);
+  rclcpp::Serialization<std_msgs::msg::UInt8MultiArray>{}.serialize_message(&fixture, &serialized);
+  const auto & wire = serialized.get_rcl_serialized_message();
+  if (wire.buffer_length != g_cdr_prefix.size() + g_payload_len ||
+    !std::equal(g_cdr_prefix.begin(), g_cdr_prefix.end(), wire.buffer) ||
+    !std::equal(fixture.data.begin(), fixture.data.end(), wire.buffer + g_cdr_prefix.size()))
+  {
+    throw std::runtime_error("RMW CDR fixture does not match the benchmark layout");
+  }
+  return serialized;
+}
+
 class PubSubBench
 {
 public:
@@ -278,18 +297,8 @@ public:
     const std::string topic = "/ros2_perf/" + transport_ + "/msg";
 
     if (cdr_) {
-      // Verify the fixture against the installed RMW before any timed send.
-      std_msgs::msg::UInt8MultiArray fixture;
-      fixture.data.resize(g_payload_len);
-      rclcpp::Serialization<std_msgs::msg::UInt8MultiArray>{}.serialize_message(
-        &fixture, &serialized_);
+      serialized_ = cdr_fixture();
       const auto & wire = serialized_.get_rcl_serialized_message();
-      if (wire.buffer_length != g_cdr_prefix.size() + g_payload_len ||
-        !std::equal(g_cdr_prefix.begin(), g_cdr_prefix.end(), wire.buffer) ||
-        !std::equal(fixture.data.begin(), fixture.data.end(), wire.buffer + g_cdr_prefix.size()))
-      {
-        throw std::runtime_error("RMW CDR fixture does not match the benchmark layout");
-      }
       std::cout << "RAW payload {\"format\":\"cdr\",\"data_bytes\":" << g_payload_len
                 << ",\"prefix\":[";
       for (size_t i = 0; i < g_cdr_prefix.size(); ++i) {
@@ -802,6 +811,8 @@ private:
 class SpinExecutor
 {
 public:
+  ~SpinExecutor() { stop(); }
+
   void add(const std::vector<rclcpp::Node::SharedPtr> & nodes)
   {
     for (const auto & n : nodes) {
@@ -816,8 +827,8 @@ public:
 
   void stop()
   {
-    exec_.cancel();
     if (thread_.joinable()) {
+      exec_.cancel();
       thread_.join();
     }
   }
@@ -827,6 +838,147 @@ private:
     rclcpp::ExecutorOptions(), env_size("ROS2_PERF_EXECUTOR_THREADS", 2)};
   std::thread thread_;
 };
+
+uint64_t cpu_clock_ns(clockid_t id)
+{
+  timespec ts{};
+  if (clock_gettime(id, &ts) != 0) {
+    throw std::runtime_error("failed to read CPU clock");
+  }
+  return static_cast<uint64_t>(ts.tv_sec) * 1'000'000'000 + ts.tv_nsec;
+}
+
+void run_cdr_fanout(const std::string & transport)
+{
+  const size_t count = env_size("TOPIC_CDR_FANOUT_SUBSCRIBERS", 1);
+  const size_t rate = env_size("TOPIC_CDR_FANOUT_RATE", 10);
+  const size_t seconds = env_size("TOPIC_CDR_FANOUT_SECONDS", 3);
+  if (count == 0 || rate == 0 || seconds == 0 ||
+    rate > std::numeric_limits<size_t>::max() / seconds)
+  {
+    throw std::runtime_error("invalid fan-out settings");
+  }
+  const size_t planned = rate * seconds;
+  const std::string topic = "/ros2_perf/fanout";
+  const auto type = "std_msgs/msg/UInt8MultiArray";
+  const auto pub_node = std::make_shared<rclcpp::Node>("fanout_pub");
+  const auto pub = pub_node->create_generic_publisher(topic, type, msg_qos());
+  auto serialized = cdr_fixture();
+  auto * body = serialized.get_rcl_serialized_message().buffer + g_cdr_prefix.size();
+
+  struct Reader {
+    std::mutex mu;
+    bool ready = false;
+    // Indexed by publisher sequence. Zero means there was no callback.
+    std::vector<uint64_t> arrivals_ns;
+    size_t duplicates = 0;
+    size_t invalid = 0;
+  };
+  std::vector<Reader> readers(count);
+  std::vector<rclcpp::Node::SharedPtr> nodes;
+  std::vector<rclcpp::GenericSubscription::SharedPtr> subscriptions;
+  std::vector<std::unique_ptr<SpinExecutor>> executors;
+  for (size_t id = 0; id < count; ++id) {
+    auto & reader = readers[id];
+    reader.arrivals_ns.resize(planned);
+    nodes.push_back(std::make_shared<rclcpp::Node>("fanout_sub_" + std::to_string(id)));
+    subscriptions.push_back(nodes.back()->create_generic_subscription(
+      topic, type, msg_qos(), [&reader, planned](std::shared_ptr<rclcpp::SerializedMessage> msg) {
+        const auto arrival = now_ns();
+        const auto & sample = msg->get_rcl_serialized_message();
+        std::lock_guard<std::mutex> lock(reader.mu);
+        if (sample.buffer_length != g_cdr_prefix.size() + g_payload_len ||
+          !std::equal(g_cdr_prefix.begin(), g_cdr_prefix.end(), sample.buffer))
+        {
+          ++reader.invalid;
+          return;
+        }
+        const auto * data = sample.buffer + g_cdr_prefix.size();
+        const auto epoch = read_u64(data, 8);
+        const auto seq = read_u64(data, 16);
+        if (epoch == 0 && seq == 0) {
+          reader.ready = true;
+        } else if (epoch == 1 && seq < planned) {
+          if (reader.arrivals_ns[seq] == 0) {
+            reader.arrivals_ns[seq] = arrival;
+          } else {
+            ++reader.duplicates;
+          }
+        } else {
+          ++reader.invalid;
+        }
+      }));
+    executors.push_back(std::make_unique<SpinExecutor>());
+    executors.back()->add({nodes.back()});
+  }
+  for (auto & exec : executors) {
+    exec->start();
+  }
+  const auto ready_deadline = std::chrono::steady_clock::now() + 10s;
+  do {
+    pub->publish(serialized);
+    std::this_thread::sleep_for(20ms);
+    if (std::chrono::steady_clock::now() >= ready_deadline) {
+      throw std::runtime_error("not all subscribers received warmup");
+    }
+  } while (!std::all_of(readers.begin(), readers.end(), [](Reader & reader) {
+      std::lock_guard<std::mutex> lock(reader.mu);
+      return reader.ready;
+    }));
+
+  using Clock = std::chrono::steady_clock;
+  const auto pace = [](Clock::time_point deadline) {
+      for (;;) {
+        const auto remain = deadline - Clock::now();
+        if (remain <= Clock::duration::zero()) {
+          return;
+        }
+        if (remain > 2ms) {
+          std::this_thread::sleep_for(remain - 1ms);
+        }
+      }
+    };
+  std::vector<uint64_t> sent_ns;
+  sent_ns.reserve(planned);
+  const auto process_start = cpu_clock_ns(CLOCK_PROCESS_CPUTIME_ID);
+  const auto publisher_start = cpu_clock_ns(CLOCK_THREAD_CPUTIME_ID);
+  const auto start = Clock::now();
+  const auto start_ns = now_ns();
+  for (size_t seq = 0; seq < planned; ++seq) {
+    pace(start + std::chrono::duration_cast<Clock::duration>(
+      std::chrono::duration<double>(static_cast<double>(seq) / rate)));
+    const auto timestamp = now_ns();
+    write_payload(body, timestamp, 1, seq);
+    pub->publish(serialized);
+    sent_ns.push_back(timestamp);
+  }
+  pace(start + std::chrono::seconds(seconds));
+  const auto send_end_ns = now_ns();
+  const auto publisher_cpu_ns = cpu_clock_ns(CLOCK_THREAD_CPUTIME_ID) - publisher_start;
+  const auto process_cpu_ns = cpu_clock_ns(CLOCK_PROCESS_CPUTIME_ID) - process_start;
+  std::this_thread::sleep_for(100ms);
+  const auto settled_ns = now_ns();
+  for (auto & exec : executors) {
+    exec->stop();
+  }
+  std::cout << "RAW fanout {\"transport\":" << std::quoted(transport)
+            << ",\"data_bytes\":" << g_payload_len << ",\"prefix\":";
+  raw_samples(std::cout, {g_cdr_prefix.begin(), g_cdr_prefix.end()});
+  std::cout << ",\"target_hz\":" << rate << ",\"start_ns\":" << start_ns
+            << ",\"send_end_ns\":" << send_end_ns << ",\"settled_ns\":" << settled_ns
+            << ",\"process_cpu_ns\":" << process_cpu_ns
+            << ",\"publisher_cpu_ns\":" << publisher_cpu_ns
+            << ",\"sent_ns\":";
+  raw_samples(std::cout, sent_ns);
+  std::cout << ",\"readers\":[";
+  for (size_t id = 0; id < count; ++id) {
+    const auto & reader = readers[id];
+    std::cout << (id == 0 ? "" : ",") << "{\"arrivals_ns\":";
+    raw_samples(std::cout, reader.arrivals_ns);
+    std::cout << ",\"duplicates\":" << reader.duplicates << ",\"invalid\":" << reader.invalid << '}';
+  }
+  std::cout << "]}\n";
+}
 
 std::string env_summary()
 {
@@ -1032,6 +1184,11 @@ int main(int argc, char ** argv)
     }
     return s;
   }();
+  if (only == "cdr-fanout") {
+    run_cdr_fanout(mode);
+    rclcpp::shutdown();
+    return 0;
+  }
   const bool cdr = only == "cdr-topic";
   const bool only_message = cdr || only == "message" || only == "msg" || only == "pubsub";
   const size_t svc_iters = env_size("ROS2_PERF_SVC_ITERS", kDefaultIters);

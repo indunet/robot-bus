@@ -5,6 +5,7 @@
 
 #[path = "federation.rs"]
 mod federation;
+mod fanout;
 #[path = "native.rs"]
 mod native;
 #[path = "pacing.rs"]
@@ -37,6 +38,17 @@ fn perf_only() -> String {
 fn main() {
     let _guard = lock_broker();
     let only = perf_only();
+    if only == "cdr-fanout" {
+        let ctx = Context::new();
+        let broker =
+            RobotBusBroker::start_with_context(&ctx, perf_broker_config()).expect("start broker");
+        for transport in ["tcp", "ipc", "inproc"] {
+            let options = options_for(&broker, transport).expect("transport options");
+            fanout::run(&ctx, transport, &options).expect("fan-out trial");
+        }
+        broker.stop().expect("stop broker");
+        return;
+    }
     let cdr = only == "cdr-topic";
     let only_message = cdr || matches!(only.as_str(), "message" | "msg" | "pubsub" | "pub/sub");
     let only_federation = matches!(only.as_str(), "federation" | "fed" | "federated");

@@ -148,7 +148,7 @@ impl DirectDispatch {
 }
 
 struct Pending {
-    samples: VecDeque<(Arc<Vec<u8>>, usize)>,
+    samples: VecDeque<(Arc<zmq::Message>, usize)>,
     outstanding: usize,
     running: usize,
     active: bool,
@@ -199,7 +199,7 @@ impl NativeSubscription {
         }
     }
 
-    fn push(self: &Arc<Self>, payload: Arc<Vec<u8>>, offset: usize) {
+    fn push(self: &Arc<Self>, payload: Arc<zmq::Message>, offset: usize) {
         let mut pending = self.pending.lock().unwrap();
         if !pending.active {
             return;
@@ -247,7 +247,7 @@ impl NativeSubscription {
             self.waker.wake();
         }
         if let Some((payload, offset)) = payload {
-            let _ = run_callback(|| (self.callback.callback)(&payload[offset..]));
+            let _ = run_callback(|| (self.callback.callback)(&payload.as_bytes()[offset..]));
         }
         let mut pending = self.pending.lock().unwrap();
         pending.running -= 1;
@@ -329,10 +329,13 @@ impl TopicReader {
                     if items[0].is_readable() {
                         // Bound the batch so subscribe/unsubscribe and shutdown cannot starve.
                         for _ in 0..64 {
-                            let Ok(frames) = socket.recv_multipart(zmq::DONTWAIT) else {
-                                break;
-                            };
-                            filters.deliver(frames);
+                            match socket.recv_topic(zmq::DONTWAIT) {
+                                Ok(Some((topic, payload))) => {
+                                    filters.deliver(topic.as_bytes(), payload);
+                                }
+                                Ok(None) => {}
+                                Err(_) => break,
+                            }
                         }
                     }
                 }
@@ -427,16 +430,13 @@ impl Filters {
         Ok(())
     }
 
-    fn deliver(&mut self, mut frames: Vec<Vec<u8>>) {
-        if frames.len() < 2 {
-            return;
-        }
-        let payload = Arc::new(std::mem::take(&mut frames[1]));
-        let topic = String::from_utf8_lossy(&frames[0]);
+    fn deliver(&mut self, topic: &[u8], payload: zmq::Message) {
+        let payload = Arc::new(payload);
+        let topic = String::from_utf8_lossy(topic);
         if is_internal_topic(&topic) {
             for sub in self.subscriptions.values_mut() {
                 if let Some(filter) = &mut sub.retained {
-                    if let Some(offset) = filter.accept(&topic, &payload) {
+                    if let Some(offset) = filter.accept(&topic, payload.as_bytes()) {
                         sub.queue.push(Arc::clone(&payload), offset);
                     }
                 }
@@ -459,6 +459,10 @@ mod tests {
     use crate::runtime::CallbackGroup;
 
     const WAIT: Duration = Duration::from_secs(2);
+
+    fn payload(value: u8) -> Arc<zmq::Message> {
+        Arc::new(zmq::Message::from_vec(vec![value]).unwrap())
+    }
 
     fn subscription(
         ready: &Arc<ReadyTopics>,
@@ -485,7 +489,7 @@ mod tests {
         let running = Arc::new(AtomicBool::new(false));
         let ready = Arc::new(ReadyTopics::new(Some(&pool), &running));
         let (manual, manual_rx) = subscription(&ready, 1);
-        manual.push(Arc::new(vec![1]), 0);
+        manual.push(payload(1), 0);
         assert!(!ready.is_empty());
         assert!(manual_rx.try_recv().is_err());
         assert!(ready.dispatch(Some(&pool)));
@@ -496,12 +500,12 @@ mod tests {
         running.store(true, Ordering::Release);
         {
             let _guard = ready.enable_direct_dispatch();
-            continuous.push(Arc::new(vec![2]), 0);
+            continuous.push(payload(2), 0);
             assert!(ready.is_empty());
             assert_eq!(continuous_rx.recv_timeout(WAIT).unwrap(), 2);
 
             running.store(false, Ordering::Release);
-            shutdown.push(Arc::new(vec![3]), 0);
+            shutdown.push(payload(3), 0);
             assert!(!ready.is_empty());
             assert!(shutdown_rx.try_recv().is_err());
         }
@@ -509,7 +513,7 @@ mod tests {
         // spin_some also sets the running flag, but the direct gate stays closed.
         running.store(true, Ordering::Release);
         let (stepped, stepped_rx) = subscription(&ready, 1);
-        stepped.push(Arc::new(vec![4]), 0);
+        stepped.push(payload(4), 0);
         assert_eq!(ready.queue.lock().unwrap().len(), 2);
         assert!(stepped_rx.try_recv().is_err());
         assert!(ready.dispatch(Some(&pool)));
@@ -537,7 +541,7 @@ mod tests {
         let _guard = ready.enable_direct_dispatch();
         let (sub, rx) = subscription(&ready, 2);
         for sample in 1..=10 {
-            sub.push(Arc::new(vec![sample]), 0);
+            sub.push(payload(sample), 0);
         }
         assert_eq!(ready.queue.lock().unwrap().len(), 1);
         assert!(!ready.dispatch(Some(&pool)));
@@ -546,7 +550,7 @@ mod tests {
         release_tx.send(()).unwrap();
         drained_rx.recv_timeout(WAIT).unwrap();
         let (new_sub, new_rx) = subscription(&ready, 1);
-        new_sub.push(Arc::new(vec![11]), 0);
+        new_sub.push(payload(11), 0);
         assert!(new_rx.try_recv().is_err());
         assert_eq!(ready.queue.lock().unwrap().len(), 2);
         assert!(ready.dispatch(Some(&pool)));
@@ -592,13 +596,16 @@ mod tests {
 
         let _guard = ready.enable_direct_dispatch();
         let (sub, _rx) = subscription(&ready, 4);
-        sub.push(Arc::new(vec![1]), 0);
+        sub.push(payload(1), 0);
         assert!(ready.has_deferred());
 
         release_tx.send(()).unwrap();
         let deadline = std::time::Instant::now() + WAIT;
         while !saw.load(Ordering::SeqCst) {
-            assert!(std::time::Instant::now() < deadline, "completion did not wake");
+            assert!(
+                std::time::Instant::now() < deadline,
+                "completion did not wake"
+            );
             std::thread::sleep(Duration::from_millis(1));
         }
     }

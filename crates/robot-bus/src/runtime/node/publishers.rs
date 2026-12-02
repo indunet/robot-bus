@@ -48,6 +48,15 @@ impl TopicPublisherRaw {
         }
     }
 
+    /// Publish an owned payload. Native streaming topics can hand large
+    /// buffers to ZeroMQ without a copy; other backends use the borrowed path.
+    pub fn publish_owned(&self, payload: Vec<u8>) -> Result<()> {
+        match &self.backend {
+            TopicPublisherBackend::Zmq(inner) => inner.publish_owned(&self.topic, payload),
+            _ => self.publish(&payload),
+        }
+    }
+
     pub fn high_water_mark(&self) -> Result<HighWaterMark> {
         match &self.backend {
             TopicPublisherBackend::Zmq(inner) => inner.high_water_mark(),
@@ -91,8 +100,18 @@ impl<M: WireMessage> TopicPublisher<M> {
         self.inner.topic()
     }
 
+    /// Serialize and publish a borrowed message. Native `inproc` publishers
+    /// can hand large serialized buffers directly to ZeroMQ.
     pub fn publish(&self, msg: &M) -> Result<()> {
-        self.inner.publish(&msg.to_wire())
+        let payload = msg.to_wire();
+        match &self.inner.backend {
+            TopicPublisherBackend::Zmq(inner) if inner.endpoint().starts_with("inproc://") => {
+                // The transport applies the size threshold. Only the encoded
+                // buffer is transferred; the caller still owns `msg`.
+                inner.publish_owned(&self.inner.topic, payload)
+            }
+            _ => self.inner.publish(&payload),
+        }
     }
 
     pub fn high_water_mark(&self) -> Result<HighWaterMark> {
@@ -101,5 +120,82 @@ impl<M: WireMessage> TopicPublisher<M> {
 
     pub fn set_high_water_mark(&self, hwm: HighWaterMark) -> Result<()> {
         self.inner.set_high_water_mark(hwm)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+    use crate::typed::WireError;
+    use crate::zmq::{Context, SocketType};
+
+    struct TestMessage {
+        bytes: Vec<u8>,
+        encoded_address: AtomicUsize,
+    }
+
+    impl WireMessage for TestMessage {
+        fn to_wire(&self) -> Vec<u8> {
+            let bytes = self.bytes.clone();
+            self.encoded_address
+                .store(bytes.as_ptr() as usize, Ordering::Relaxed);
+            bytes
+        }
+
+        fn from_wire(bytes: &[u8]) -> std::result::Result<Self, WireError> {
+            Ok(Self {
+                bytes: bytes.to_vec(),
+                encoded_address: AtomicUsize::new(0),
+            })
+        }
+    }
+
+    #[test]
+    fn typed_inproc_transfers_the_encoded_buffer_at_the_size_threshold() {
+        let ctx = Context::new();
+        let endpoint = "inproc://typed-publisher-buffer-test";
+        let subscriber = ctx.socket(SocketType::SUB).unwrap();
+        subscriber.set_subscribe(b"/test").unwrap();
+        subscriber.set_rcvtimeo(100).unwrap();
+        subscriber.bind(endpoint).unwrap();
+        let bus =
+            BusPublisher::with_context_hwm(&ctx, Some(endpoint), HighWaterMark::STREAM).unwrap();
+        let connected = (0..20).any(|_| {
+            bus.publish("/test", b"ready").unwrap();
+            subscriber.recv_topic(0).is_ok()
+        });
+        assert!(connected, "subscription was not propagated");
+        let publisher = TopicPublisher {
+            inner: TopicPublisherRaw {
+                backend: TopicPublisherBackend::Zmq(Arc::new(bus)),
+                topic: "/test".into(),
+                _topology: None,
+            },
+            _marker: PhantomData,
+        };
+
+        for (size, transferred) in [(64 * 1024 - 1, false), (64 * 1024, true)] {
+            let mut msg = TestMessage {
+                bytes: vec![42; size],
+                encoded_address: AtomicUsize::new(0),
+            };
+            publisher.publish(&msg).unwrap();
+            msg.bytes[0] = 9;
+
+            let received = loop {
+                let (_, received) = subscriber.recv_topic(0).unwrap().unwrap();
+                if received.as_bytes() != b"ready" {
+                    break received;
+                }
+            };
+            let bytes = received.as_bytes();
+            assert_eq!(bytes.len(), size);
+            assert!(bytes.iter().all(|&byte| byte == 42));
+            let same_address =
+                bytes.as_ptr() as usize == msg.encoded_address.load(Ordering::Relaxed);
+            assert_eq!(same_address, transferred);
+        }
     }
 }

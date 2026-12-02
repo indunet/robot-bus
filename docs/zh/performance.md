@@ -2,7 +2,7 @@
 
 # Robot Bus 与 ROS 2 性能对比
 
-[预编码 CDR Topic](#预编码-cdr-topic-对照) · [传感器负载](#相机和激光雷达量级) · [原生 API 的 Topic、Service、Action](#原生-api-性能) · [归档与复现](#归档与复现)
+[预编码 CDR Topic](#预编码-cdr-topic-对照) · [传感器负载](#相机和激光雷达量级) · [一发多订阅](#一发多订阅) · [原生 API 的 Topic、Service、Action](#原生-api-性能) · [归档与复现](#归档与复现)
 
 ## 2026-11-20 同机复测
 
@@ -95,6 +95,8 @@ python3 benches/topic_cdr_perf/summarize.py bench-results/replay-cdr-topic
 
 达标条件不变：窗口内收发都达到目标的 90%，排空后丢失不超过 1%。逐条延迟是一次发一条、收到后再发下一条，单条超过 2 秒没有收到就停止该路径，后面的速率试验不再进行。
 
+**延迟单位是微秒（µs）**：2,900 µs = 2.9 ms，不是 2.9 秒。以 640×480 RGB、30 帧/秒的 Robot Bus TCP 为例，负载 p50 为 2,841 µs（2.841 ms），负载 p99 为 2,942 µs（2.942 ms）。这两列与等待回调再发下一条的「逐条 p50」不是同一个测量窗口。
+
 | 负载 | 目标条数/s | 路径 | 实际发送/s | 窗口内接收/s | 排空后丢失率 (%) | 逐条 p50 (µs) | 负载 p50 (µs) | 负载 p99 (µs) | 达标轮数 |
 | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 256 KiB | 10 | Robot Bus TCP | 10 [10–10] | 10 [10–10] | 0.00 [0.00–0.00] | 766 [735–838] | 790 [740–856] | 1,148 [1,052–1,187] | 3/3 |
@@ -133,6 +135,50 @@ python3 benches/topic_cdr_perf/summarize.py bench-results/replay-cdr-topic
 UDP 的 256 KiB 两个速率，以及 640×480 的 30 条/秒，三轮都收齐。更大的帧在第一次跑的时候，逐条采样 2 秒内等不到下一条，速率试验被跳过。这些格子后来用同一套固定速率单独补测，不再做逐条采样。补测结果是：640×480 的 10 条/秒中位丢失 13.33%，1080p 的 10 条/秒中位丢失 10.00%（一轮全部丢失），1080p 的 30 条/秒中位丢失 3.33%，三轮里只有一轮达标。逐条延迟那一列的「—」表示这组没有完整的逐条样本。内核 UDP 套接字缓冲是 208 KiB，一帧比缓冲大，分片会丢。补测日志在 `bench-results/20261120-2132-sensor-payload/udp-rate/`。
 
 日志在 `bench-results/20261120-2132-sensor-payload/`。复现时在同一容器里构建两个 Release 程序，然后运行 [run_sensor.sh](../../benches/topic_cdr_perf/run_sensor.sh)。默认负载和速率就是上面这组，队列深度默认 8。64 B 测试的入口和 Fast DDS 配置没有改。
+
+### 一发多订阅
+
+2026-12-01 在 AMD EPYC 9554 上用 Robot Bus 3.3.0 与 ROS 2 Humble 补测。一个发布者向同一个 Topic 发送预编码 CDR，订阅者数量依次为 1、2、4、8。负载为 64 B × 10,000 条/秒，以及 640×480 RGB（每帧 921,600 B）× 10 或 30 帧/秒。两边各自在单个进程内运行，每个订阅者有独立节点和一个回调执行线程；Robot Bus 的订阅节点各用一个 SUB socket，发布仍经过 broker。ROS 2 使用独立的 Fast DDS SHM transport 配置，关闭进程内传递。这个结果不代表多个进程之间的扇出，也不是借用消息的零拷贝测试。
+
+两个 Release 二进制在同一隔离容器中顺序运行，限制为 CPU 32–39、8 GiB 内存和 512 MiB `/dev/shm`。Robot Bus 的 ZeroMQ HWM、ROS 2 best-effort KeepLast 深度，小消息均设 2048，图像均设 8。每档测三轮；所有订阅者收到预热消息后再开始计时，按目标速率发送 3 秒，排空 100 ms。每条消息按序号配对：从发布前到最后一个订阅者进入回调为「到齐延迟」。p50/p99 只统计排空截止前到齐的帧，另外报告最差订阅者的投递率和到齐率，避免漏帧让延迟看起来更低。10 fps 每轮最多 30 帧，该档 p99 实际是单轮最慢的一帧。
+
+**144 个试验全部收齐。** 最慢订阅者的窗口内接收速率，小消息各轮均不低于 9,998 条/秒，图像各轮都约为目标 10 或 30 帧/秒。这些是固定速率下的结果，不是最大吞吐测试。SHM 的 36 个试验均未观测到 UDP 发包。
+
+下列到齐 p50 为三轮中位数，每组数依次对应 **1 / 2 / 4 / 8 个订阅者**：
+
+- **64 B，10,000 条/秒（µs）**：ROS 2 SHM `23 / 26 / 33 / 58`；Robot Bus TCP `101 / 119 / 93 / 217`，IPC `103 / 118 / 90 / 112`，inproc `50 / 54 / 62 / 68`。
+- **640×480 RGB，10 帧/秒（ms）**：ROS 2 SHM `0.78 / 0.82 / 0.84 / 0.97`；Robot Bus TCP `1.46 / 1.95 / 2.94 / 4.90`，IPC `1.22 / 1.63 / 2.45 / 3.96`，inproc `0.41 / 0.43 / 0.48 / 0.49`。
+- **640×480 RGB，30 帧/秒（ms）**：ROS 2 SHM `0.75 / 0.75 / 0.80 / 0.91`；Robot Bus TCP `1.41 / 1.81 / 2.64 / 4.29`，IPC `1.25 / 1.65 / 2.34 / 3.66`，inproc `0.40 / 0.41 / 0.44 / 0.45`。
+
+到 **8 个订阅者**时，64 B 的 TCP/IPC p50 分别是 SHM 的 3.7/1.9 倍；p99 分别为 3.09 ms 和 0.96 ms，SHM 为 0.070 ms。图像两档的 TCP p50 都约为 SHM 的 5 倍，IPC 约为 4 倍，inproc 约为一半。以 10 fps 为例，TCP / IPC / inproc / SHM 的到齐 p99 分别为 13.07 / 4.21 / 0.70 / 1.06 ms；30 fps 时分别为 12.43 / 3.96 / 0.69 / 1.13 ms。
+
+原始回调时间戳、执行日志、二进制哈希和各档完整汇总在 `bench-results/20261201-cdr-fanout/`，其中 `summary.csv` 保留了各档三轮 p50/p99 的范围和相对 SHM 的倍数。
+
+在已构建两个 Release 二进制并加载 Humble 与 benchmark overlay 的环境中，用 [run_fanout.sh](../../benches/topic_cdr_perf/run_fanout.sh) 运行，再用 [summarize_fanout.py](../../benches/topic_cdr_perf/summarize_fanout.py) 校验并导出 CSV：
+
+```bash
+bash benches/topic_cdr_perf/run_fanout.sh \
+  target/release/robot_bus_perf \
+  benches/ros2_perf/_ws/install/ros2_perf/lib/ros2_perf/ros2_perf_bench \
+  bench-results/replay-fanout
+python3 benches/topic_cdr_perf/summarize_fanout.py bench-results/replay-fanout
+```
+
+#### 相同负载下的 CPU 占用
+
+沿用上面的核绑定、进程布局和三组负载，选择 1 和 8 个订阅者各复测三轮。Linux 的进程 CPU 时钟累计所有线程的用户态和内核态 CPU 时间；Robot Bus 包含 broker 和 ZeroMQ 工作线程，ROS 2 包含 Fast DDS 线程。只统计 3 秒发送窗口，不含建连、预热、排空和生成报告。**100% 表示用满一个逻辑 CPU**，多线程合计可以超过 100%；若按绑定的 8 个逻辑 CPU 的总容量看，下列百分比除以 8 即可。
+
+10,000 条/秒档的发布线程会忙等控速，图像低频档会先睡眠、再短暂忙等。CSV 同时给出发布线程和其余线程的 CPU 占用；发布线程包含控速和同步发布，后两者没有再拆分。因此进程总占用是这套测试的实测成本，不能直接当作业务代码的 CPU 预算。
+
+**72 个试验全部收齐。** 以下为整进程 CPU 占用的三轮中位数，每组为 **1 → 8 个订阅者**：
+
+- **64 B，10,000 条/秒**：ROS 2 SHM `130% → 287%`；Robot Bus TCP `220% → 336%`，IPC `222% → 364%`，inproc `166% → 372%`。
+- **640×480 RGB，10 帧/秒**：ROS 2 SHM `1.79% → 4.83%`；Robot Bus TCP `2.67% → 10.44%`，IPC `2.41% → 6.77%`，inproc `1.54% → 3.43%`。
+- **640×480 RGB，30 帧/秒**：ROS 2 SHM `4.88% → 12.15%`；Robot Bus TCP `6.86% → 22.33%`，IPC `6.37% → 17.68%`，inproc `3.79% → 8.77%`。
+
+8 个订阅者时，小消息的发布线程两边都接近 100%，但 Robot Bus TCP 的总占用仍比 SHM 高约 17%。图像 10/30 fps 的 TCP 总占用分别是 SHM 的 2.16/1.84 倍，IPC 为 1.40/1.46 倍；仅限同进程的 inproc 两档都约为 SHM 的 0.7 倍。
+
+原始 CPU 时间、每轮日志和包含最小值、最大值及 SHM 比值的 `summary.csv` 在 `bench-results/20261201-cdr-fanout-cpu/`。复现时，重新构建两个 Release 程序，在上面的运行命令前加 `TOPIC_CDR_FANOUT_COUNTS='1 8'`，并指定一个新的输出目录。
 
 ## 原生 API 性能
 

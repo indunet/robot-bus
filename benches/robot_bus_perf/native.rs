@@ -188,8 +188,18 @@ pub fn run_pubsub(
 
     let worker = thread::spawn(move || {
         thread::sleep(after_subscribe);
+        // The two Vec cases both model a producer that materializes a fresh
+        // buffer per frame. Default CDR mode keeps reusing its staging buffer.
+        let send_mode = std::env::var("ROBOT_BUS_PERF_TOPIC_SEND").unwrap_or_default();
         let result = measure_pubsub(&transport, scenario, &receiver, |payload| {
-            publisher.publish(&topic, payload)
+            match send_mode.as_str() {
+                "vec-copy" => {
+                    let frame = payload.to_vec();
+                    publisher.publish(&topic, &frame)
+                }
+                "vec-owned" => publisher.publish_owned(&topic, payload.to_vec()),
+                _ => publisher.publish(&topic, payload),
+            }
         });
         shutdown.shutdown();
         result
