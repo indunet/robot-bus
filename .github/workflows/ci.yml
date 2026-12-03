@@ -30,7 +30,11 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - name: Install protobuf compiler (codegen)
+      - name: Install protobuf compiler (Python codegen)
+        uses: ./.github/actions/install-protoc
+        with:
+          key: GENCODE_PROTOC
+      - name: Install protobuf compiler (Rust codegen)
         uses: ./.github/actions/install-protoc
         with:
           key: CPP_PROTOC
