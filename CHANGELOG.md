@@ -6,6 +6,8 @@ Record changes under the applicable version. Explain what changed, why it change
 
 ## [Unreleased]
 
+## [3.4.0]
+
 ### Breaking
 
 - ROS 2 bridge (Rust, Python, C++): `TopicQos` is split into `RosQos` (ROS endpoints) and `BusQos` (bus endpoints, depth only). `.add()` no longer fails; `build()` validates every route and reports all problems together, including duplicate routes, a topic bridged in both directions, and a service or action served twice.

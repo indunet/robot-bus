@@ -52,6 +52,8 @@ use robot_bus::{RobotBusBroker};
     thread::sleep(Duration::from_millis(300));
 
     let qos_ros = RosQos::keep_last(MSG_HWM as u32).best_effort();
+    // Match the ROS peer's default reliable Action endpoints in both directions.
+    let qos_action = RosQos::keep_last(MSG_HWM as u32).reliable();
     let qos_bus = BusQos::depth(MSG_HWM as u32);
     let mut bridge = Ros2Bridge::new("ros2_bridge_perf")
         .bus_tcp("localhost")
@@ -82,13 +84,13 @@ use robot_bus::{RobotBusBroker};
         .mapper(TriggerServiceMapper)
         .add()
         .action()
-        .from_ros("/perf/r2b/fib", qos_ros)
+        .from_ros("/perf/r2b/fib", qos_action)
         .to_bus("/perf/r2b/fib", qos_bus)
         .mapper(FibonacciActionMapper)
         .add()
         .action()
         .from_bus("/perf/b2r/fib", qos_bus)
-        .to_ros("/perf/b2r/fib", qos_ros)
+        .to_ros("/perf/b2r/fib", qos_action)
         .mapper(FibonacciActionMapper)
         .add()
         .build()

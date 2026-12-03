@@ -46,6 +46,7 @@ fn render(results: &[ScenarioResult], env_lines: &[String], zh: bool) -> String 
         md.push_str("\n## 方法\n\n");
         md.push_str("- 进程内 broker + `Ros2Bridge`；ROS 与 bus 各一条 peer。\n");
         md.push_str("- 场景：64B `std_msgs/String`；Image 默认 640×480 rgb8；Trigger / Fibonacci 双向（KeepLast 与 topic 档一致）。\n");
+        md.push_str("- Fibonacci 双向的 ROS 端使用可靠 QoS（`reliable`），与 ROS 对端默认值匹配。\n");
         md.push_str("- 吞吐：限速发送约 1s，二分搜索丢包 ≤ 1% 的最大可持续速率。\n");
         md.push_str("- 延迟：另做限速抽样（发一条等收到再发）。\n\n");
         md.push_str("## 结果\n\n");
@@ -53,6 +54,7 @@ fn render(results: &[ScenarioResult], env_lines: &[String], zh: bool) -> String 
         md.push_str("\n## Method\n\n");
         md.push_str("- In-process broker + `Ros2Bridge`; one ROS peer and one bus peer.\n");
         md.push_str("- Scenarios: 64B `std_msgs/String`; Image 640×480 rgb8 default; Trigger / Fibonacci both directions (KeepLast matches topic benches).\n");
+        md.push_str("- Both Fibonacci routes use reliable ROS QoS to match the peer's defaults.\n");
         md.push_str("- Goodput: paced ~1s trials, binary search max rate with loss ≤ 1%.\n");
         md.push_str("- Latency: separate paced samples (send one, wait, repeat).\n\n");
         md.push_str("## Results\n\n");
