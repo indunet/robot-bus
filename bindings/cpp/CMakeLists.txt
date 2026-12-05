@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(robot_bus_cpp VERSION 3.4.0 LANGUAGES CXX)
+project(robot_bus_cpp VERSION 3.4.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -113,11 +113,16 @@ if(_robot_bus_generate)
       "and ${ROBOT_BUS_PROTO_ROOT} is not available to regenerate them. "
       "Install the protobuf that matches bindings/cpp/generated, or build from a git checkout that contains proto/.")
   endif()
-  if(NOT Protobuf_PROTOC_EXECUTABLE)
+  set(_robot_bus_protoc "${Protobuf_PROTOC_EXECUTABLE}")
+  # Config packages can export the compiler target without setting the module variable.
+  if(NOT _robot_bus_protoc AND TARGET protobuf::protoc)
+    get_target_property(_robot_bus_protoc protobuf::protoc LOCATION)
+  endif()
+  if(NOT _robot_bus_protoc)
     message(FATAL_ERROR "protoc was not found next to the protobuf runtime")
   endif()
   execute_process(
-    COMMAND "${Protobuf_PROTOC_EXECUTABLE}" --version
+    COMMAND "${_robot_bus_protoc}" --version
     OUTPUT_VARIABLE _robot_bus_protoc_version
     OUTPUT_STRIP_TRAILING_WHITESPACE
     ERROR_QUIET)
@@ -130,7 +135,7 @@ if(_robot_bus_generate)
     endif()
   endif()
   set(ROBOT_BUS_GENERATED_ROOT "${CMAKE_CURRENT_BINARY_DIR}/generated")
-  message(STATUS "robot_bus: generating C++ stubs with ${Protobuf_PROTOC_EXECUTABLE} into ${ROBOT_BUS_GENERATED_ROOT}")
+  message(STATUS "robot_bus: generating C++ stubs with ${_robot_bus_protoc} into ${ROBOT_BUS_GENERATED_ROOT}")
 else()
   set(ROBOT_BUS_GENERATED_ROOT "${ROBOT_BUS_PREGENERATED_ROOT}")
   message(STATUS "robot_bus: using pregenerated C++ stubs in ${ROBOT_BUS_GENERATED_ROOT}")
@@ -156,7 +161,7 @@ if(ROBOT_BUS_BUILD_MSGS)
       OUTPUT ${ROBOT_BUS_PB_SOURCES}
       COMMAND ${CMAKE_COMMAND} -E rm -rf "${ROBOT_BUS_GENERATED_ROOT}"
       COMMAND ${CMAKE_COMMAND} -E make_directory "${_gen_root}"
-      COMMAND ${Protobuf_PROTOC_EXECUTABLE}
+      COMMAND "${_robot_bus_protoc}"
               --proto_path=${ROBOT_BUS_PROTO_ROOT}
               --cpp_out=dllexport_decl=ROBOT_BUS_MSGS_API:${_gen_root}
               ${ROBOT_BUS_PROTO_FILES}

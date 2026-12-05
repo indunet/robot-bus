@@ -6,7 +6,7 @@ use std::time::Duration;
 use crate::mapper::{ActionMapper, BusQos, Direction, RosQos, ServiceMapper, TopicMapper};
 
 pub use crate::constants::{
-    ACTION_CALL_TIMEOUT, ACTION_CONCURRENCY, SERVICE_CALL_TIMEOUT, SERVICE_CONCURRENCY,
+    ACTION_ACCEPT_TIMEOUT, ACTION_CONCURRENCY, SERVICE_CALL_TIMEOUT, SERVICE_CONCURRENCY,
 };
 
 pub(crate) struct RouteSpec {
@@ -49,7 +49,10 @@ pub(crate) struct ActionRouteSpec {
     pub(crate) bus_action: String,
     pub(crate) mapper: Arc<dyn ActionMapper>,
     pub(crate) direction: Direction,
-    pub(crate) timeout: Duration,
+    /// Shared deadline for server discovery and goal acceptance.
+    pub(crate) accept_timeout: Duration,
+    /// `None` waits until the goal finishes or the caller cancels it.
+    pub(crate) result_timeout: Option<Duration>,
     pub(crate) concurrency: usize,
     pub(crate) ros_qos: RosQos,
     pub(crate) bus_qos: BusQos,

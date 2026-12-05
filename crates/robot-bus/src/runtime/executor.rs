@@ -125,6 +125,7 @@ pub struct Executor {
     next_action_id: u64,
     worker_pool: Option<WorkerPool>,
     running: Arc<AtomicBool>,
+    worker_ready_pending: Arc<AtomicBool>,
     started: bool,
     closed: bool,
     thread: Option<JoinHandle<()>>,
@@ -212,6 +213,7 @@ impl Executor {
             next_action_id: 1,
             worker_pool,
             running,
+            worker_ready_pending: Arc::new(AtomicBool::new(false)),
             started: false,
             closed: false,
             thread: None,
@@ -863,9 +865,13 @@ impl Executor {
         let reply_tx = self.reply_tx.clone();
         let wake_rx = self.wake_rx.take();
         let worker_pool = self.worker_pool.clone();
+        let worker_ready_pending = Arc::clone(&self.worker_ready_pending);
         let handle = thread::spawn(move || {
             let _direct_topics = ready_topics.enable_direct_dispatch();
             while running.load(Ordering::Acquire) {
+                if worker_ready_pending.swap(false, Ordering::AcqRel) {
+                    send_worker_ready(&registrations);
+                }
                 spin_once_inner(
                     &mut registrations,
                     &mut timers,
@@ -878,6 +884,7 @@ impl Executor {
                     DEFAULT_POLL_TIMEOUT_MS,
                 );
             }
+            disconnect_workers(&registrations);
         });
         self.thread = Some(handle);
         Ok(())
@@ -892,7 +899,7 @@ impl Executor {
         if let Some(handle) = self.thread.take() {
             let _ = handle.join();
         }
-        self.disconnect_workers();
+        disconnect_workers(&self.socket_registrations);
         self.close_sockets();
         // Join resident workers after the poll thread has stopped submitting.
         self.worker_pool = None;
@@ -954,42 +961,13 @@ impl Executor {
 
     /// Re-advertise service/action workers after the broker restarts.
     pub(crate) fn resend_worker_ready(&mut self) {
+        if self.started {
+            self.worker_ready_pending.store(true, Ordering::Release);
+            self.waker.wake();
+            return;
+        }
         self.sync_worker_registrations();
-        for reg in &self.socket_registrations {
-            match reg {
-                Registration::Service(worker) => {
-                    if let Err(err) = worker.send_control(b"READY") {
-                        log::debug!("resend service READY failed: {err}");
-                    }
-                }
-                Registration::Action(worker) => {
-                    if let Err(err) = worker.send_control(b"READY") {
-                        log::debug!("resend action READY failed: {err}");
-                    }
-                }
-                _ => {}
-            }
-        }
-        for worker in &self.service_registrations {
-            if let Err(err) = worker.send_control(b"READY") {
-                log::debug!("resend service READY failed: {err}");
-            }
-        }
-        for worker in &self.action_registrations {
-            if let Err(err) = worker.send_control(b"READY") {
-                log::debug!("resend action READY failed: {err}");
-            }
-        }
-    }
-
-    fn disconnect_workers(&mut self) {
-        for reg in &self.socket_registrations {
-            match reg {
-                Registration::Service(worker) => worker.disconnect(),
-                Registration::Action(worker) => worker.disconnect(),
-                _ => {}
-            }
-        }
+        send_worker_ready(&self.socket_registrations);
     }
 
     fn close_sockets(&mut self) {
@@ -1017,6 +995,29 @@ impl Default for Executor {
 impl Drop for Executor {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+fn send_worker_ready(registrations: &[Registration]) {
+    for registration in registrations {
+        let result = match registration {
+            Registration::Service(worker) => worker.send_control(b"READY", zmq::DONTWAIT),
+            Registration::Action(worker) => worker.send_control(b"READY", zmq::DONTWAIT),
+            _ => continue,
+        };
+        if let Err(error) = result {
+            log::debug!("resend worker READY failed: {error}");
+        }
+    }
+}
+
+fn disconnect_workers(registrations: &[Registration]) {
+    for registration in registrations {
+        match registration {
+            Registration::Service(worker) => worker.disconnect(),
+            Registration::Action(worker) => worker.disconnect(),
+            _ => {}
+        }
     }
 }
 

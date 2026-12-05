@@ -46,8 +46,9 @@ flow; RPC directions describe where the initiating client lives.
 | `/deadline` | `/fibonacci` | Bus → ROS, same action | Typed `timeout` and ROS confirms cancellation |
 
 The demo computes exactly `order` Fibonacci terms. Orders outside 1–30 are
-rejected; order 13 deliberately aborts. Normal actions have a 10-second bridge
-budget; the deadline route has 0.4 seconds. The slow service takes 2 seconds but
+rejected; order 13 deliberately aborts. Normal actions have a 10-second result
+timeout; the deadline route's result timeout is 0.4 seconds. Acceptance stays at
+the 30-second default. The slow service takes 2 seconds but
 its bridge budget is 0.4 seconds. A timeout is **not** rollback; the ROS service
 still completes. Topic establishment is asynchronous, so the test may repeat the
 same idempotent command within a bounded window. RPCs are not automatically retried.

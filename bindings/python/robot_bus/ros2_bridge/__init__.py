@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from robot_bus.ros2_bridge.builder import (
-    ACTION_CALL_TIMEOUT,
+    ACTION_ACCEPT_TIMEOUT,
     CONSOLE_DETECT_TIMEOUT,
     SERVICE_CALL_TIMEOUT,
     Action,
@@ -37,7 +37,7 @@ from robot_bus.ros2_bridge.mappers import __all__ as _MAPPER_EXPORTS
 from robot_bus.ros2_bridge.registry import register_mapper
 
 __all__ = [
-    "ACTION_CALL_TIMEOUT",
+    "ACTION_ACCEPT_TIMEOUT",
     "CONSOLE_DETECT_TIMEOUT",
     "SERVICE_CALL_TIMEOUT",
     "Action",

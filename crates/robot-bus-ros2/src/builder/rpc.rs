@@ -5,7 +5,7 @@ use crate::mapper::{ActionMapper, BusQos, Direction, ServiceMapper};
 
 use super::config::Ros2BridgeBuilder;
 use super::specs::{
-    ACTION_CALL_TIMEOUT, ACTION_CONCURRENCY, SERVICE_CALL_TIMEOUT, SERVICE_CONCURRENCY,
+    ACTION_ACCEPT_TIMEOUT, ACTION_CONCURRENCY, SERVICE_CALL_TIMEOUT, SERVICE_CONCURRENCY,
 };
 use super::{IntoActionMapper, IntoServiceMapper, RosQos};
 
@@ -80,14 +80,15 @@ pub struct ActionPair {
     direction: Direction,
 }
 
-/// After mapper: [`ActionReady::timeout`] / [`ActionReady::add`].
+/// After mapper: [`ActionReady::accept_timeout`] / [`ActionReady::result_timeout`] / [`ActionReady::add`].
 pub struct ActionReady {
     parent: Ros2BridgeBuilder,
     ros_action: String,
     bus_action: String,
     mapper: Arc<dyn ActionMapper>,
     direction: Direction,
-    timeout: Duration,
+    accept_timeout: Duration,
+    result_timeout: Option<Duration>,
     concurrency: usize,
     ros_qos: RosQos,
     bus_qos: BusQos,
@@ -243,7 +244,8 @@ impl ActionPair {
             bus_action: self.bus_action,
             mapper: mapper.into_action_mapper(),
             direction: self.direction,
-            timeout: ACTION_CALL_TIMEOUT,
+            accept_timeout: ACTION_ACCEPT_TIMEOUT,
+            result_timeout: None,
             concurrency: ACTION_CONCURRENCY,
             ros_qos: self.ros_qos,
             bus_qos: self.bus_qos,
@@ -252,9 +254,22 @@ impl ActionPair {
 }
 
 impl ActionReady {
-    /// Override the default action goal timeout ([`ACTION_CALL_TIMEOUT`]).
-    pub fn timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = timeout;
+    /// Time allowed to reach the server and have the goal accepted
+    /// (default [`ACTION_ACCEPT_TIMEOUT`]).
+    ///
+    /// Server discovery and acceptance share this one deadline. It does not
+    /// limit how long the goal may run.
+    pub fn accept_timeout(mut self, timeout: Duration) -> Self {
+        self.accept_timeout = timeout;
+        self
+    }
+
+    /// Limit how long a goal may run after it is accepted.
+    ///
+    /// The default is no limit, so a navigation goal is not cancelled when the
+    /// accept budget expires. On expiry the bridge cancels the goal.
+    pub fn result_timeout(mut self, timeout: Duration) -> Self {
+        self.result_timeout = Some(timeout);
         self
     }
 
@@ -270,7 +285,8 @@ impl ActionReady {
             self.bus_action,
             self.mapper,
             self.direction,
-            self.timeout,
+            self.accept_timeout,
+            self.result_timeout,
             self.concurrency,
             self.ros_qos,
             self.bus_qos,

@@ -31,10 +31,10 @@ def build_bridge(api_url):
         builder = (builder.service().from_bus(PREFIX + "/" + name, bus)
                    .to_ros(PREFIX + "/" + name, ros)
                    .mapper(TriggerServiceMapper()).timeout(timeout).add())
-    for name, timeout in (("fibonacci", 10), ("deadline", 0.4)):
+    for name, result_timeout in (("fibonacci", 10), ("deadline", 0.4)):
         builder = (builder.action().from_bus(PREFIX + "/" + name, bus)
                    .to_ros(PREFIX + "/fibonacci", ros)
-                   .mapper(FibonacciActionMapper()).timeout(timeout).add())
+                   .mapper(FibonacciActionMapper()).result_timeout(result_timeout).add())
     return builder.build()
 
 

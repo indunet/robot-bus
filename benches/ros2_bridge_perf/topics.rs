@@ -16,14 +16,18 @@ use crate::config::{
 use crate::pacing::{run_pub_trial, spin_bus};
 use crate::support::{ScenarioResult, now_ns};
 
-pub(crate) fn bench_ros_to_bus_string(ros_node: &rclrs::Node, bus_ctx: &Context) -> ScenarioResult {
+pub(crate) fn bench_ros_to_bus_string(
+    ros_node: &rclrs::Node,
+    bus_ctx: &Context,
+    bus_options: &NodeOptions,
+) -> ScenarioResult {
     let scenario = "string ROS→bus";
     let topic = "/perf/r2b/str";
     let count = Arc::new(AtomicUsize::new(0));
     let latencies = Arc::new(Mutex::new(Vec::<u64>::new()));
     let record = Arc::new(AtomicBool::new(true));
 
-    let mut bus = Node::with_context_options(bus_ctx, "perf_bus_sub_str", NodeOptions::tcp());
+    let mut bus = Node::with_context_options(bus_ctx, "perf_bus_sub_str", bus_options.clone());
     let cnt = Arc::clone(&count);
     let lat = Arc::clone(&latencies);
     let rec = Arc::clone(&record);
@@ -67,7 +71,11 @@ pub(crate) fn bench_ros_to_bus_string(ros_node: &rclrs::Node, bus_ctx: &Context)
     })
 }
 
-pub(crate) fn bench_bus_to_ros_string(ros_node: &rclrs::Node, bus_ctx: &Context) -> ScenarioResult {
+pub(crate) fn bench_bus_to_ros_string(
+    ros_node: &rclrs::Node,
+    bus_ctx: &Context,
+    bus_options: &NodeOptions,
+) -> ScenarioResult {
     let scenario = "string bus→ROS";
     let topic = "/perf/b2r/str";
     let count = Arc::new(AtomicUsize::new(0));
@@ -97,7 +105,7 @@ pub(crate) fn bench_bus_to_ros_string(ros_node: &rclrs::Node, bus_ctx: &Context)
         }
     };
 
-    let mut bus = Node::with_context_options(bus_ctx, "perf_bus_pub_str", NodeOptions::tcp());
+    let mut bus = Node::with_context_options(bus_ctx, "perf_bus_pub_str", bus_options.clone());
     let pub_ = match bus.create_publisher_raw_with_qos(topic, QosProfile::keep_last(MSG_HWM)) {
         Ok(p) => p,
         Err(err) => {
@@ -115,14 +123,18 @@ pub(crate) fn bench_bus_to_ros_string(ros_node: &rclrs::Node, bus_ctx: &Context)
     })
 }
 
-pub(crate) fn bench_ros_to_bus_image(ros_node: &rclrs::Node, bus_ctx: &Context) -> ScenarioResult {
+pub(crate) fn bench_ros_to_bus_image(
+    ros_node: &rclrs::Node,
+    bus_ctx: &Context,
+    bus_options: &NodeOptions,
+) -> ScenarioResult {
     let scenario = format!("image {}x{} ROS→bus", image_width(), image_height());
     let topic = "/perf/r2b/img";
     let count = Arc::new(AtomicUsize::new(0));
     let latencies = Arc::new(Mutex::new(Vec::<u64>::new()));
     let record = Arc::new(AtomicBool::new(true));
 
-    let mut bus = Node::with_context_options(bus_ctx, "perf_bus_sub_img", NodeOptions::tcp());
+    let mut bus = Node::with_context_options(bus_ctx, "perf_bus_sub_img", bus_options.clone());
     let cnt = Arc::clone(&count);
     let lat = Arc::clone(&latencies);
     let rec = Arc::clone(&record);
@@ -163,7 +175,11 @@ pub(crate) fn bench_ros_to_bus_image(ros_node: &rclrs::Node, bus_ctx: &Context) 
     })
 }
 
-pub(crate) fn bench_bus_to_ros_image(ros_node: &rclrs::Node, bus_ctx: &Context) -> ScenarioResult {
+pub(crate) fn bench_bus_to_ros_image(
+    ros_node: &rclrs::Node,
+    bus_ctx: &Context,
+    bus_options: &NodeOptions,
+) -> ScenarioResult {
     let scenario = format!("image {}x{} bus→ROS", image_width(), image_height());
     let topic = "/perf/b2r/img";
     let count = Arc::new(AtomicUsize::new(0));
@@ -193,7 +209,7 @@ pub(crate) fn bench_bus_to_ros_image(ros_node: &rclrs::Node, bus_ctx: &Context) 
         }
     };
 
-    let mut bus = Node::with_context_options(bus_ctx, "perf_bus_pub_img", NodeOptions::tcp());
+    let mut bus = Node::with_context_options(bus_ctx, "perf_bus_pub_img", bus_options.clone());
     let pub_ = match bus.create_publisher_raw_with_qos(topic, QosProfile::keep_last(MSG_HWM)) {
         Ok(p) => p,
         Err(err) => {

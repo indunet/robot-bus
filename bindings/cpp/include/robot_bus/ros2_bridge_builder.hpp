@@ -63,7 +63,9 @@ struct ActionRouteSpec {
   std::string ros_action;
   std::string bus_action;
   Direction direction = Direction::Ros2ToBus;
-  double timeout_secs = kActionCallTimeoutSecs;
+  double accept_timeout_secs = kActionAcceptTimeoutSecs;
+  /// `< 0` means the goal may run until it finishes or the caller cancels it.
+  double result_timeout_secs = -1.0;
   std::size_t concurrency = kActionConcurrency;
   ActionBuiltin builtin = ActionBuiltin::Fibonacci;
   std::shared_ptr<ActionMapper> custom;
@@ -513,8 +515,17 @@ class Ros2BridgeActionReady {
   Ros2BridgeActionReady(Ros2BridgeActionReady &&) noexcept = default;
   Ros2BridgeActionReady &operator=(Ros2BridgeActionReady &&) noexcept = default;
 
-  Ros2BridgeActionReady &&timeout(double timeout_secs) && {
-    timeout_secs_ = timeout_secs;
+  /// Seconds to discover the server and accept the goal (one shared deadline).
+  /// Does not limit how long the goal may run. Default `kActionAcceptTimeoutSecs`.
+  Ros2BridgeActionReady &&accept_timeout(double timeout_secs) && {
+    accept_timeout_secs_ = timeout_secs;
+    return std::move(*this);
+  }
+
+  /// Seconds the goal may run after acceptance. `< 0` means no limit (the default).
+  /// On expiry the bridge cancels the goal.
+  Ros2BridgeActionReady &&result_timeout(double timeout_secs) && {
+    result_timeout_secs_ = timeout_secs;
     return std::move(*this);
   }
 
@@ -533,7 +544,8 @@ class Ros2BridgeActionReady {
   Direction direction_;
   RosQos ros_qos_ = RosQos::ros_default();
   BusQos bus_qos_ = BusQos::stream();
-  double timeout_secs_ = kActionCallTimeoutSecs;
+  double accept_timeout_secs_ = kActionAcceptTimeoutSecs;
+  double result_timeout_secs_ = -1.0;
   std::size_t concurrency_ = kActionConcurrency;
   detail::ActionBuiltin builtin_ = detail::ActionBuiltin::Fibonacci;
   std::shared_ptr<ActionMapper> custom_;
@@ -826,7 +838,8 @@ inline Ros2BridgeBuilder Ros2BridgeActionReady::add() && {
   spec.ros_action = std::move(ros_action_);
   spec.bus_action = std::move(bus_action_);
   spec.direction = direction_;
-  spec.timeout_secs = timeout_secs_;
+  spec.accept_timeout_secs = accept_timeout_secs_;
+  spec.result_timeout_secs = result_timeout_secs_;
   spec.concurrency = concurrency_;
   spec.builtin = builtin_;
   spec.custom = std::move(custom_);

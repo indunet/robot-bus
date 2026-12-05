@@ -9,9 +9,9 @@ use std::time::{Duration, Instant};
 use prost::Message as ProstMessage;
 use rclrs::IntoPrimitiveOptions;
 use robot_bus::example_interfaces::action::v1::{FibonacciGoal, FibonacciResult};
-use robot_bus_ros2::vendor::std_srvs::srv as ros_std_srvs;
 use robot_bus::std_srvs::srv::v1::{TriggerRequest, TriggerResponse};
 use robot_bus::{Context, Node, NodeOptions};
+use robot_bus_ros2::vendor::std_srvs::srv as ros_std_srvs;
 
 use crate::config::{MSG_HWM, rpc_qos};
 use crate::pacing::{run_pub_trial, spin_bus};
@@ -25,6 +25,7 @@ impl std::task::Wake for NoopWake {
 pub(crate) fn bench_ros_to_bus_trigger(
     ros_node: &rclrs::Node,
     bus_ctx: &Context,
+    bus_options: &NodeOptions,
 ) -> ScenarioResult {
     let scenario = "trigger ROS→bus";
     let name = "/perf/r2b/trigger";
@@ -32,7 +33,7 @@ pub(crate) fn bench_ros_to_bus_trigger(
     let latencies = Arc::new(Mutex::new(Vec::<u64>::new()));
     let record = Arc::new(AtomicBool::new(true));
 
-    let mut bus = Node::with_context_options(bus_ctx, "perf_bus_svc_r2b", NodeOptions::tcp());
+    let mut bus = Node::with_context_options(bus_ctx, "perf_bus_svc_r2b", bus_options.clone());
     if let Err(err) = bus.create_service_raw_with_qos(
         name,
         rpc_qos(),
@@ -97,6 +98,7 @@ pub(crate) fn bench_ros_to_bus_trigger(
 pub(crate) fn bench_bus_to_ros_trigger(
     ros_node: &rclrs::Node,
     bus_ctx: &Context,
+    bus_options: &NodeOptions,
 ) -> ScenarioResult {
     let scenario = "trigger bus→ROS";
     let name = "/perf/b2r/trigger";
@@ -117,7 +119,7 @@ pub(crate) fn bench_bus_to_ros_trigger(
         }
     };
 
-    let mut bus = Node::with_context_options(bus_ctx, "perf_bus_cli_b2r", NodeOptions::tcp());
+    let mut bus = Node::with_context_options(bus_ctx, "perf_bus_cli_b2r", bus_options.clone());
     let client = match bus.create_client_raw_with_qos(name, rpc_qos()) {
         Ok(c) => c,
         Err(err) => {
@@ -151,6 +153,7 @@ pub(crate) fn bench_bus_to_ros_trigger(
 pub(crate) fn bench_ros_to_bus_fibonacci(
     ros_node: &rclrs::Node,
     bus_ctx: &Context,
+    bus_options: &NodeOptions,
 ) -> ScenarioResult {
     let scenario = "fibonacci ROS→bus";
     let name = "/perf/r2b/fib";
@@ -158,7 +161,7 @@ pub(crate) fn bench_ros_to_bus_fibonacci(
     let latencies = Arc::new(Mutex::new(Vec::<u64>::new()));
     let record = Arc::new(AtomicBool::new(true));
 
-    let mut bus = Node::with_context_options(bus_ctx, "perf_bus_act_r2b", NodeOptions::tcp());
+    let mut bus = Node::with_context_options(bus_ctx, "perf_bus_act_r2b", bus_options.clone());
     if let Err(err) = bus.create_action_server_raw_with_qos(
         name,
         rpc_qos(),
@@ -244,6 +247,7 @@ pub(crate) fn bench_ros_to_bus_fibonacci(
 pub(crate) fn bench_bus_to_ros_fibonacci(
     ros_node: &rclrs::Node,
     bus_ctx: &Context,
+    bus_options: &NodeOptions,
 ) -> ScenarioResult {
     let scenario = "fibonacci bus→ROS";
     let name = "/perf/b2r/fib";
@@ -277,7 +281,7 @@ pub(crate) fn bench_bus_to_ros_fibonacci(
         }
     };
 
-    let mut bus = Node::with_context_options(bus_ctx, "perf_bus_act_cli", NodeOptions::tcp());
+    let mut bus = Node::with_context_options(bus_ctx, "perf_bus_act_cli", bus_options.clone());
     let client = match bus.create_action_client_raw_with_qos(name, rpc_qos()) {
         Ok(c) => c,
         Err(err) => {

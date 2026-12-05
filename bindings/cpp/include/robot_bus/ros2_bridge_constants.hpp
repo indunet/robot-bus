@@ -15,7 +15,7 @@ inline constexpr double kConsoleDetectTimeoutSecs = 2.0;
 inline constexpr double kSnapshotIntervalSecs = 1.0;
 
 inline constexpr double kServiceCallTimeoutSecs = 5.0;
-inline constexpr double kActionCallTimeoutSecs = 30.0;
+inline constexpr double kActionAcceptTimeoutSecs = 30.0;
 inline constexpr std::size_t kServiceConcurrency = 4;
 inline constexpr std::size_t kActionConcurrency = 8;
 

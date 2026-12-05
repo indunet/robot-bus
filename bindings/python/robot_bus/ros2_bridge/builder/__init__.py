@@ -2,7 +2,7 @@
 
 from .bridge import Ros2Bridge
 from .config import (
-    ACTION_CALL_TIMEOUT,
+    ACTION_ACCEPT_TIMEOUT,
     ACTION_CONCURRENCY,
     CONSOLE_DETECT_TIMEOUT,
     SERVICE_CALL_TIMEOUT,
@@ -41,7 +41,7 @@ from .topic import (
 )
 
 __all__ = [
-    "ACTION_CALL_TIMEOUT",
+    "ACTION_ACCEPT_TIMEOUT",
     "ACTION_CONCURRENCY",
     "CONSOLE_DETECT_TIMEOUT",
     "SERVICE_CALL_TIMEOUT",

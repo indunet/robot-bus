@@ -60,8 +60,8 @@ Each topic, service, and action endpoint is a **name + QoS**. ROS endpoints take
 .from_bus(bus_name, BusQos).to_ros(ros_name, RosQos).mapper(...).add()
 .service().from_ros(ros_name, RosQos).to_bus(bus_name, BusQos).mapper(...).timeout()?.concurrency()?.add()
 .service().from_bus(bus_name, BusQos).to_ros(ros_name, RosQos).mapper(...).timeout()?.concurrency()?.add()
-.action().from_ros(ros_name, RosQos).to_bus(bus_name, BusQos).mapper(...).timeout()?.concurrency()?.add()
-.action().from_bus(bus_name, BusQos).to_ros(ros_name, RosQos).mapper(...).timeout()?.concurrency()?.add()
+.action().from_ros(ros_name, RosQos).to_bus(bus_name, BusQos).mapper(...).accept_timeout()?.result_timeout()?.concurrency()?.add()
+.action().from_bus(bus_name, BusQos).to_ros(ros_name, RosQos).mapper(...).accept_timeout()?.result_timeout()?.concurrency()?.add()
 ```
 
 Prefer the named `RosQos` presets (`default()`, `sensor_data()`, `latched()`; C++ uses `ros_default()` because `default` is a keyword) on ROS endpoints and `BusQos.stream()` / `BusQos.depth(n)` on bus endpoints. Custom ROS depth uses `RosQos.keep_last(n).reliable()` / `.best_effort()`. A bus endpoint has no reliability or durability to choose, so `BusQos` carries only a depth, and a ROS QoS passed to a bus endpoint is rejected (compile error in Rust / C++, `TypeError` in Python). Direction is the `from_ros → to_bus` / `from_bus → to_ros` chain. For services and actions this is the **request / goal direction**: `from_ros → to_bus` exposes a ROS proxy server backed by a bus server; `from_bus → to_ros` exposes a bus proxy server backed by a ROS server. Responses, feedback, and results travel back to the caller. **`both` is not allowed**. Typical ROS service QoS (matching `services_default`) is `RosQos.default()`. Typical bus RPC QoS is `BusQos.stream()` (depth → DEALER HWM). Action applies the ROS profile to goal / result / cancel services and the feedback topic; the status topic stays the ROS action-status default.
@@ -101,7 +101,7 @@ Mount several topics on one bridge by `.add()` then starting the next route. A s
 .add()
 ```
 
-- Default timeouts: service **5s**, action goal **30s**
+- Default timeouts: service **5s**. Action acceptance **30s**, one shared deadline for server discovery and goal acceptance in every language. Action results are not timed out unless `.result_timeout(...)` is set; on expiry the bridge cancels the goal.
 - Topic routes default to **eager** ROS subscriptions (`build()` creates them immediately so the ROS graph shows the bridge). Opt in to on-demand ROS2→bus with `.lazy()` on that route only.
 
 ### `.lazy()` (opt-in ROS2→bus)

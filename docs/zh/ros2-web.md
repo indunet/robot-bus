@@ -42,7 +42,7 @@ Compose 只在回环地址开放 8080、15560 端口。DDS 留在容器内部
 | `/deadline` | `/fibonacci` | Bus → ROS，同一 Action | 返回 `timeout`，ROS 确认收到取消 |
 
 示例计算恰好 `order` 项 Fibonacci 数列。项数超出 1–30 时拒绝，13 项用于主动中止演示。
-普通 Action 的桥接预算是 10 秒，deadline 路由是 0.4 秒。slow 服务运行 2 秒，桥接预算
+普通 Action 的结果超时是 10 秒，deadline 路由的结果超时是 0.4 秒。接受超时仍是默认 30 秒。slow 服务运行 2 秒，桥接预算
 为 0.4 秒。**超时不是回滚**，ROS 服务仍会完成。订阅建立是异步的，Topic 测试可在有限
 时间内重复同一条幂等指令；RPC 不自动重试。
 

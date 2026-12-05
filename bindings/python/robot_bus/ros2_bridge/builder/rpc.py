@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Optional
 
 from .config import (
-    ACTION_CALL_TIMEOUT,
+    ACTION_ACCEPT_TIMEOUT,
     ACTION_CONCURRENCY,
     SERVICE_CALL_TIMEOUT,
     SERVICE_CONCURRENCY,
@@ -236,11 +236,18 @@ class ActionReady:
         self._direction = direction
         self._ros_qos = ros_qos
         self._bus_qos = bus_qos
-        self._timeout = ACTION_CALL_TIMEOUT
+        self._accept_timeout = ACTION_ACCEPT_TIMEOUT
+        self._result_timeout: Optional[float] = None
         self._concurrency = ACTION_CONCURRENCY
 
-    def timeout(self, timeout_secs: float) -> "ActionReady":
-        self._timeout = timeout_secs
+    def accept_timeout(self, timeout_secs: float) -> "ActionReady":
+        """Seconds to discover the server and accept the goal (one shared deadline)."""
+        self._accept_timeout = timeout_secs
+        return self
+
+    def result_timeout(self, timeout_secs: Optional[float]) -> "ActionReady":
+        """Seconds the goal may run after acceptance. ``None`` does not cancel it."""
+        self._result_timeout = timeout_secs
         return self
 
     def concurrency(self, n: int) -> "ActionReady":
@@ -255,7 +262,8 @@ class ActionReady:
                 "bus_action": self._bus_action,
                 "mapper": self._mapper,
                 "direction": self._direction,
-                "timeout": self._timeout,
+                "accept_timeout": self._accept_timeout,
+                "result_timeout": self._result_timeout,
                 "concurrency": self._concurrency,
                 "ros_qos": self._ros_qos,
                 "bus_qos": self._bus_qos,

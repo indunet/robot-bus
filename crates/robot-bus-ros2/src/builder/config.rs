@@ -11,10 +11,10 @@ use rclrs::{Context as RosContext, CreateBasicExecutor, SpinOptions};
 use crate::drop_stats::RouteHealth;
 use crate::mapper::{ActionMapper, BusQos, Direction, RosQos, ServiceMapper, TopicMapper};
 use crate::observe::{self, ConsoleRoute};
-use robot_bus::console_topics;
 use robot_bus::discovery::DiscoverOpts;
 use robot_bus::errors::{BusError, Result};
 use robot_bus::runtime::{MultiThreadedExecutor, Node, NodeOptions, QosProfile};
+use robot_bus::{Context, console_topics};
 
 use super::bridge::Ros2Bridge;
 use super::specs::{ActionRouteSpec, LazyRos2ToBus, RouteSpec, ServiceRouteSpec};
@@ -33,6 +33,7 @@ pub enum RosContextPolicy {
 pub struct Ros2BridgeBuilder {
     name: String,
     bus_options: NodeOptions,
+    bus_context: Option<Context>,
     discover: Option<DiscoverOpts>,
     ros_context: RosContextPolicy,
     pub(crate) routes: Vec<RouteSpec>,
@@ -45,6 +46,7 @@ impl Ros2Bridge {
         Ros2BridgeBuilder {
             name: name.into(),
             bus_options: NodeOptions::tcp(),
+            bus_context: None,
             discover: None,
             ros_context: RosContextPolicy::Owned,
             routes: Vec::new(),
@@ -78,6 +80,15 @@ impl Ros2BridgeBuilder {
     pub fn bus_options(mut self, options: NodeOptions) -> Self {
         self.bus_options = options;
         self.discover = None;
+        self
+    }
+
+    /// Share a Robot Bus context with a broker in the same process.
+    ///
+    /// Pair this with `bus_options(NodeOptions::inproc())` for the default
+    /// inproc prefix, or `NodeOptions::inproc_at(prefix)` for a custom prefix.
+    pub fn bus_context(mut self, context: &Context) -> Self {
+        self.bus_context = Some(context.clone());
         self
     }
 
@@ -150,7 +161,8 @@ impl Ros2BridgeBuilder {
         bus_action: String,
         mapper: Arc<dyn ActionMapper>,
         direction: Direction,
-        timeout: Duration,
+        accept_timeout: Duration,
+        result_timeout: Option<Duration>,
         concurrency: usize,
         ros_qos: RosQos,
         bus_qos: BusQos,
@@ -160,7 +172,8 @@ impl Ros2BridgeBuilder {
             bus_action,
             mapper,
             direction,
-            timeout,
+            accept_timeout,
+            result_timeout,
             concurrency: concurrency.max(1),
             ros_qos,
             bus_qos,
@@ -192,7 +205,11 @@ impl Ros2BridgeBuilder {
             Some(opts) => NodeOptions::tcp().discover(opts)?,
             None => self.bus_options.clone(),
         };
-        let mut bus_node = Node::with_options(format!("{}_bus", self.name), bus_options.clone());
+        let bus_name = format!("{}_bus", self.name);
+        let mut bus_node = match &self.bus_context {
+            Some(context) => Node::with_context_options(context, bus_name, bus_options.clone()),
+            None => Node::with_options(bus_name, bus_options.clone()),
+        };
         // Bus→ROS handlers run here, up to `concurrency` at a time per route.
         let rpc_threads = self
             .services
@@ -207,7 +224,10 @@ impl Ros2BridgeBuilder {
             )
             .sum::<usize>()
             .max(4);
-        let rpc_executor = MultiThreadedExecutor::new(rpc_threads);
+        let rpc_executor = match self.bus_context {
+            Some(context) => MultiThreadedExecutor::with_context(context, rpc_threads),
+            None => MultiThreadedExecutor::new(rpc_threads),
+        };
         let mut rpc_node =
             rpc_executor.create_node_with_options(format!("{}_rpc", self.name), bus_options)?;
 
@@ -319,7 +339,7 @@ impl Ros2BridgeBuilder {
 
         Ok(Ros2Bridge {
             bus_node,
-            rpc_node,
+            _rpc_node: rpc_node,
             rpc_executor,
             executor_error,
             ros_node,

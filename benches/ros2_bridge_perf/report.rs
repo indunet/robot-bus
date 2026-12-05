@@ -1,10 +1,16 @@
 //! Markdown reports for `ros2_bridge_perf`.
 
-use crate::config::{MSG_HWM, STRING_LEN, image_height, image_width};
+use crate::config::{
+    MSG_HWM, STRING_LEN, goodput_trial_secs, image_height, image_width, max_loss_pct,
+};
 use crate::support::{self, ScenarioResult};
 
-pub(crate) fn write_reports(results: &[ScenarioResult]) -> std::io::Result<()> {
-    let env = support::env_summary();
+pub(crate) fn write_reports(
+    results: &[ScenarioResult],
+    bus_transport: &str,
+) -> std::io::Result<()> {
+    let mut env = support::env_summary();
+    env.push(format!("Bus transport: {bus_transport}"));
     let zh = render(results, &env, true);
     let en = render(results, &env, false);
     let repo = std::env::current_dir()?;
@@ -46,8 +52,14 @@ fn render(results: &[ScenarioResult], env_lines: &[String], zh: bool) -> String 
         md.push_str("\n## 方法\n\n");
         md.push_str("- 进程内 broker + `Ros2Bridge`；ROS 与 bus 各一条 peer。\n");
         md.push_str("- 场景：64B `std_msgs/String`；Image 默认 640×480 rgb8；Trigger / Fibonacci 双向（KeepLast 与 topic 档一致）。\n");
-        md.push_str("- Fibonacci 双向的 ROS 端使用可靠 QoS（`reliable`），与 ROS 对端默认值匹配。\n");
-        md.push_str("- 吞吐：限速发送约 1s，二分搜索丢包 ≤ 1% 的最大可持续速率。\n");
+        md.push_str(
+            "- Fibonacci 双向的 ROS 端使用可靠 QoS（`reliable`），与 ROS 对端默认值匹配。\n",
+        );
+        md.push_str(&format!(
+            "- 吞吐试验每档发送 {:.2} 秒，搜索最终丢包率 ≤ {}% 的最大可持续速率。\n",
+            goodput_trial_secs(),
+            max_loss_pct()
+        ));
         md.push_str("- 延迟：另做限速抽样（发一条等收到再发）。\n\n");
         md.push_str("## 结果\n\n");
     } else {
@@ -55,7 +67,11 @@ fn render(results: &[ScenarioResult], env_lines: &[String], zh: bool) -> String 
         md.push_str("- In-process broker + `Ros2Bridge`; one ROS peer and one bus peer.\n");
         md.push_str("- Scenarios: 64B `std_msgs/String`; Image 640×480 rgb8 default; Trigger / Fibonacci both directions (KeepLast matches topic benches).\n");
         md.push_str("- Both Fibonacci routes use reliable ROS QoS to match the peer's defaults.\n");
-        md.push_str("- Goodput: paced ~1s trials, binary search max rate with loss ≤ 1%.\n");
+        md.push_str(&format!(
+            "- Goodput trials send for {:.2} seconds at each rate and require final loss ≤ {}%.\n",
+            goodput_trial_secs(),
+            max_loss_pct()
+        ));
         md.push_str("- Latency: separate paced samples (send one, wait, repeat).\n\n");
         md.push_str("## Results\n\n");
     }

@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::zmq::{Context, Socket, SocketType};
+use crate::zmq::{Context, DONTWAIT, Socket, SocketType};
 use uuid::Uuid;
 
 use crate::runtime::callback_group::CallbackGroup;
@@ -115,7 +115,7 @@ impl ServiceRegistration {
             heartbeat_interval: Duration::from_millis(heartbeat_interval_ms),
             last_heartbeat: Instant::now(),
         };
-        reg.send_control(b"READY")?;
+        reg.send_control(b"READY", 0)?;
         reg.last_heartbeat = Instant::now();
         Ok(reg)
     }
@@ -124,18 +124,18 @@ impl ServiceRegistration {
         RegistrationKind::Service
     }
 
-    pub fn send_control(&self, command: &[u8]) -> crate::errors::Result<()> {
+    pub fn send_control(&self, command: &[u8], flags: i32) -> crate::errors::Result<()> {
         self.socket
-            .send_multipart([command, self.service_name.as_bytes()], 0)?;
+            .send_multipart([command, self.service_name.as_bytes()], flags)?;
         Ok(())
     }
 
     pub fn send_heartbeat(&self) -> crate::errors::Result<()> {
-        self.send_control(b"HEARTBEAT")
+        self.send_control(b"HEARTBEAT", DONTWAIT)
     }
 
     pub fn disconnect(&self) {
-        let _ = self.send_control(b"DISCONNECT");
+        let _ = self.send_control(b"DISCONNECT", DONTWAIT);
     }
 }
 
@@ -206,7 +206,7 @@ impl ActionRegistration {
             heartbeat_interval: Duration::from_millis(heartbeat_interval_ms),
             last_heartbeat: Instant::now(),
         };
-        reg.send_control(b"READY")?;
+        reg.send_control(b"READY", 0)?;
         reg.last_heartbeat = Instant::now();
         Ok(reg)
     }
@@ -215,18 +215,18 @@ impl ActionRegistration {
         RegistrationKind::Action
     }
 
-    pub fn send_control(&self, command: &[u8]) -> crate::errors::Result<()> {
+    pub fn send_control(&self, command: &[u8], flags: i32) -> crate::errors::Result<()> {
         self.socket
-            .send_multipart([command, self.action_name.as_bytes()], 0)?;
+            .send_multipart([command, self.action_name.as_bytes()], flags)?;
         Ok(())
     }
 
     pub fn send_heartbeat(&self) -> crate::errors::Result<()> {
-        self.send_control(b"HEARTBEAT")
+        self.send_control(b"HEARTBEAT", DONTWAIT)
     }
 
     pub fn disconnect(&self) {
-        let _ = self.send_control(b"DISCONNECT");
+        let _ = self.send_control(b"DISCONNECT", DONTWAIT);
     }
 }
 

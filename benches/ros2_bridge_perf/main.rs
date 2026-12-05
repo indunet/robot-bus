@@ -18,12 +18,11 @@ fn main() {
     use std::time::Duration;
 
     use rclrs::{CreateBasicExecutor, SpinOptions};
+    use robot_bus::{Context, RobotBusBroker};
     use robot_bus_ros2::{
-        BusQos, FibonacciActionMapper, Ros2Bridge, RosQos, SensorMsgsImageMapper, StdMsgsStringMapper,
-        TriggerServiceMapper,
+        BusQos, FibonacciActionMapper, Ros2Bridge, RosQos, SensorMsgsImageMapper,
+        StdMsgsStringMapper, TriggerServiceMapper,
     };
-    use robot_bus::{Context};
-use robot_bus::{RobotBusBroker};
 
     use config::MSG_HWM;
     use report::write_reports;
@@ -31,7 +30,7 @@ use robot_bus::{RobotBusBroker};
         bench_bus_to_ros_fibonacci, bench_bus_to_ros_trigger, bench_ros_to_bus_fibonacci,
         bench_ros_to_bus_trigger,
     };
-    use support::{lock_broker, perf_broker_config};
+    use support::{lock_broker, options_for, perf_broker_config};
     use topics::{
         bench_bus_to_ros_image, bench_bus_to_ros_string, bench_ros_to_bus_image,
         bench_ros_to_bus_string,
@@ -45,18 +44,31 @@ use robot_bus::{RobotBusBroker};
     let run_image = only.is_empty() || only == "image" || only == "img";
     let run_trigger = only.is_empty() || only == "trigger" || only == "svc";
     let run_fibonacci = only.is_empty() || only == "fibonacci" || only == "fib";
+    let transport = std::env::var("ROS2_BRIDGE_PERF_TRANSPORT").unwrap_or_else(|_| "tcp".into());
+    assert!(
+        matches!(transport.as_str(), "tcp" | "ipc" | "inproc"),
+        "ROS2_BRIDGE_PERF_TRANSPORT must be tcp, ipc or inproc"
+    );
 
     println!("starting RobotBusBroker…");
     let ctx = Context::new();
     let broker = RobotBusBroker::start_with_context(&ctx, perf_broker_config()).expect("broker");
     thread::sleep(Duration::from_millis(300));
 
+    let bus_options = options_for(&broker, &transport).expect("broker endpoints");
+    let builder = Ros2Bridge::new("ros2_bridge_perf").bus_options(bus_options.clone());
+    let builder = if transport == "inproc" {
+        builder.bus_context(&ctx)
+    } else {
+        builder
+    };
+    println!("Bus transport: {transport}");
+
     let qos_ros = RosQos::keep_last(MSG_HWM as u32).best_effort();
     // Match the ROS peer's default reliable Action endpoints in both directions.
     let qos_action = RosQos::keep_last(MSG_HWM as u32).reliable();
     let qos_bus = BusQos::depth(MSG_HWM as u32);
-    let mut bridge = Ros2Bridge::new("ros2_bridge_perf")
-        .bus_tcp("localhost")
+    let mut bridge = builder
         .from_ros("/perf/r2b/str", qos_ros)
         .to_bus("/perf/r2b/str", qos_bus)
         .mapper(StdMsgsStringMapper)
@@ -120,20 +132,20 @@ use robot_bus::{RobotBusBroker};
 
     let mut results = Vec::new();
     if run_string {
-        results.push(bench_ros_to_bus_string(&ros_node, &ctx));
-        results.push(bench_bus_to_ros_string(&ros_node, &ctx));
+        results.push(bench_ros_to_bus_string(&ros_node, &ctx, &bus_options));
+        results.push(bench_bus_to_ros_string(&ros_node, &ctx, &bus_options));
     }
     if run_image {
-        results.push(bench_ros_to_bus_image(&ros_node, &ctx));
-        results.push(bench_bus_to_ros_image(&ros_node, &ctx));
+        results.push(bench_ros_to_bus_image(&ros_node, &ctx, &bus_options));
+        results.push(bench_bus_to_ros_image(&ros_node, &ctx, &bus_options));
     }
     if run_trigger {
-        results.push(bench_ros_to_bus_trigger(&ros_node, &ctx));
-        results.push(bench_bus_to_ros_trigger(&ros_node, &ctx));
+        results.push(bench_ros_to_bus_trigger(&ros_node, &ctx, &bus_options));
+        results.push(bench_bus_to_ros_trigger(&ros_node, &ctx, &bus_options));
     }
     if run_fibonacci {
-        results.push(bench_ros_to_bus_fibonacci(&ros_node, &ctx));
-        results.push(bench_bus_to_ros_fibonacci(&ros_node, &ctx));
+        results.push(bench_ros_to_bus_fibonacci(&ros_node, &ctx, &bus_options));
+        results.push(bench_bus_to_ros_fibonacci(&ros_node, &ctx, &bus_options));
     }
 
     ros_commands.halt_spinning();
@@ -143,11 +155,10 @@ use robot_bus::{RobotBusBroker};
 
     for r in &results {
         if let Some(note) = &r.note {
-            println!("[{}/{}] SKIP: {note}", r.transport, r.scenario);
+            println!("[{transport}/{}] SKIP: {note}", r.scenario);
         } else {
             println!(
-                "[{}/{}] sent={} recv={} pub={:.0}/s sub={:.0}/s delivery={:.1}% p50={:.0}µs p99={:.0}µs",
-                r.transport,
+                "[{transport}/{}] sent={} recv={} pub={:.0}/s sub={:.0}/s delivery={:.1}% p50={:.0}µs p99={:.0}µs",
                 r.scenario,
                 r.sent,
                 r.received,
@@ -160,5 +171,5 @@ use robot_bus::{RobotBusBroker};
         }
     }
 
-    write_reports(&results).expect("write reports");
+    write_reports(&results, &transport).expect("write reports");
 }

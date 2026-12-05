@@ -373,7 +373,10 @@ struct ActionWireContext {
   const std::string &ros_action;
   const std::string &bus_action;
   Direction direction;
-  double timeout_secs;
+  /// Shared deadline for server discovery and goal acceptance.
+  double accept_timeout_secs;
+  /// `< 0` waits until the goal finishes or the caller cancels it.
+  double result_timeout_secs;
   /// Calls / goals bridged in parallel (bus clients and worker threads) on this route.
   std::size_t concurrency;
   RosQos ros_qos;

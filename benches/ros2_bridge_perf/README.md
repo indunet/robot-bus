@@ -19,9 +19,11 @@ Writes [`docs/zh/ros2-bridge-perf-report.md`](../../docs/zh/ros2-bridge-perf-rep
 
 | Variable | Default | Meaning |
 |----------|---------|---------|
+| `ROS2_BRIDGE_PERF_TRANSPORT` | `tcp` | Bus transport. Use `inproc` to share the broker's ZeroMQ context with the bridge and peers, or `ipc` to use Unix sockets. |
 | `ROS2_BRIDGE_PERF_IMAGE_WIDTH` / `_HEIGHT` | `640` / `480` | rgb8 Image size |
 | `ROS2_BRIDGE_PERF_MAX_LOSS_PCT` | `1.0` | loss threshold (%) |
 | `ROS2_BRIDGE_PERF_GOODPUT_TRIAL_SECS` | `1.0` | trial duration |
-| `ROS2_BRIDGE_PERF_GOODPUT_RATE_LO` / `_HI` | `50` / `50000` | binary-search Hz |
+| `ROS2_BRIDGE_PERF_GOODPUT_SETTLE_MS` | `100` | Wait after sending before measuring final delivery. |
+| `ROS2_BRIDGE_PERF_GOODPUT_RATE_LO` / `_HI` | `50` / `30000` | binary-search Hz |
 | `ROS2_BRIDGE_PERF_MSG_LATENCY_SAMPLES` | `200` | paced latency samples |
 | `ROS2_BRIDGE_PERF_ONLY` | (empty) | `string` or `image` |

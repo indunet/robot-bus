@@ -464,7 +464,9 @@ struct AddTwoIntsServiceMapper
 
 ## Action
 
-先 `.action()`，再写两端名字 + QoS。ROS 这份 profile 用在 goal / result / cancel 三个 service 以及 feedback topic；status topic 保持 ROS action-status 默认。默认 goal 超时 **30s**。
+先 `.action()`，再写两端名字 + QoS。ROS 这份 profile 用在 goal / result / cancel 三个 service 以及 feedback topic；status topic 保持 ROS action-status 默认。
+
+接受超时默认 **30s**，三种语言共用同一个截止时间，只覆盖等 server 和等 goal 被接受。结果超时默认不限制，Nav2 这类长任务不会在 30 秒被取消；需要上限时用 `.result_timeout(...)`，到期后桥会取消该 goal。`.accept_timeout(...)` 改接受超时。
 
 方向表示 **goal 请求的流向**：ROS 客户端调用 bus action server，用 `.from_ros → .to_bus`；bus 客户端调用 ROS action server，用 `.from_bus → .to_ros`。反馈和结果沿相反方向返回。
 

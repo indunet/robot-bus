@@ -3,11 +3,11 @@
 use std::any::Any;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rclrs::{BeginAcceptedGoal, GoalClient, IntoActionClientOptions, IntoActionServerOptions};
 use rosidl_runtime_rs::{Action as ActionIdl, Service as ServiceIdl};
@@ -167,34 +167,6 @@ where
         .map_err(|_| BusError::Timeout("timed out waiting for ROS service response".into()))
 }
 
-/// Requests whose bus call failed and whose mapper has no `error_response`.
-///
-/// ROS services have no error channel and rclrs always sends what the callback returns,
-/// so the only way to "not reply" is to never finish the future. Parked futures are
-/// released (with a default response) once they are older than twice the route timeout:
-/// any ROS client has long given up by then, and the leak stays bounded.
-#[derive(Default)]
-struct ParkedReplies(Mutex<Vec<(Instant, futures_channel::oneshot::Sender<()>)>>);
-
-impl ParkedReplies {
-    fn park(&self) -> futures_channel::oneshot::Receiver<()> {
-        let (tx, rx) = futures_channel::oneshot::channel();
-        self.0
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push((Instant::now(), tx));
-        rx
-    }
-
-    /// Dropping an expired sender completes its receiver, which releases the future.
-    fn prune(&self, max_age: Duration) {
-        self.0
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .retain(|(parked_at, _)| parked_at.elapsed() < max_age);
-    }
-}
-
 /// Wire a service route using only [`TypedServiceMapper`] convert methods.
 pub fn wire_typed_service<M>(mapper: &M, ctx: ServiceWireContext<'_>) -> Result<()>
 where
@@ -219,14 +191,11 @@ where
             let timeout = ctx.timeout;
             let ros_service = ctx.ros_service.to_string();
             let pool = WorkerPool::with_queue_capacity(concurrency, 64);
-            let parked = Arc::new(ParkedReplies::default());
             let srv = ctx
                 .ros_node
                 .create_async_service::<M::Ros, _>(
                     ros_topic_options(ctx.ros_service, ctx.ros_qos),
                     move |req: <M::Ros as ServiceIdl>::Request| {
-                        parked.prune(timeout * 2);
-                        let parked = Arc::clone(&parked);
                         let ros_service = ros_service.clone();
                         health.rpc_start();
                         let deadline = Deadline::new(timeout);
@@ -278,12 +247,10 @@ where
                                     match reply {
                                         Some(response) => response,
                                         None => {
-                                            // Park instead of replying: the ROS caller times out
-                                            // rather than reading a default value as a result.
-                                            let release = parked.park();
-                                            drop((mapper, health));
-                                            let _ = release.await;
-                                            Default::default()
+                                            // rclrs sends a response only when this future completes.
+                                            // Its basic executor drops pending tasks once there is
+                                            // no waker left. pending() does not retain a waker.
+                                            std::future::pending().await
                                         }
                                     }
                                 }
@@ -352,7 +319,8 @@ where
             // Goals wait for their bus result on this bounded pool instead of one new OS
             // thread per goal.
             let result_pool = WorkerPool::with_queue_capacity(concurrency, 64);
-            let timeout = ctx.timeout;
+            let accept_timeout = ctx.accept_timeout;
+            let result_timeout = ctx.result_timeout;
             let type_name = mapper.type_name().to_string();
             let srv_qos = ros_qos_profile(RosProfileBase::Services, ctx.ros_qos);
             let fb_qos = ros_qos_profile(RosProfileBase::Topics, ctx.ros_qos);
@@ -369,7 +337,7 @@ where
                         let mapper = mapper.clone();
                         let health = Arc::clone(&health);
                         health.rpc_start();
-                        let deadline = Deadline::new(timeout);
+                        let accept = Deadline::new(accept_timeout);
                         async move {
                             let goal = (**requested.goal()).clone();
                             let accepted = requested.accept();
@@ -408,11 +376,14 @@ where
                                     }
                                 });
                             let sent = (|| -> Result<_> {
-                                let client = bus_clients.acquire(deadline)?;
+                                let client = bus_clients.acquire(accept)?;
+                                // `send_goal`'s timeout is the execution budget: it cancels the
+                                // bus goal. `None` leaves a long task running. `wait_result`
+                                // below has no second clock; the client thread reports the timeout.
                                 client.send_goal(
                                     &bus_goal,
                                     None,
-                                    Some(deadline.remaining()?),
+                                    result_timeout,
                                     Some(feedback_cb),
                                 )
                             })();
@@ -501,13 +472,21 @@ where
                     BusError::Protocol(format!("ros create_action_client {type_name}: {e}"))
                 })?;
             ctx.ros_entities.push(Box::new(Arc::clone(&ros_client)));
-            let timeout = ctx.timeout;
+            let accept_timeout = ctx.accept_timeout;
+            let result_timeout = ctx.result_timeout;
             let handler: ActionGoalLiveHandler = Arc::new(move |body, ctx| {
                 health.rpc_start();
                 let result = decode_proto(body, "action goal")
                     .and_then(|goal| mapper.bus_goal_to_ros(&goal))
                     .and_then(|goal| {
-                        call_ros_action_mapped_live(&ros_client, &mapper, goal, timeout, ctx)
+                        call_ros_action_mapped_live(
+                            &ros_client,
+                            &mapper,
+                            goal,
+                            accept_timeout,
+                            result_timeout,
+                            ctx,
+                        )
                     });
                 health.rpc_finish(result.as_ref().err());
                 result.unwrap_or_else(|e| rpc_error_body(&e))
@@ -527,11 +506,33 @@ where
 /// Results and goal acceptance are wake-driven; only these two sources have no waker.
 const ACTION_POLL: Duration = Duration::from_millis(20);
 
+fn wait_ros_action_server<A: ActionIdl>(
+    client: &rclrs::ActionClient<A>,
+    deadline: Deadline,
+) -> Result<()> {
+    loop {
+        match client.server_is_available() {
+            Ok(true) => return Ok(()),
+            Ok(false) => {}
+            Err(e) => {
+                return Err(BusError::Protocol(format!(
+                    "ros action server availability: {e}"
+                )));
+            }
+        }
+        let remaining = deadline.remaining().map_err(|_| {
+            BusError::Timeout("timed out waiting for ROS action server".into())
+        })?;
+        thread::park_timeout(remaining.min(ACTION_POLL));
+    }
+}
+
 fn call_ros_action_mapped_live<M: TypedActionMapper>(
     client: &rclrs::ActionClient<M::Ros>,
     mapper: &M,
     ros_goal: <M::Ros as ActionIdl>::Goal,
-    timeout: Duration,
+    accept_timeout: Duration,
+    result_timeout: Option<Duration>,
     ctx: &robot_bus::runtime::ActionGoalContext,
 ) -> Result<Vec<u8>>
 where
@@ -539,11 +540,14 @@ where
     <M::Ros as ActionIdl>::Feedback: Clone + Send + Sync + 'static,
     <M::Ros as ActionIdl>::Result: Clone + Send + Sync + 'static,
 {
-    let budget = Deadline::new(timeout);
+    // One deadline for "server is up" and "goal was accepted". The result wait
+    // starts its own clock afterwards, and that clock is optional.
+    let accept = Deadline::new(accept_timeout);
+    wait_ros_action_server(client, accept)?;
     let requested = client
         .try_request_goal(ros_goal)
         .map_err(|e| BusError::Protocol(format!("ros action request_goal: {e}")))?;
-    let goal_client = match block_on_until(requested, budget, "ROS action goal acceptance")? {
+    let goal_client = match block_on_until(requested, accept, "ROS action goal acceptance")? {
         Some(gc) => gc,
         None => {
             return Err(BusError::ActionRejected(
@@ -560,6 +564,7 @@ where
     let mut result_fut = result;
     let mut cancel_fut = None;
     let mut cancel_sent = false;
+    let result_deadline = result_timeout.map(Deadline::new);
     let waker = current_thread_waker();
     let mut cx = Context::from_waker(&waker);
     loop {
@@ -582,19 +587,22 @@ where
                 return mapper.ros_result_to_bus(&res).map(|m| encode_proto(&m));
             }
             Poll::Pending => {
-                let remaining = match budget.remaining() {
-                    Ok(remaining) => remaining,
-                    Err(_) => {
-                        if !cancel_sent {
-                            let mut cancel = cancellation.cancel();
-                            let _ = Pin::new(&mut cancel).poll(&mut cx);
+                let slice = match result_deadline {
+                    None => ACTION_POLL,
+                    Some(deadline) => match deadline.remaining() {
+                        Ok(remaining) => remaining.min(ACTION_POLL),
+                        Err(_) => {
+                            if !cancel_sent {
+                                let mut cancel = cancellation.cancel();
+                                let _ = Pin::new(&mut cancel).poll(&mut cx);
+                            }
+                            return Err(BusError::Timeout(
+                                "timed out waiting for ROS action result".into(),
+                            ));
                         }
-                        return Err(BusError::Timeout(
-                            "timed out waiting for ROS action result".into(),
-                        ));
-                    }
+                    },
                 };
-                thread::park_timeout(remaining.min(ACTION_POLL));
+                thread::park_timeout(slice);
             }
         }
     }

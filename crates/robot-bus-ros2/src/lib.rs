@@ -41,7 +41,7 @@ pub mod typed_service {
 }
 
 pub use builder::{
-    ACTION_CALL_TIMEOUT, Action, ActionFromBus, ActionFromRos, ActionPair, ActionReady,
+    ACTION_ACCEPT_TIMEOUT, Action, ActionFromBus, ActionFromRos, ActionPair, ActionReady,
     BusToRos2Ready, FromBus, FromBusToRos, FromRos, FromRosToBus, IntoActionMapper,
     IntoServiceMapper, IntoTopicMapper, Ros2Bridge, Ros2BridgeBuilder, Ros2ToBusReady,
     RosContextPolicy, SERVICE_CALL_TIMEOUT, Service, ServiceFromBus, ServiceFromRos, ServicePair,

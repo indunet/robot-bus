@@ -12,7 +12,6 @@ from typing import Any, Callable, Optional
 import robot_bus
 
 from .config import (
-    ACTION_CALL_TIMEOUT,
     CONSOLE_DETECT_TIMEOUT,
     SERVICE_CALL_TIMEOUT,
     ActionWireContext,
@@ -40,22 +39,30 @@ from .drop_stats import RouteHealth, forward_bus_to_ros, forward_ros_to_bus, sum
 
 
 def _wait_ros_future(
-    future: Any, timeout: float, on_wait: Optional[Callable[[], None]] = None
+    future: Any, timeout: Optional[float], on_wait: Optional[Callable[[], None]] = None
 ) -> Any:
-    """Wait while the background ROS executor progresses an rclpy Future."""
-    deadline = time.monotonic() + timeout
+    """Wait while the background ROS executor progresses an rclpy Future.
+
+    ``timeout is None`` waits until the future finishes. ``on_wait`` still runs
+    on a short slice so a cancel flag is noticed.
+    """
+    deadline = None if timeout is None else time.monotonic() + timeout
     completed = threading.Event()
     # rclpy result() does not wait and has no timeout argument.
     future.add_done_callback(lambda _future: completed.set())
     while not future.done():
         if future.cancelled():
             raise RuntimeError("ROS future cancelled")
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise TimeoutError("timed out waiting for ROS future")
+        if deadline is None:
+            wait = 0.05 if on_wait is not None else None
+        else:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("timed out waiting for ROS future")
+            wait = min(0.05, remaining) if on_wait is not None else remaining
         if on_wait is not None:
             on_wait()
-        completed.wait(min(0.05, remaining) if on_wait is not None else remaining)
+        completed.wait(wait)
     return future.result()
 
 
@@ -710,7 +717,8 @@ class Ros2Bridge:
                 route["ros_action"],
                 route["bus_action"],
                 route["direction"],
-                route["timeout"],
+                route["accept_timeout"],
+                route.get("result_timeout"),
                 self._callback_group,
                 self._keep_alive,
                 route["ros_qos"],
@@ -723,7 +731,8 @@ class Ros2Bridge:
         from rclpy.action import ActionClient, ActionServer, CancelResponse, GoalResponse
 
         act_type = mapper.ros_action_type()
-        timeout = route["timeout"]
+        accept_timeout = route["accept_timeout"]
+        result_timeout = route.get("result_timeout")
         srv_qos = _ros_service_qos(route["ros_qos"])
         fb_qos = _ros_qos(route["ros_qos"])
         if route["direction"] == Direction.Ros2ToBus:
@@ -756,7 +765,7 @@ class Ros2Bridge:
             ):
                 goal = goal_handle.request
                 health.rpc_start()
-                deadline = _Deadline(timeout)
+                accept = _Deadline(accept_timeout)
                 handle = None
                 try:
                     goal_bytes = m.ros_goal_to_bus(goal).SerializeToString()
@@ -768,15 +777,18 @@ class Ros2Bridge:
                         except Exception:
                             pass
 
-                    with clients.acquire(deadline.remaining()) as client:
+                    with clients.acquire(accept.remaining()) as client:
+                        # send_goal's timeout cancels the bus goal. None leaves it running.
+                        # result() uses the same value so this thread unblocks with it;
+                        # it is not a second, sequential budget.
                         handle = client.send_goal(
-                            goal_bytes, timeout=deadline.remaining(), feedback_callback=on_fb
+                            goal_bytes, timeout=result_timeout, feedback_callback=on_fb
                         )
                     with goals_mtx:
                         goals[id(goal_handle)] = handle
                     if goal_handle.is_cancel_requested:
                         handle.cancel()
-                    result_bytes = handle.result(timeout=deadline.remaining())
+                    result_bytes = handle.result(timeout=result_timeout)
                     result = m.bus_result_to_ros(_decode(m.bus_result, result_bytes))
                     if goal_handle.is_cancel_requested:
                         goal_handle.canceled()
@@ -826,10 +838,12 @@ class Ros2Bridge:
         def on_bus(payload: bytes, ctx, m=mapper, client=ros_client) -> bytes:
             health.rpc_start()
             goal_handle = None
-            deadline = _Deadline(timeout)
+            # One deadline for the server and for acceptance. The result wait
+            # starts afterwards and is unlimited unless result_timeout is set.
+            accept = _Deadline(accept_timeout)
             try:
                 goal = m.bus_goal_to_ros(_decode(m.bus_goal, payload))
-                if not client.wait_for_server(timeout_sec=deadline.remaining()):
+                if not client.wait_for_server(timeout_sec=accept.remaining()):
                     raise TimeoutError("timed out waiting for ROS action server")
 
                 def on_fb(fb_msg, mm=m) -> None:
@@ -841,7 +855,7 @@ class Ros2Bridge:
                             logging.getLogger("robot_bus.ros2_bridge").warning("action feedback: %s", err)
 
                 send_future = client.send_goal_async(goal, feedback_callback=on_fb)
-                goal_handle = _wait_ros_future(send_future, deadline.remaining())
+                goal_handle = _wait_ros_future(send_future, accept.remaining())
                 if goal_handle is None or not goal_handle.accepted:
                     raise _RpcFailure("rejected", "ROS action rejected goal")
                 result_future = goal_handle.get_result_async()
@@ -853,7 +867,7 @@ class Ros2Bridge:
                         goal_handle.cancel_goal_async()
                         cancel_sent = True
 
-                wrapped = _wait_ros_future(result_future, deadline.remaining(), forward_cancel)
+                wrapped = _wait_ros_future(result_future, result_timeout, forward_cancel)
                 status = getattr(wrapped, "status", None)
                 if status != GOAL_STATUS_SUCCEEDED:
                     outcome = {

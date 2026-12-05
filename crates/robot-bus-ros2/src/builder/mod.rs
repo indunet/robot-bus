@@ -24,7 +24,7 @@ pub use rpc::{
     Action, ActionFromBus, ActionFromRos, ActionPair, ActionReady, Service, ServiceFromBus,
     ServiceFromRos, ServicePair, ServiceReady,
 };
-pub use specs::{ACTION_CALL_TIMEOUT, SERVICE_CALL_TIMEOUT};
+pub use specs::{ACTION_ACCEPT_TIMEOUT, SERVICE_CALL_TIMEOUT};
 pub use topic::{
     BusToRos2Ready, FromBus, FromBusToRos, FromRos, FromRosToBus, Ros2ToBusReady, Topic,
 };

@@ -21,7 +21,7 @@ const SPIN_SLICE: Duration = Duration::from_millis(10);
 /// In-process dual-stack bridge (ROS 2 + robot-bus).
 pub struct Ros2Bridge {
     pub(super) bus_node: Node,
-    pub(super) rpc_node: Node,
+    pub(super) _rpc_node: Node,
     pub(super) rpc_executor: robot_bus::runtime::MultiThreadedExecutor,
     pub(super) executor_error: Arc<Mutex<Option<String>>>,
     pub(super) ros_node: rclrs::Node,
@@ -51,7 +51,7 @@ pub struct Ros2Bridge {
 
 impl Drop for Ros2Bridge {
     fn drop(&mut self) {
-        let _ = self.rpc_executor.shutdown();
+        let _ = self.rpc_executor.stop();
         self.ros_commands.halt_spinning();
         if let Some(h) = self._ros_spin.take() {
             let _ = h.join();
@@ -103,6 +103,7 @@ impl Ros2Bridge {
     }
 
     /// Wait up to `timeout` for bridge work (or the deadline), then return.
+    /// Bus→ROS RPCs are dispatched in the background after the first spin.
     /// Internal housekeeping (lazy routes, console snapshots, idle events) runs on
     /// every [`SPIN_SLICE`] so it stays timely however large `timeout` is.
     pub fn spin_once(&mut self, timeout: Duration) -> Result<()> {
@@ -111,14 +112,18 @@ impl Ros2Bridge {
 
     fn spin_once_inner(&mut self, timeout: Option<Duration>) -> Result<()> {
         let deadline = timeout.map(|t| Instant::now() + t);
-        // ROS executor runs on a background thread so Bus→ROS service/action handlers
-        // can wait on client Promises without nested-spin deadlocks.
         if self.first_spin_at.is_none() {
+            self.check_executor()?;
+            // Wait for RPC socket activity independently of the topic and
+            // housekeeping loop. ROS→Bus-only bridges have no RPC workers to poll.
+            match self.rpc_executor.start() {
+                Ok(()) | Err(BusError::NothingRegistered) => {}
+                Err(error) => return Err(error),
+            }
             self.first_spin_at = Some(Instant::now());
         }
         loop {
             self.check_executor()?;
-            let _ = self.rpc_node.spin_once(Some(Duration::ZERO));
             let slice = deadline
                 .map_or(SPIN_SLICE, |d| d.saturating_duration_since(Instant::now()))
                 .min(SPIN_SLICE);

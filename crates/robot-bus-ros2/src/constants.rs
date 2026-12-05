@@ -18,8 +18,10 @@ pub const SNAPSHOT_INTERVAL: Duration = Duration::from_millis(1000);
 
 /// Default timeout for bridged service calls (ROS↔bus).
 pub const SERVICE_CALL_TIMEOUT: Duration = Duration::from_millis(5000);
-/// Default timeout for bridged action goals (ROS↔bus).
-pub const ACTION_CALL_TIMEOUT: Duration = Duration::from_millis(30000);
+/// Default time to wait for a bridged action goal to be accepted (ROS↔bus).
+/// Server discovery and acceptance share this one deadline. Execution is
+/// unlimited unless the route sets a result timeout.
+pub const ACTION_ACCEPT_TIMEOUT: Duration = Duration::from_millis(30000);
 /// Default number of bridged service calls in flight per route.
 pub const SERVICE_CONCURRENCY: usize = 4;
 /// Default number of bridged action goals in flight per route.

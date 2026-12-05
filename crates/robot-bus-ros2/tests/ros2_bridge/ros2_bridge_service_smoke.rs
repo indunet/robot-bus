@@ -175,8 +175,10 @@ fn trigger_ros2_to_bus_failure_replies_with_error_response() {
 /// A service type whose response has no failure field and whose mapper has no
 /// `error_response`.
 #[cfg(feature = "demo")]
-#[derive(Clone, Copy)]
-struct AddTwoIntsNoErrorResponse;
+#[derive(Clone)]
+struct AddTwoIntsNoErrorResponse {
+    _lifetime: std::sync::Arc<()>,
+}
 
 #[cfg(feature = "demo")]
 #[derive(Clone, PartialEq, prost::Message)]
@@ -233,7 +235,8 @@ impl robot_bus_ros2::TypedServiceMapper for AddTwoIntsNoErrorResponse {
 /// reply (and so time out), never a default-valued `sum = 0`.
 #[cfg(feature = "demo")]
 #[test]
-fn custom_service_failure_without_error_response_sends_no_reply() {
+fn custom_service_failure_never_replies_even_after_next_call() {
+    use prost::Message;
     use ros_env::example_interfaces::srv as ex_srv;
 
     let _guard = lock_brokers();
@@ -242,17 +245,21 @@ fn custom_service_failure_without_error_response_sends_no_reply() {
 
     let ros_svc = format!("/robot_bus_add_fail_{}", std::process::id());
     let bus_svc = format!("add_fail_{}", std::process::id());
+    let mapper_lifetime = std::sync::Arc::new(());
 
     let mut bridge = Ros2Bridge::new(format!("add_fail_bridge_{}", std::process::id()))
-        .bus_options(opts)
+        .bus_options(opts.clone())
         .service()
         .from_ros(&ros_svc, RosQos::keep_last(10).reliable())
         .to_bus(&bus_svc, BusQos::stream())
-        .mapper(AddTwoIntsNoErrorResponse)
+        .mapper(AddTwoIntsNoErrorResponse {
+            _lifetime: std::sync::Arc::clone(&mapper_lifetime),
+        })
         .timeout(Duration::from_secs(1))
         .add()
         .build()
         .expect("build bridge");
+    let idle_mapper_refs = std::sync::Arc::strong_count(&mapper_lifetime);
 
     let ctx = rclrs::Context::default_from_env().expect("ROS context");
     let mut exec = ctx.create_basic_executor();
@@ -283,7 +290,7 @@ fn custom_service_failure_without_error_response_sends_no_reply() {
         )
         .expect("call_then");
 
-    // The bridge call times out after 1s; give it ample time to (wrongly) reply.
+    // Wait past the former cleanup deadline: 1s for the bus call plus 2s parked.
     let watch_until = Instant::now() + Duration::from_secs(4);
     while Instant::now() < watch_until {
         if let Ok(resp) = rx.try_recv() {
@@ -295,42 +302,112 @@ fn custom_service_failure_without_error_response_sends_no_reply() {
         let _ = bridge.spin_once(Duration::from_millis(5));
         let _ = exec.spin(rclrs::SpinOptions::spin_once().timeout(Duration::from_millis(20)));
     }
+    assert_eq!(
+        std::sync::Arc::strong_count(&mapper_lifetime),
+        idle_mapper_refs,
+        "the failed request must release its callback state"
+    );
+
+    let mut bus_server = Node::with_options("add_fail_bus_server", opts);
+    bus_server
+        .create_service_raw(
+            &bus_svc,
+            std::sync::Arc::new(|body| {
+                let req = NoErrReq::decode(body).expect("decode AddTwoInts request");
+                NoErrResp { sum: req.a + req.b }.encode_to_vec()
+            }),
+            None,
+        )
+        .expect("register bus AddTwoInts service");
+
+    // A new request used to release the failed callback and send sum=0.
+    let (next_tx, next_rx) = std::sync::mpsc::channel();
+    let _ = client
+        .call_then(
+            ex_srv::AddTwoInts_Request { a: 20, b: 22 },
+            move |resp: ex_srv::AddTwoInts_Response| {
+                let _ = next_tx.send(resp);
+            },
+        )
+        .expect("second call");
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let next = loop {
+        if let Ok(resp) = rx.try_recv() {
+            panic!(
+                "first request unexpectedly received sum={} after the second call",
+                resp.sum
+            );
+        }
+        if let Ok(resp) = next_rx.try_recv() {
+            break resp;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "second call did not get a response"
+        );
+        let _ = bus_server.spin_once(Some(Duration::from_millis(5)));
+        let _ = exec.spin(rclrs::SpinOptions::spin_once().timeout(Duration::from_millis(20)));
+    };
+    assert_eq!(next.sum, 42);
 }
 
 #[test]
-fn trigger_bus_to_ros2_roundtrip() {
+fn trigger_bus_to_ros2_roundtrip_between_bridge_spins() {
+    trigger_bus_to_ros2_roundtrip(false);
+}
+
+#[test]
+fn trigger_bus_to_ros2_roundtrip_with_shared_bus_context() {
+    trigger_bus_to_ros2_roundtrip(true);
+}
+
+fn trigger_bus_to_ros2_roundtrip(inproc: bool) {
     let _guard = lock_brokers();
-    let broker = RobotBusBroker::start(ephemeral_robot_bus_config()).expect("broker");
-    let opts = node_options_from_broker(&broker);
+    let bus_context = robot_bus::Context::new();
+    let mut config = ephemeral_robot_bus_config();
+    config.message.bind_all_transports = inproc;
+    config.service.bind_all_transports = inproc;
+    config.action.bind_all_transports = inproc;
+    let broker = RobotBusBroker::start_with_context(&bus_context, config).expect("broker");
+    let opts = if inproc {
+        NodeOptions::inproc_at(
+            broker
+                .discover
+                .inproc_prefix
+                .as_deref()
+                .expect("broker inproc prefix"),
+        )
+    } else {
+        node_options_from_broker(&broker)
+    };
 
     let ros_svc = format!("/robot_bus_trigger_b2r_{}", std::process::id());
     let bus_svc = format!("trigger_b2r_{}", std::process::id());
 
-    let server_name = format!("trigger_ros_server_{}", std::process::id());
-    let ros_svc_for_server = ros_svc.clone();
+    let ctx = rclrs::Context::default_from_env().expect("ROS context");
+    let mut exec = ctx.create_basic_executor();
+    let node = exec
+        .create_node(format!("trigger_ros_server_{}", std::process::id()).as_str())
+        .expect("ros server node");
+    let _srv = node
+        .create_service::<ros_srv::Trigger, _>(ros_svc.as_str(), |_req| ros_srv::Trigger_Response {
+            success: true,
+            message: "from-ros".into(),
+        })
+        .expect("ros Trigger server");
+    let ros_commands = std::sync::Arc::clone(exec.commands());
     let ros_spin = thread::spawn(move || {
-        let ctx = rclrs::Context::default_from_env().expect("ROS context");
-        let mut exec = ctx.create_basic_executor();
-        let node = exec
-            .create_node(server_name.as_str())
-            .expect("ros server node");
-        let _srv = node
-            .create_service::<ros_srv::Trigger, _>(ros_svc_for_server.as_str(), |_req| {
-                ros_srv::Trigger_Response {
-                    success: true,
-                    message: "from-ros".into(),
-                }
-            })
-            .expect("ros Trigger server");
-        for _ in 0..800 {
-            let _ = exec.spin(rclrs::SpinOptions::spin_once().timeout(Duration::from_millis(20)));
-        }
+        let _ = exec.spin(rclrs::SpinOptions::default());
     });
 
-    thread::sleep(Duration::from_millis(200));
-
-    let mut bridge = Ros2Bridge::new(format!("trigger_b2r_bridge_{}", std::process::id()))
-        .bus_options(opts.clone())
+    let builder = Ros2Bridge::new(format!("trigger_b2r_bridge_{}", std::process::id()))
+        .bus_options(opts.clone());
+    let builder = if inproc {
+        builder.bus_context(&bus_context)
+    } else {
+        builder
+    };
+    let mut bridge = builder
         .service()
         .from_bus(&bus_svc, BusQos::stream())
         .to_ros(&ros_svc, RosQos::keep_last(10).reliable())
@@ -340,31 +417,19 @@ fn trigger_bus_to_ros2_roundtrip() {
         .build()
         .expect("build bridge");
 
-    let mut bus_client_node = Node::with_options("trigger_bus_client", opts);
+    let mut bus_client_node = Node::with_context_options(&bus_context, "trigger_bus_client", opts);
     let client = bus_client_node
         .create_client::<Trigger>(&bus_svc)
         .expect("bus Trigger client");
 
-    for _ in 0..50 {
-        let _ = bridge.spin_once(Duration::from_millis(20));
-    }
+    // The bridge's topic loop is idle while the RPC request and reply are dispatched.
+    bridge.spin_once(Duration::ZERO).expect("start bridge");
+    let response = client.call(&TriggerRequest {}, Some(Duration::from_secs(8)));
+    drop(bridge);
+    ros_commands.halt_spinning();
+    ros_spin.join().expect("join ROS server");
 
-    let handle = thread::spawn(move || {
-        client
-            .call(&TriggerRequest {}, Some(Duration::from_secs(8)))
-            .expect("bus call")
-    });
-
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !handle.is_finished() {
-        if Instant::now() > deadline {
-            panic!("timed out spinning for bus→ros Trigger");
-        }
-        let _ = bridge.spin_once(Duration::from_millis(10));
-    }
-
-    let resp = handle.join().expect("join call thread");
+    let resp = response.expect("bus call");
     assert!(resp.success, "resp={resp:?}");
     assert_eq!(resp.message, "from-ros");
-    let _ = ros_spin.join();
 }

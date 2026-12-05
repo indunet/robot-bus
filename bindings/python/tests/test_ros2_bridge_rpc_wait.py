@@ -4,11 +4,14 @@ from concurrent.futures import Future
 from contextlib import ExitStack
 from types import ModuleType, SimpleNamespace
 import threading
+import time
 import unittest
 from unittest.mock import Mock, patch
 
 from robot_bus.ros2_bridge import BusQos, Direction, RosQos
 from robot_bus.ros2_bridge.builder import bridge as runtime
+
+_UNSET = object()
 
 
 class RosFuture(Future):
@@ -90,7 +93,7 @@ class RpcWaitTests(unittest.TestCase):
         self.bridge._wire_service(self.route(timeout))
         return self.bridge._bus.create_service.call_args.args[1]
 
-    def action_callback(self, goal_future, timeout=0.5):
+    def action_callback(self, goal_future, timeout=0.5, result_timeout=_UNSET):
         action = ModuleType("rclpy.action")
         action.ActionClient = Mock()
         action.ActionServer = Mock()
@@ -100,7 +103,10 @@ class RpcWaitTests(unittest.TestCase):
         client = action.ActionClient.return_value
         client.wait_for_server.return_value = True
         client.send_goal_async.return_value = goal_future
-        self.bridge._wire_action(self.route(timeout))
+        route = self.route(timeout)
+        route["accept_timeout"] = timeout
+        route["result_timeout"] = timeout if result_timeout is _UNSET else result_timeout
+        self.bridge._wire_action(route)
         return self.bridge._bus.create_action_server.call_args.args[1], client
 
     def complete_later(self, future, value):
@@ -280,6 +286,36 @@ class RpcWaitTests(unittest.TestCase):
         ctx.cancel_requested.return_value = False
         self.assertTrue(callback(b"goal", ctx).startswith(b"RPC_TIMEOUT\0"))
         handle.cancel_goal_async.assert_called_once()
+
+    def test_action_result_is_not_capped_by_accept_timeout(self):
+        result_future = RosFuture()
+        handle = Mock(accepted=True)
+        handle.get_result_async.return_value = result_future
+        callback, _ = self.action_callback(ready(handle), timeout=0.05, result_timeout=None)
+        timer = threading.Timer(
+            0.12, result_future.set_result, args=(SimpleNamespace(status=4, result=b"late"),)
+        )
+        timer.start()
+        self.addCleanup(timer.join)
+        ctx = Mock()
+        ctx.cancel_requested.return_value = False
+        self.assertEqual(callback(b"goal", ctx), b"late")
+        handle.cancel_goal_async.assert_not_called()
+
+    def test_action_server_and_accept_share_one_budget(self):
+        callback, client = self.action_callback(RosFuture(), timeout=0.08, result_timeout=None)
+
+        def slow_server(timeout_sec):
+            time.sleep(min(0.06, timeout_sec))
+            return True
+
+        client.wait_for_server.side_effect = slow_server
+        started = time.monotonic()
+        body = callback(b"goal", Mock())
+        elapsed = time.monotonic() - started
+        self.assertTrue(body.startswith(b"RPC_TIMEOUT\0"))
+        # A fresh timeout for acceptance would add another 0.08s after the server wait.
+        self.assertLess(elapsed, 0.12)
 
     def test_action_forwards_cancel_while_waiting(self):
         result_future = RosFuture()

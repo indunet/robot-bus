@@ -21,7 +21,9 @@ timing_secs:
 
 rpc_defaults:
   service_call_timeout_secs: 5.0
-  action_call_timeout_secs: 30.0
+  # One deadline for discovering an action server and accepting the goal.
+  # Goal execution is unlimited unless a route sets a result timeout.
+  action_accept_timeout_secs: 30.0
   service_concurrency: 4
   action_concurrency: 8
 

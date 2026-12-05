@@ -425,7 +425,12 @@ pub struct ActionWireContext<'a> {
     pub ros_action: &'a str,
     pub bus_action: &'a str,
     pub direction: Direction,
-    pub timeout: Duration,
+    /// Time allowed to reach the server and have the goal accepted. Those two
+    /// waits share this one deadline.
+    pub accept_timeout: Duration,
+    /// Time allowed for the goal to finish after acceptance. `None` does not
+    /// cancel a long-running goal.
+    pub result_timeout: Option<Duration>,
     /// Goals bridged in parallel on this route (bus clients / worker threads).
     pub concurrency: usize,
     pub ros_qos: RosQos,

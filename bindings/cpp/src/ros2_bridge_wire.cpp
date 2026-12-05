@@ -546,7 +546,8 @@ void wire_action(rclcpp::Node::SharedPtr ros_node, Node &bus_node, const ActionR
   }
   keep_alive.push_back(mapper);
   ActionWireContext ctx{ros_node, bus_node, route.ros_action, route.bus_action,
-      route.direction, route.timeout_secs, route.concurrency, route.ros_qos, route.bus_qos, group, keep_alive, route.health};
+      route.direction, route.accept_timeout_secs, route.result_timeout_secs, route.concurrency,
+      route.ros_qos, route.bus_qos, group, keep_alive, route.health};
   mapper->attach(ctx);
 }
 

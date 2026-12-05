@@ -6,6 +6,16 @@ Record changes under the applicable version. Explain what changed, why it change
 
 ## [Unreleased]
 
+## [3.4.1]
+
+### Breaking
+
+- ROS 2 bridge actions replace `.timeout()` with `.accept_timeout()` and `.result_timeout()`. Acceptance defaults to 30s and is one shared deadline for discovering the server and accepting the goal, in Rust, Python, and C++. The result timeout defaults to unlimited, so a goal such as Nav2 navigation is not cancelled at 30s. Set `.result_timeout(...)` to cap execution; on expiry the bridge cancels the goal. `ACTION_CALL_TIMEOUT` is now `ACTION_ACCEPT_TIMEOUT` (`kActionAcceptTimeoutSecs` in C++). `ActionWireContext.timeout` / `timeout_secs` is now `accept_timeout` and `result_timeout`.
+
+### Fixed
+
+- Bridged action goals longer than the accept budget are no longer aborted. C++ bus→ROS no longer applies that budget separately to the server wait, acceptance, and the result.
+
 ## [3.4.0]
 
 ### Breaking

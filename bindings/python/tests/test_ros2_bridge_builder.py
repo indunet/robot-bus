@@ -311,6 +311,39 @@ def test_action_stores_ros_qos():
     assert b._actions[0]["bus_qos"] == _qos_bus()
 
 
+def test_action_accept_and_result_timeouts():
+    from robot_bus.ros2_bridge import ACTION_ACCEPT_TIMEOUT, Direction, Ros2Bridge
+
+    class DummyAction:
+        def type_name(self) -> str:
+            return "test/action/Dummy"
+
+    default = (
+        Ros2Bridge.new("t")
+        .action()
+        .from_ros("/f", _qos_ros())
+        .to_bus("/f", _qos_bus())
+        .mapper(DummyAction())
+        .add()
+    )
+    assert default._actions[0]["accept_timeout"] == ACTION_ACCEPT_TIMEOUT
+    assert default._actions[0]["result_timeout"] is None
+
+    limited = (
+        Ros2Bridge.new("t")
+        .action()
+        .from_bus("/f", _qos_bus())
+        .to_ros("/f", _qos_ros())
+        .mapper(DummyAction())
+        .accept_timeout(1.5)
+        .result_timeout(8.0)
+        .add()
+    )
+    assert limited._actions[0]["direction"] == Direction.BusToRos2
+    assert limited._actions[0]["accept_timeout"] == 1.5
+    assert limited._actions[0]["result_timeout"] == 8.0
+
+
 def test_service_qos_required_on_ros_endpoint():
     from robot_bus.ros2_bridge import Ros2Bridge, RosQos
 

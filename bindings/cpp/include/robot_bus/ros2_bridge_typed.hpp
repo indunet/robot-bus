@@ -227,7 +227,8 @@ class TypedActionMapper : public ActionMapper {
 
   void attach(ActionWireContext &ctx) override {
     auto *self = static_cast<Derived *>(this);
-    const double timeout = ctx.timeout_secs;
+    const double accept_timeout = ctx.accept_timeout_secs;
+    const double result_timeout = ctx.result_timeout_secs;
     auto health = ctx.health;
     if (ctx.direction == Direction::Ros2ToBus) {
       std::vector<std::shared_ptr<ActionClient>> bus_clients;
@@ -260,19 +261,23 @@ class TypedActionMapper : public ActionMapper {
       auto owner = std::static_pointer_cast<Derived>(this->shared_from_this());
       auto pool = std::make_shared<BridgeWorkerPool>(ctx.concurrency, 64);
       std::weak_ptr<BridgeWorkerPool> weak_pool = pool;
-      auto handle_accepted = [owner, weak_pool, clients, timeout, live, bus_goals,
-                              health](const std::shared_ptr<GoalHandle> goal_handle) {
-        auto submit = [owner, clients, timeout, live, bus_goals, goal_handle, health]() {
+      auto handle_accepted = [owner, weak_pool, clients, accept_timeout, result_timeout, live,
+                              bus_goals, health](const std::shared_ptr<GoalHandle> goal_handle) {
+        auto submit = [owner, clients, accept_timeout, result_timeout, live, bus_goals, goal_handle,
+                       health]() {
           RpcObservation call(health);
           const auto goal = goal_handle->get_goal();
           try {
             auto goal_bytes = encode_pb(owner->ros_goal_to_bus(*goal));
             auto handle = std::make_shared<ActionGoalHandle>([&]() {
-              const auto deadline = bridge_deadline(timeout);
+              const auto deadline = bridge_deadline(accept_timeout);
               auto lease = clients->acquire(deadline);
               if (!lease) {
                 throw BridgeRpcError("timeout", "timed out waiting for a free bus client");
               }
+              // send_goal's timeout cancels the bus goal. Negative means no limit.
+              // wait_result uses the same value so this thread unblocks with it;
+              // the two clocks overlap, they are not applied one after the other.
               return lease->send_goal(
                   goal_bytes,
                   [owner, goal_handle](const ActionMessage &message) {
@@ -287,14 +292,14 @@ class TypedActionMapper : public ActionMapper {
                     } catch (...) {
                     }
                   },
-                  nullptr, bridge_remaining_secs(deadline));
+                  nullptr, result_timeout);
             }());
             {
               std::lock_guard<std::mutex> lock(*live);
               (*bus_goals)[goal_handle.get()] = handle;
             }
             if (goal_handle->is_canceling()) handle->cancel();
-            auto result_msg = handle->wait_result(timeout);
+            auto result_msg = handle->wait_result(result_timeout);
             if (result_msg.kind != "RESULT") {
               if (goal_handle->is_canceling()) {
                 call.finish("cancelled");
@@ -359,13 +364,22 @@ class TypedActionMapper : public ActionMapper {
       ctx.retain(mtx);
       ctx.retain(std::make_shared<ActionServerHandle>(ctx.bus_node.create_action_server_live(
           ctx.bus_action.c_str(),
-          [self, ros_client, mtx, timeout, health](BytesView body, const ActionGoalContext &actx)
-              -> std::vector<uint8_t> {
+          [self, ros_client, mtx, accept_timeout, result_timeout, health](
+              BytesView body, const ActionGoalContext &actx) -> std::vector<uint8_t> {
             RpcObservation call(health);
             typename rclcpp_action::ClientGoalHandle<RosAction>::SharedPtr goal_handle;
             try {
               auto goal = self->bus_goal_to_ros(bridge_decode_pb<typename Derived::BusGoal>(body));
-              if (!ros_client->wait_for_action_server(std::chrono::duration<double>(timeout)))
+              // One deadline for the server and for acceptance. The result wait
+              // starts afterwards and is unlimited when result_timeout < 0.
+              const auto accept_deadline = bridge_deadline(accept_timeout);
+              auto accept_left = [&](const char *what) {
+                const auto now = std::chrono::steady_clock::now();
+                if (now >= accept_deadline) throw BridgeRpcError("timeout", what);
+                return std::chrono::duration<double>(accept_deadline - now);
+              };
+              if (!ros_client->wait_for_action_server(
+                      accept_left("timed out waiting for ROS action server")))
                 throw BridgeRpcError("timeout", "timed out waiting for ROS action server");
               typename rclcpp_action::Client<RosAction>::SendGoalOptions opts;
               opts.feedback_callback =
@@ -379,12 +393,15 @@ class TypedActionMapper : public ActionMapper {
                 std::lock_guard<std::mutex> lock(*mtx);
                 goal_future = ros_client->async_send_goal(goal, opts);
               }
-              if (goal_future.wait_for(std::chrono::duration<double>(timeout)) != std::future_status::ready)
+              if (goal_future.wait_for(accept_left("timed out waiting for ROS goal acceptance")) !=
+                  std::future_status::ready)
                 throw BridgeRpcError("timeout", "timed out waiting for ROS goal acceptance");
               goal_handle = goal_future.get();
               if (!goal_handle) throw BridgeRpcError("rejected", "ROS action rejected goal");
               auto result_future = ros_client->async_get_result(goal_handle);
-              const auto deadline = bridge_deadline(timeout);
+              const bool result_limited = result_timeout >= 0.0;
+              const auto result_deadline = result_limited ? bridge_deadline(result_timeout)
+                                                          : std::chrono::steady_clock::time_point::max();
               bool cancel_sent = false;
               // The result wakes this thread as soon as it is ready; the slice only bounds
               // how late a bus-side cancel request (a flag, not an event) is noticed.
@@ -392,9 +409,10 @@ class TypedActionMapper : public ActionMapper {
                   std::chrono::milliseconds(20));
               for (;;) {
                 const auto now = std::chrono::steady_clock::now();
-                if (now >= deadline)
+                if (result_limited && now >= result_deadline)
                   throw BridgeRpcError("timeout", "timed out waiting for ROS action result");
-                const auto slice = std::min(kCancelSlice, deadline - now);
+                const auto slice =
+                    result_limited ? std::min(kCancelSlice, result_deadline - now) : kCancelSlice;
                 if (result_future.wait_for(slice) == std::future_status::ready) break;
                 if (actx.cancel_requested() && !cancel_sent) {
                   ros_client->async_cancel_goal(goal_handle);

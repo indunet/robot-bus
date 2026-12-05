@@ -31,7 +31,7 @@ pub(crate) fn goodput_rate_lo() -> u64 {
 }
 
 pub(crate) fn goodput_rate_hi() -> u64 {
-    env_usize("ROS2_BRIDGE_PERF_GOODPUT_RATE_HI", 50_000) as u64
+    env_usize("ROS2_BRIDGE_PERF_GOODPUT_RATE_HI", 30_000) as u64
 }
 
 pub(crate) fn msg_latency_samples() -> usize {

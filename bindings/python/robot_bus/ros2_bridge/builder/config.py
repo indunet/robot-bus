@@ -8,7 +8,7 @@ from typing import Any, Callable, Optional
 import robot_bus
 
 from .constants import (  # noqa: F401  (generated; re-exported for the builder modules)
-    ACTION_CALL_TIMEOUT,
+    ACTION_ACCEPT_TIMEOUT,
     ACTION_CONCURRENCY,
     BRIDGES,
     CONSOLE_DETECT_TIMEOUT,
@@ -353,7 +353,8 @@ class ActionWireContext:
         ros_action: str,
         bus_action: str,
         direction: Direction,
-        timeout_secs: float,
+        accept_timeout_secs: float,
+        result_timeout_secs: Optional[float],
         callback_group: Any,
         keep_alive: list,
         ros_qos: Any = None,
@@ -365,7 +366,9 @@ class ActionWireContext:
         self.ros_action = ros_action
         self.bus_action = bus_action
         self.direction = direction
-        self.timeout_secs = timeout_secs
+        self.accept_timeout_secs = accept_timeout_secs
+        # ``None`` waits until the goal finishes or the caller cancels it.
+        self.result_timeout_secs = result_timeout_secs
         self.callback_group = callback_group
         self.keep_alive = keep_alive
         self.ros_qos = ros_qos
