@@ -4,16 +4,16 @@ use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::Json;
 use axum::extract::{Extension, Path};
 use axum::http::StatusCode;
-use axum::response::IntoResponse;
 use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::IntoResponse;
+use axum::Json;
 use serde::Serialize;
-use tokio_stream::StreamExt;
 use tokio_stream::wrappers::BroadcastStream;
+use tokio_stream::StreamExt;
 
-use super::state::{ConsoleState, LogEntryDto, broker_error_total, quantize_hz};
+use super::state::{broker_error_total, quantize_hz, ConsoleState, LogEntryDto};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -53,6 +53,7 @@ struct TopicResponse {
     last_seen: u64,
     age_ms: u64,
     idle: bool,
+    status: String,
     total_msgs: u64,
     subscribers: u64,
     publishers: u64,
@@ -223,6 +224,7 @@ fn merge_topics(state: &ConsoleState) -> Vec<TopicResponse> {
             last_seen: t.last_seen,
             age_ms: t.age_ms,
             idle: t.idle,
+            status: t.status.to_string(),
             total_msgs: t.total_msgs,
             subscribers: t.subscribers,
             publishers: t.publishers,
@@ -587,6 +589,8 @@ mod tests {
         assert_eq!(bus_conflict.publishers, 1);
         assert_eq!(rest_conflict.subscribers, 0);
         assert_eq!(bus_conflict.subscribers, 0);
+        assert_eq!(rest_conflict.status, "idle");
+        assert_eq!(bus_conflict.status, "idle");
 
         let rest_topo = rest.iter().find(|t| t.name == "/topo-only").expect("topo");
         let bus_topo = bus
@@ -602,6 +606,8 @@ mod tests {
         assert_eq!(rest_topo.age_ms, 0);
         assert!(bus_topo.idle);
         assert_eq!(bus_topo.age_ms, 0);
+        assert_eq!(rest_topo.status, "no_publisher");
+        assert_eq!(bus_topo.status, "no_publisher");
 
         let rest_traffic = rest
             .iter()
@@ -615,6 +621,8 @@ mod tests {
         assert_eq!(rest_traffic.total_msgs, 1);
         assert!(!rest_traffic.idle);
         assert!(rest_traffic.age_ms < 8_000);
+        assert_eq!(rest_traffic.status, "orphan");
+        assert_eq!(bus_traffic.status, "orphan");
         assert!(!bus_traffic.idle);
         assert!(bus_traffic.age_ms < 8_000);
         assert_eq!(rest_conflict.idle, bus_conflict.idle);

@@ -77,6 +77,40 @@ impl MessageMetrics {
         counters.last_seen_unix_ms.store(now_ms, Ordering::Relaxed);
     }
 
+    /// Drop one topic's counters. Bus-wide totals are left unchanged.
+    pub fn forget(&self, topic: &str) -> bool {
+        self.topics
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(topic)
+            .is_some()
+    }
+
+    /// `topic → last_seen` unix milliseconds for every topic still tracked.
+    pub fn last_seen_by_topic(&self) -> HashMap<String, u64> {
+        let map = self.topics.lock().unwrap_or_else(|e| e.into_inner());
+        map.iter()
+            .map(|(name, counters)| {
+                (
+                    name.clone(),
+                    counters.last_seen_unix_ms.load(Ordering::Relaxed),
+                )
+            })
+            .collect()
+    }
+
+    /// Insert or overwrite `last_seen` without bumping message totals.
+    #[cfg(test)]
+    pub(crate) fn set_last_seen_for_test(&self, topic: &str, last_seen_unix_ms: u64) {
+        let mut map = self.topics.lock().unwrap_or_else(|e| e.into_inner());
+        let counters = map
+            .entry(topic.to_string())
+            .or_insert_with(|| Arc::new(TopicCounters::default()));
+        counters
+            .last_seen_unix_ms
+            .store(last_seen_unix_ms, Ordering::Relaxed);
+    }
+
     pub fn snapshot(&self) -> MessageMetricsSnapshot {
         let map = self.topics.lock().unwrap_or_else(|e| e.into_inner());
         let mut topics: Vec<TopicSnapshot> = map
@@ -114,5 +148,19 @@ mod tests {
         let a = s.topics.iter().find(|t| t.name == "/a").unwrap();
         assert_eq!(a.total_msgs, 2);
         assert_eq!(a.total_bytes, 15);
+    }
+
+    #[test]
+    fn forget_removes_the_topic_and_keeps_bus_totals() {
+        let m = MessageMetrics::new();
+        m.record("/a", 10);
+        m.record("/b", 4);
+        assert!(m.forget("/a"));
+        assert!(!m.forget("/a"));
+        let s = m.snapshot();
+        assert_eq!(s.total_msgs, 2);
+        assert_eq!(s.total_bytes, 14);
+        assert_eq!(s.topics.len(), 1);
+        assert_eq!(s.topics[0].name, "/b");
     }
 }

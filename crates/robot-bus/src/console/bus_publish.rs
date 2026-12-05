@@ -12,7 +12,7 @@ use crate::robot_bus_interfaces::msg::v1::{
     TopicStats, TopicStatsList, TopologyEdge, TopologyNode, TopologySnapshot,
 };
 
-use super::state::{ConsoleState, LogEntryDto, TopicRate, broker_error_total, quantize_hz};
+use super::state::{broker_error_total, quantize_hz, ConsoleState, LogEntryDto, TopicRate};
 use super::topology_registry::{self, TopologyGraph};
 
 pub fn encode_status(state: &ConsoleState) -> Vec<u8> {
@@ -119,6 +119,8 @@ pub(super) struct MergedTopic {
     pub age_ms: u64,
     /// Broker-clock idle flag. Independent of the receiver's clock.
     pub idle: bool,
+    /// `active` | `idle` | `no_publisher` | `orphan`.
+    pub status: &'static str,
     pub total_msgs: u64,
     pub subscribers: u64,
     pub publishers: u64,
@@ -162,6 +164,7 @@ fn unix_ms() -> u64 {
 
 /// Union of rate, type-registry, and topology rows, sorted by topic name.
 pub(super) fn merged_topics(state: &ConsoleState) -> Vec<MergedTopic> {
+    super::topic_lifecycle::reap_stale_topics(state);
     let now_ms = unix_ms();
     let rates = state.rates();
     let type_map: HashMap<String, String> = state.topic_types.snapshot().into_iter().collect();
@@ -194,6 +197,7 @@ pub(super) fn merged_topics(state: &ConsoleState) -> Vec<MergedTopic> {
             let t = by_name.remove(&name)?;
             let rate = quantize_hz(t.msg_per_sec);
             let (publishers, subscribers) = counts.get(&name).copied().unwrap_or((0, 0));
+            let idle = topic_is_idle(t.last_seen_unix_ms, rate, now_ms);
             Some(MergedTopic {
                 name: t.name,
                 type_name: type_map.get(&name).cloned(),
@@ -201,7 +205,8 @@ pub(super) fn merged_topics(state: &ConsoleState) -> Vec<MergedTopic> {
                 bytes_per_sec: t.bytes_per_sec.round() as u64,
                 last_seen: t.last_seen_unix_ms,
                 age_ms: topic_age_ms(t.last_seen_unix_ms, now_ms),
-                idle: topic_is_idle(t.last_seen_unix_ms, rate, now_ms),
+                idle,
+                status: super::topic_lifecycle::topic_status(publishers, subscribers, idle),
                 total_msgs: t.total_msgs,
                 subscribers,
                 publishers,
@@ -221,6 +226,7 @@ impl From<MergedTopic> for TopicStats {
             last_seen: t.last_seen,
             age_ms: t.age_ms,
             idle: t.idle,
+            status: t.status.to_string(),
             total_msgs: t.total_msgs,
             subscribers: t.subscribers,
             publishers: t.publishers,

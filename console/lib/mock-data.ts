@@ -24,6 +24,21 @@ export interface BrokerInfo {
   totalErrors: number
 }
 
+export type TopicStatus = 'active' | 'idle' | 'no_publisher' | 'orphan'
+
+/** Broker `status`, with a fallback for a snapshot that only carries `idle`. */
+export function topicStatus(raw: string | undefined | null, idle: boolean): TopicStatus {
+  switch (raw) {
+    case 'active':
+    case 'idle':
+    case 'no_publisher':
+    case 'orphan':
+      return raw
+    default:
+      return idle ? 'idle' : 'active'
+  }
+}
+
 export interface TopicInfo {
   name: string
   typeName?: string
@@ -34,6 +49,8 @@ export interface TopicInfo {
   ageMs: number
   /** Broker-clock idle flag. Do not recompute from `lastSeen` and `Date.now()`. */
   idle: boolean
+  /** Broker lifecycle: `active` | `idle` | `no_publisher` | `orphan`. */
+  status: TopicStatus
   totalMsgs: number
   sparkline: number[] // recent samples, kept only in the browser
   subscribers: number

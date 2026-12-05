@@ -12,9 +12,16 @@ Record changes under the applicable version. Explain what changed, why it change
 
 - ROS 2 bridge actions replace `.timeout()` with `.accept_timeout()` and `.result_timeout()`. Acceptance defaults to 30s and is one shared deadline for discovering the server and accepting the goal, in Rust, Python, and C++. The result timeout defaults to unlimited, so a goal such as Nav2 navigation is not cancelled at 30s. Set `.result_timeout(...)` to cap execution; on expiry the bridge cancels the goal. `ACTION_CALL_TIMEOUT` is now `ACTION_ACCEPT_TIMEOUT` (`kActionAcceptTimeoutSecs` in C++). `ActionWireContext.timeout` / `timeout_secs` is now `accept_timeout` and `result_timeout`.
 
+### Changed
+
+- A topic is removed from the console once it has no publisher, no subscriber, and no traffic for 30 seconds. It leaves both the rate table and the type registry. Bus-wide message and byte totals are unchanged. Service and action endpoints do not keep a topic. A restart is no longer required to drop a renamed or exited topic.
+- A topic type is no longer kept forever. The first name still wins while one of its publishers is connected, and for 10 seconds after the first registration so two nodes starting together do not flip the type. After that, a later name replaces the kept type once those publishers are gone, and the conflict list is cleared. A publisher that appears with the new registration is part of the new claim. Subscribers alone do not pin the type. While an older publisher is still connected, a different name stays a conflict, as before.
+- `TopicStats` field 13 is `status`: `active` (a publisher and recent traffic), `idle` (a publisher, traffic quiet), `no_publisher` (subscribers only), or `orphan` (no publisher or subscriber). The existing `idle` bool stays the traffic bit. `GET /api/v1/topics`, the `/robot_bus/topics` snapshot, `rbus`, and the web console all use this field. Older decoders ignore the new field.
+
 ### Fixed
 
 - Bridged action goals longer than the accept budget are no longer aborted. C++ bus→ROS no longer applies that budget separately to the server wait, acceptance, and the result.
+- On Jazzy, the `sensor_msgs/Range` mapper fills `variance` with the ROS default. The bus message has no variance field, and 0 means unknown. Humble has no such field and is unchanged.
 
 ## [3.4.0]
 

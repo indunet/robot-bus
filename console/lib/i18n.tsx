@@ -197,6 +197,10 @@ const en = {
   bridgedMark: 'bridged',
   typeConflictMark: 'conflict',
   topicTypeConflict: 'Also registered as {types}',
+  topicStatusActive: 'Publishing',
+  topicStatusIdle: 'Idle',
+  topicStatusNoPublisher: 'No publisher',
+  topicStatusOrphan: 'No endpoints',
 
   servicesTitle: 'SERVICES',
   servicesKnown: '{n} known',
@@ -452,6 +456,10 @@ const zh: Record<MessageKey, string> = {
   bridgedMark: '已桥接',
   typeConflictMark: '冲突',
   topicTypeConflict: '另登记为 {types}',
+  topicStatusActive: '有数据',
+  topicStatusIdle: '空闲',
+  topicStatusNoPublisher: '无发布者',
+  topicStatusOrphan: '无端点',
 
   servicesTitle: '服务',
   servicesKnown: '{n} 已知',

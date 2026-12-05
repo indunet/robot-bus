@@ -92,23 +92,32 @@ export default function TopicTable({ topics, maxBodyHeight, bridgedNames }: Prop
 
 function TopicRow({ topic, bridged }: { topic: TopicInfo; bridged: boolean }) {
   const { t } = useI18n()
-  const isIdle = topic.idle
-  const isHot = topic.msgPerSec > 80
+  const quiet = topic.status !== 'active'
+  const isHot = !quiet && topic.msgPerSec > 80
+  const dot =
+    topic.status === 'active' ? 'bg-bus-green pulse-green' :
+    topic.status === 'idle' ? 'bg-bus-muted' :
+    'bg-bus-amber'
+  const statusLabel =
+    topic.status === 'active' ? t('topicStatusActive') :
+    topic.status === 'no_publisher' ? t('topicStatusNoPublisher') :
+    topic.status === 'orphan' ? t('topicStatusOrphan') :
+    t('topicStatusIdle')
 
   const sparkData = topic.sparkline.map((v, i) => ({ i, v }))
 
-  const rateColor = isIdle ? 'text-bus-muted' : isHot ? 'text-bus-amber' : 'text-bus-cyan'
-  const sparkColor = isIdle ? '#2a2f35' : isHot ? '#f59e0b' : '#00d4ff'
+  const rateColor = quiet ? 'text-bus-muted' : isHot ? 'text-bus-amber' : 'text-bus-cyan'
+  const sparkColor = quiet ? '#2a2f35' : isHot ? '#f59e0b' : '#00d4ff'
 
   return (
     <div
       className={`grid ${COLS} items-center px-3 h-9 border-b border-[#1f2428] transition-colors cursor-default hover:bg-[#1f2428]`}
     >
       <div className="flex items-center gap-2 min-w-0">
-        <span className={`w-2 h-2 rounded-full shrink-0 ${isIdle ? 'bg-bus-muted' : 'bg-bus-green pulse-green'}`} />
+        <span title={statusLabel} className={`w-2 h-2 rounded-full shrink-0 ${dot}`} />
         <TruncateTip
           text={topic.name}
-          className={`font-mono text-[13px] font-medium ${isIdle ? 'text-bus-muted' : 'text-bus-text'}`}
+          className={`font-mono text-[13px] font-medium ${quiet ? 'text-bus-muted' : 'text-bus-text'}`}
         />
         {bridged ? (
           <span className="font-mono text-[9px] tracking-wider text-bus-cyan border border-bus-cyan/40 px-1 py-px rounded-sm shrink-0">
@@ -153,7 +162,7 @@ function TopicRow({ topic, bridged }: { topic: TopicInfo; bridged: boolean }) {
       </div>
 
       <span className="font-mono text-[13px] text-bus-text tabular-nums text-right">
-        {isIdle ? '—' : `${fmtBytes(topic.bytesPerSec)}/s`}
+        {quiet ? '—' : `${fmtBytes(topic.bytesPerSec)}/s`}
       </span>
 
       <span className="font-mono text-[13px] text-bus-muted tabular-nums text-right">
@@ -168,7 +177,7 @@ function TopicRow({ topic, bridged }: { topic: TopicInfo; bridged: boolean }) {
         {topic.subscribers}
       </span>
 
-      <span className={`font-mono text-[13px] tabular-nums text-right ${isIdle ? 'text-bus-amber' : 'text-bus-muted'}`}>
+      <span className={`font-mono text-[13px] tabular-nums text-right ${quiet ? 'text-bus-amber' : 'text-bus-muted'}`}>
         {fmtBrokerAgeLocalized(topic.ageMs, topic.lastSeen > 0, t)}
       </span>
     </div>

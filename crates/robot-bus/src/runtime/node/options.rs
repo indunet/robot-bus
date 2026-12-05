@@ -2,9 +2,8 @@ use crate::errors::{BusError, Result};
 #[cfg(feature = "ws")]
 use crate::runtime::ws_runtime::WsRuntime;
 use crate::transports::{
-    ACTION_BACKEND_CHANNEL, ACTION_FRONTEND_CHANNEL, SERVICE_BACKEND_CHANNEL,
-    SERVICE_FRONTEND_CHANNEL, XPUB_CHANNEL, XSUB_CHANNEL, inproc_endpoint_with_prefix,
-    ipc_endpoint_in,
+    inproc_endpoint_with_prefix, ipc_endpoint_in, ACTION_BACKEND_CHANNEL, ACTION_FRONTEND_CHANNEL,
+    SERVICE_BACKEND_CHANNEL, SERVICE_FRONTEND_CHANNEL, XPUB_CHANNEL, XSUB_CHANNEL,
 };
 
 /// Broker connection settings owned by a [`Node`].

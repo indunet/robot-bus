@@ -7,12 +7,12 @@ use std::io;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use robot_bus::discovery::normalize_api_base;
-use robot_bus::{DEFAULT_API_DISCOVER_PATH, DiscoverResponse};
-use serde::Deserialize;
+use robot_bus::{DiscoverResponse, DEFAULT_API_DISCOVER_PATH};
 use serde::de::DeserializeOwned;
+use serde::Deserialize;
 use serde_json::Value;
 
 const DEFAULT_URL: &str = "http://127.0.0.1:15560";
@@ -127,6 +127,8 @@ struct TopicRow {
     #[serde(default)]
     idle: bool,
     #[serde(default)]
+    status: String,
+    #[serde(default)]
     total_msgs: u64,
     #[serde(default)]
     subscribers: u64,
@@ -223,6 +225,10 @@ fn run() -> Result<()> {
                 println!("Last seen: {}", t.last_seen);
                 println!("Age ms: {}", t.age_ms);
                 println!("Idle: {}", t.idle);
+                println!(
+                    "Status: {}",
+                    if t.status.is_empty() { "-" } else { &t.status }
+                );
             })
         }
         Commands::Service {

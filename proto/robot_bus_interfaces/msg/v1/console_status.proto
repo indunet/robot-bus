@@ -42,6 +42,9 @@ message TopicStats {
   uint64 age_ms = 11;
   // Idle on the broker clock. Receivers must not recompute this from last_seen.
   bool idle = 12;
+  // "active" | "idle" | "no_publisher" | "orphan".
+  // `idle` is the traffic bit. `status` also says whether a publisher or any endpoint is still connected.
+  string status = 13;
 }
 
 message TopicStatsList {

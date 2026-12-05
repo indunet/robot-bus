@@ -109,8 +109,7 @@ impl Entry {
             });
             return;
         }
-        let claim_is_old =
-            now_ms.saturating_sub(self.kept_since_unix_ms) >= TYPE_CLAIM_GRACE_MS;
+        let claim_is_old = now_ms.saturating_sub(self.kept_since_unix_ms) >= TYPE_CLAIM_GRACE_MS;
         if claim_is_old {
             self.owners.retain(|id| {
                 self.seen_pubs
@@ -177,7 +176,6 @@ impl TopicTypeRegistry {
             return RegisterOutcome::Unchanged;
         }
         if let Some(live) = live_publisher_ids {
-            let _ = live;
             entry.release_fresh_owners(now_ms);
             let unowned = entry.owners.is_empty()
                 && now_ms.saturating_sub(entry.kept_since_unix_ms) >= TYPE_CLAIM_GRACE_MS;
@@ -208,8 +206,7 @@ impl TopicTypeRegistry {
             .seen_pubs
             .entry(endpoint_id.to_string())
             .or_insert(now_ms);
-        let within_grace =
-            now_ms < entry.kept_since_unix_ms.saturating_add(TYPE_CLAIM_GRACE_MS);
+        let within_grace = now_ms < entry.kept_since_unix_ms.saturating_add(TYPE_CLAIM_GRACE_MS);
         if entry.pending.is_none() || within_grace {
             entry.owners.insert(endpoint_id.to_string());
         }

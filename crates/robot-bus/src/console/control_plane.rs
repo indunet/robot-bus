@@ -1,7 +1,7 @@
 //! Subscribe to `/robot_bus/topology/*` and `/robot_bus/topic_type/register`.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
@@ -173,6 +173,9 @@ fn handle_message(
             state
                 .topology
                 .register(endpoint_id, node_name, kind, topic_name);
+            if kind == EndpointKind::Publisher {
+                super::topic_lifecycle::note_publisher(state, topic_name, endpoint_id);
+            }
             if kind == EndpointKind::Subscriber {
                 if let Some(pub_) = demand_pub {
                     publish_topic_demand(pub_, state, topic_name);
@@ -189,6 +192,9 @@ fn handle_message(
                 return;
             }
             if let Some(rec) = state.topology.unregister(endpoint_id) {
+                if rec.kind == EndpointKind::Publisher {
+                    super::topic_lifecycle::clear_publisher(state, &rec.topic, endpoint_id);
+                }
                 if rec.kind == EndpointKind::Subscriber {
                     if let Some(pub_) = demand_pub {
                         publish_topic_demand(pub_, state, &rec.topic);
@@ -206,25 +212,7 @@ fn handle_message(
             if topic_name.is_empty() || type_name.is_empty() {
                 return;
             }
-            match state.topic_types.register(topic_name, type_name) {
-                super::topic_registry::RegisterOutcome::Created => {
-                    state.events.emit(
-                        "INFO",
-                        "topic-registry",
-                        format!("registered {topic_name} -> {type_name}"),
-                    );
-                }
-                super::topic_registry::RegisterOutcome::Unchanged => {}
-                super::topic_registry::RegisterOutcome::Conflict { kept } => {
-                    state.events.emit(
-                        "WARN",
-                        "topic-registry",
-                        format!(
-                            "topic type conflict on {topic_name}: keeping {kept}, ignoring {type_name}"
-                        ),
-                    );
-                }
-            }
+            super::topic_lifecycle::claim_topic_type(state, topic_name, type_name);
         }
         _ => {}
     }

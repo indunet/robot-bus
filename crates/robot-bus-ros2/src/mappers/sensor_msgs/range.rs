@@ -25,6 +25,9 @@ pub(crate) fn range_to_ros(
         min_range: bus.min_range,
         max_range: bus.max_range,
         range: bus.range,
+        // Jazzy adds `variance`. The bus message has no such field; 0 is the
+        // ROS default and means unknown.
+        ..Default::default()
     }
 }
 

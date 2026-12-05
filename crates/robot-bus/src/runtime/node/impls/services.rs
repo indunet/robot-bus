@@ -9,11 +9,11 @@ use crate::service_bus::ServiceClient as BusServiceClient;
 use crate::typed::{Service, WireMessage};
 use crate::zmq_helpers::HighWaterMark;
 
-use super::super::Node;
 use super::super::options::ws_mode_unsupported;
 use super::super::service_clients::{
     NodeService, NodeServiceClient, NodeServiceClientRaw, ServiceClientInner,
 };
+use super::super::Node;
 
 impl Node {
     /// Register a typed service server (ROS 2 / rclrs `create_service`).

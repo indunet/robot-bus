@@ -4,6 +4,7 @@ mod api;
 mod bus_publish;
 mod control_plane;
 mod state;
+mod topic_lifecycle;
 mod topic_registry;
 mod topology_registry;
 

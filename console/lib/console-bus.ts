@@ -11,6 +11,7 @@ import {
 import {
   EMPTY_BROKER,
   f64,
+  topicStatus,
   u64,
   type ActionInfo,
   type BridgeInfo,
@@ -69,6 +70,7 @@ function mapTopics(msg: TopicStatsList): TopicInfo[] {
       lastSeen: u64(t.lastSeen),
       ageMs: u64(t.ageMs),
       idle: !!t.idle,
+      status: topicStatus(t.status, !!t.idle),
       totalMsgs: u64(t.totalMsgs),
       sparkline: [],
       subscribers: u64(t.subscribers),

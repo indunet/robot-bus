@@ -327,8 +327,9 @@ impl Node {
 
     /// Best-effort console registration of `topic → type_name`.
     ///
-    /// The broker keeps the first name. A later different name is a warning and
-    /// does not reject the publisher or subscriber. Empty strings are ignored.
+    /// The broker keeps that name while a publisher of it is still connected.
+    /// A later different name is a conflict until then, and does not reject the
+    /// publisher or subscriber. Empty strings are ignored.
     /// Language bindings call this for typed APIs that do not go through
     /// [`create_publisher`](Self::create_publisher).
     pub fn register_topic_type(&self, topic: &str, type_name: &str) {
@@ -880,13 +881,11 @@ ros__parameters:
                     .as_deref(),
                 Some("http://10.0.0.1:15560")
             );
-            assert!(
-                NodeOptions::ws()
-                    .message_xpub_endpoint()
-                    .unwrap_err()
-                    .to_string()
-                    .contains("WebSocket")
-            );
+            assert!(NodeOptions::ws()
+                .message_xpub_endpoint()
+                .unwrap_err()
+                .to_string()
+                .contains("WebSocket"));
         }
     }
 

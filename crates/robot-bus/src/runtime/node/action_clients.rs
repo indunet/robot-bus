@@ -7,7 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::action_bus::{ActionClient as BusActionClient, ActionKind, ActionMessage};
-use crate::errors::{BusError, Result, parse_error_body};
+use crate::errors::{parse_error_body, BusError, Result};
 use crate::runtime::console_ready::{self, ReadyKind};
 use crate::runtime::topology_register::TopologyEndpointGuard;
 #[cfg(feature = "ws")]
