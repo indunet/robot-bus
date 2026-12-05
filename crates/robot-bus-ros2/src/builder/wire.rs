@@ -11,7 +11,7 @@ use crate::mapper::{
 };
 use robot_bus::console_topics;
 use robot_bus::errors::Result;
-use robot_bus::robot_bus_interfaces::msg::v1::{TopicDemand, TopicStatsList};
+use robot_bus::robot_bus_interfaces::msg::v1::{TopicDemand, TopicDemandSnapshot};
 use robot_bus::runtime::{
     MessageCallback, Node, QosProfile, SubscriptionHandle, TopicPublisherRaw,
 };
@@ -52,6 +52,7 @@ pub(super) fn subscribe_demand(
             let _ = tx_demand.send(DemandEvent::Count {
                 topic: msg.topic,
                 subscribers: msg.subscribers,
+                revision: msg.revision,
             });
         }
         Err(err) => log::warn!("decode TopicDemand: {err}"),
@@ -60,18 +61,22 @@ pub(super) fn subscribe_demand(
 
     let tx_topics = demand_tx;
     let topics_cb: MessageCallback =
-        Arc::new(move |payload| match TopicStatsList::decode(payload) {
+        Arc::new(move |payload| match TopicDemandSnapshot::decode(payload) {
             Ok(list) => {
                 let counts = list
                     .topics
                     .into_iter()
-                    .map(|t| (t.name, t.subscribers as u32))
+                    .map(|t| (t.topic, t.subscribers))
                     .collect();
-                let _ = tx_topics.send(DemandEvent::Snapshot { counts });
+                let _ = tx_topics.send(DemandEvent::Snapshot {
+                    counts,
+                    revision: list.revision,
+                });
             }
-            Err(err) => log::warn!("decode TopicStatsList: {err}"),
+            Err(err) => log::warn!("decode TopicDemandSnapshot: {err}"),
         });
-    let h2 = bus_node.create_subscription_raw(console_topics::TOPICS, topics_cb, None)?;
+    let h2 =
+        bus_node.create_subscription_raw(console_topics::TOPIC_DEMAND_SNAPSHOT, topics_cb, None)?;
     Ok(vec![h1, h2])
 }
 
@@ -116,6 +121,8 @@ pub(super) fn wire_route(
                         mapper,
                         ros_qos,
                         sub: None,
+                        zero_since: None,
+                        create_failed: false,
                         health: Arc::clone(&route_health),
                     },
                 );

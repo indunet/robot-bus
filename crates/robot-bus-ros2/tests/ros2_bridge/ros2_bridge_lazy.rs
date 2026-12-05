@@ -10,8 +10,8 @@ use rclrs::CreateBasicExecutor;
 use robot_bus::RobotBusBroker;
 use robot_bus::std_msgs::msg::v1::String as BusString;
 use robot_bus::{Node, NodeOptions};
-use robot_bus_ros2::CONSOLE_DETECT_TIMEOUT;
 use robot_bus_ros2::{BusQos, Ros2Bridge, RosQos, StdMsgsStringMapper, TypedTopicMapper};
+use robot_bus_ros2::{CONSOLE_DETECT_TIMEOUT, LAZY_UNSUBSCRIBE_DELAY};
 
 fn node_options_from_broker(broker: &RobotBusBroker) -> NodeOptions {
     NodeOptions {
@@ -145,9 +145,24 @@ fn lazy_waits_for_bus_subscriber_then_tears_down() {
     );
 
     listener2.destroy_subscription(sub2).expect("destroy 2");
-    wait_until(&mut bridge, Duration::from_secs(3), |b| {
-        !b.has_ros_subscription(&topic)
-    });
+    let tore_down_at = Instant::now();
+    let hold_until = Instant::now() + Duration::from_millis(1000);
+    while Instant::now() < hold_until {
+        let _ = bridge.spin_once(Duration::from_millis(20));
+    }
+    assert!(
+        bridge.has_ros_subscription(&topic),
+        "ROS sub must stay up during the unsubscribe delay"
+    );
+    wait_until(
+        &mut bridge,
+        LAZY_UNSUBSCRIBE_DELAY + Duration::from_secs(2),
+        |b| !b.has_ros_subscription(&topic),
+    );
+    assert!(
+        tore_down_at.elapsed() + Duration::from_millis(500) >= LAZY_UNSUBSCRIBE_DELAY,
+        "tore the ROS sub down before the unsubscribe delay"
+    );
 
     drop(received.lock().expect("lock"));
     broker.stop().expect("stop");
@@ -239,7 +254,10 @@ fn publish_only_bridge_spin_once_waits_for_timeout() {
         calls += 1;
     }
     // ~6 calls expected; a hot loop would make thousands.
-    assert!(calls <= 12, "spin_once returned early {calls} times in 300ms");
+    assert!(
+        calls <= 12,
+        "spin_once returned early {calls} times in 300ms"
+    );
 
     let long = std::time::Instant::now();
     bridge

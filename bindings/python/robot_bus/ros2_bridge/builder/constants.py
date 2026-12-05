@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 TOPIC_DEMAND = "/robot_bus/topic_demand"
+TOPIC_DEMAND_SNAPSHOT = "/robot_bus/topic_demand_snapshot"
 TOPICS_SNAPSHOT = "/robot_bus/topics"
 BRIDGES = "/robot_bus/bridges"
 EVENTS = "/robot_bus/events"
 
 IDLE_GRACE_S = 15.0
 CONSOLE_DETECT_TIMEOUT = 2.0
+LAZY_UNSUBSCRIBE_DELAY = 5.0
+CONSOLE_LOSS_TIMEOUT = 5.0
 SNAPSHOT_INTERVAL_S = 1.0
 
 SERVICE_CALL_TIMEOUT = 5.0

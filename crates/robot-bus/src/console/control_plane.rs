@@ -139,11 +139,12 @@ fn join_with_timeout(handle: thread::JoinHandle<()>, limit: Duration) {
 }
 
 fn publish_topic_demand(publisher: &Publisher, state: &ConsoleState, topic: &str) {
-    let (_pubs, subscribers) = state.topology.counts_for_topic(topic);
+    let (revision, subscribers) = state.topology.subscriber_demand(topic);
     state.topology.forget_pending_demand(topic);
     let payload = TopicDemand {
         topic: topic.to_string(),
-        subscribers: subscribers as u32,
+        subscribers,
+        revision,
     }
     .encode_to_vec();
     if let Err(err) = publisher.publish(console_topics::TOPIC_DEMAND, &payload) {

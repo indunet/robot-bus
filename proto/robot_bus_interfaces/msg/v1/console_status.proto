@@ -131,9 +131,27 @@ message TopicTypeRegister {
 
 // Immediate subscriber-count event for lazy ROS2→bus topic routes.
 // `subscribers` is the live topology count of kind=subscriber on `topic`.
+// `revision` is the topology subscriber-set revision. A bridge ignores a
+// message older than the revision it has already applied.
 message TopicDemand {
   string topic = 1;
   uint32 subscribers = 2;
+  uint64 revision = 3;
+}
+
+// One topic in a demand snapshot. Topics that are absent have zero subscribers.
+message TopicSubscriberCount {
+  string topic = 1;
+  uint32 subscribers = 2;
+}
+
+// 1 Hz subscriber-count snapshot for lazy routes (`/robot_bus/topic_demand_snapshot`).
+// Only topics with a live subscriber are listed. `revision` is the same counter
+// as TopicDemand, read together with the counts. An empty list is still published
+// so a bridge can tell the console is alive and drop counts that went to zero.
+message TopicDemandSnapshot {
+  uint64 revision = 1;
+  repeated TopicSubscriberCount topics = 2;
 }
 
 // One ROS2 ↔ bus route. Published by the bridge process (not the broker).

@@ -2,9 +2,12 @@
 // Builder `.lazy()` checks run with or without ROS.
 // With ROBOT_BUS_HAS_ROS2, also build()+spin_once against an in-process broker.
 #include <robot_bus/ros2_bridge.hpp>
+#include <robot_bus/ros2_bridge_constants.hpp>
 
+#include "../src/demand_tracker.hpp"
 #include "harness.hpp"
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
@@ -39,6 +42,81 @@ int test_generated_topic_mapper() {
     return 1;
   }
   std::printf("generated topic mapper add() ok\n");
+  return 0;
+}
+
+int test_demand_tracker() {
+  using clock = std::chrono::steady_clock;
+  const auto t0 = clock::now();
+  const auto loss = std::chrono::duration_cast<clock::duration>(
+      std::chrono::duration<double>(robot_bus::kConsoleLossTimeoutSecs));
+  const auto detect = std::chrono::duration_cast<clock::duration>(
+      std::chrono::duration<double>(robot_bus::kConsoleDetectTimeoutSecs));
+  const auto delay = std::chrono::duration_cast<clock::duration>(
+      std::chrono::duration<double>(robot_bus::kLazyUnsubscribeDelaySecs));
+
+  auto is_live = [](const robot_bus::DemandTracker &tracker, bool want) {
+    const auto live = tracker.console_live();
+    return live.has_value() && *live == want;
+  };
+
+  robot_bus::DemandTracker demand;
+  demand.apply_count("/cam", 1, 5, t0);
+  demand.apply_snapshot({{"/cam", 0}}, 4, t0);
+  if (demand.subscribers("/cam") != 1 || !is_live(demand, true)) {
+    std::fprintf(stderr, "stale snapshot overwrote a newer count\n");
+    return 1;
+  }
+
+  demand.apply_snapshot({{"/a", 1}, {"/b", 2}}, 6, t0);
+  demand.apply_snapshot({{"/a", 1}}, 7, t0);
+  if (demand.subscribers("/a") != 1 || demand.subscribers("/b") != 0) {
+    std::fprintf(stderr, "snapshot did not drop a missing topic\n");
+    return 1;
+  }
+
+  demand.apply_count("/a", 1, 10, t0);
+  demand.tick(t0 + loss - std::chrono::milliseconds(1), detect, loss);
+  if (!is_live(demand, true)) {
+    std::fprintf(stderr, "console went quiet before the loss timeout\n");
+    return 1;
+  }
+  demand.tick(t0 + loss, detect, loss);
+  if (!is_live(demand, false) || demand.subscribers("/a") != 0) {
+    std::fprintf(stderr, "console loss did not fall back to eager\n");
+    return 1;
+  }
+  demand.apply_snapshot({{"/b", 2}}, 1, t0 + loss);
+  if (!is_live(demand, true) || demand.subscribers("/b") != 2) {
+    std::fprintf(stderr, "restarted broker revision was ignored\n");
+    return 1;
+  }
+
+  const auto held = robot_bus::hold_lazy_subscription(false, true, std::nullopt, t0, delay);
+  if (!held.keep || !held.zero_since.has_value() || *held.zero_since != t0) {
+    std::fprintf(stderr, "zero demand did not hold the subscription\n");
+    return 1;
+  }
+  const auto still = robot_bus::hold_lazy_subscription(
+      false, true, held.zero_since, t0 + delay - std::chrono::milliseconds(1), delay);
+  if (!still.keep) {
+    std::fprintf(stderr, "hold ended early\n");
+    return 1;
+  }
+  const auto dropped =
+      robot_bus::hold_lazy_subscription(false, true, held.zero_since, t0 + delay, delay);
+  if (dropped.keep) {
+    std::fprintf(stderr, "hold did not end at the delay\n");
+    return 1;
+  }
+  const auto resumed = robot_bus::hold_lazy_subscription(true, true, held.zero_since,
+                                                        t0 + std::chrono::seconds(1), delay);
+  if (!resumed.keep || resumed.zero_since.has_value()) {
+    std::fprintf(stderr, "returning demand did not cancel the hold\n");
+    return 1;
+  }
+
+  std::printf("demand tracker ok\n");
   return 0;
 }
 
@@ -213,6 +291,9 @@ int test_drop_stats_snapshot() {
 }  // namespace
 
 int main() {
+  if (int rc = test_demand_tracker()) {
+    return rc;
+  }
   if (int rc = test_lazy_builder()) {
     return rc;
   }

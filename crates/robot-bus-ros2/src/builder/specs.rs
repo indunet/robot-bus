@@ -1,7 +1,7 @@
 use std::any::Any;
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::mapper::{ActionMapper, BusQos, Direction, RosQos, ServiceMapper, TopicMapper};
 
@@ -25,12 +25,23 @@ pub(crate) struct LazyRos2ToBus {
     pub(crate) mapper: Arc<dyn TopicMapper>,
     pub(crate) ros_qos: RosQos,
     pub(crate) sub: Option<Box<dyn Any + Send + Sync>>,
+    /// When the bus count first hit zero while this ROS subscription was up.
+    pub(crate) zero_since: Option<Instant>,
+    /// Create is retried every spin; log the first failure only.
+    pub(crate) create_failed: bool,
     pub(crate) health: Arc<crate::drop_stats::RouteHealth>,
 }
 
 pub(crate) enum DemandEvent {
-    Count { topic: String, subscribers: u32 },
-    Snapshot { counts: HashMap<String, u32> },
+    Count {
+        topic: String,
+        subscribers: u32,
+        revision: u64,
+    },
+    Snapshot {
+        counts: HashMap<String, u32>,
+        revision: u64,
+    },
 }
 
 pub(crate) struct ServiceRouteSpec {

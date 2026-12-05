@@ -4,6 +4,8 @@ use std::time::Duration;
 
 /// `/robot_bus/topic_demand` (see `robot_bus::console_topics::TOPIC_DEMAND`).
 pub const TOPIC_DEMAND: &str = "/robot_bus/topic_demand";
+/// `/robot_bus/topic_demand_snapshot` (see `robot_bus::console_topics::TOPIC_DEMAND_SNAPSHOT`).
+pub const TOPIC_DEMAND_SNAPSHOT: &str = "/robot_bus/topic_demand_snapshot";
 pub const TOPICS_SNAPSHOT: &str = "/robot_bus/topics";
 pub const BRIDGES: &str = "/robot_bus/bridges";
 pub const EVENTS: &str = "/robot_bus/events";
@@ -13,6 +15,11 @@ pub const IDLE_GRACE: Duration = Duration::from_millis(15000);
 /// How long a lazy bridge waits for a console snapshot before treating the
 /// broker as `--no-console` and falling back to eager subscriptions.
 pub const CONSOLE_DETECT_TIMEOUT: Duration = Duration::from_millis(2000);
+/// How long a lazy ROS subscription stays up after the bus subscriber count hits 0.
+pub const LAZY_UNSUBSCRIBE_DELAY: Duration = Duration::from_millis(5000);
+/// Silence on the demand topics after the console was live, before lazy routes
+/// fall back to eager. Longer than one snapshot period so a late 1 Hz tick is not a loss.
+pub const CONSOLE_LOSS_TIMEOUT: Duration = Duration::from_millis(5000);
 /// `BridgeSnapshot` publish period.
 pub const SNAPSHOT_INTERVAL: Duration = Duration::from_millis(1000);
 
@@ -43,6 +50,7 @@ mod tests {
     #[test]
     fn console_topics_match_core_crate() {
         assert_eq!(TOPIC_DEMAND, console_topics::TOPIC_DEMAND);
+        assert_eq!(TOPIC_DEMAND_SNAPSHOT, console_topics::TOPIC_DEMAND_SNAPSHOT);
         assert_eq!(TOPICS_SNAPSHOT, console_topics::TOPICS);
         assert_eq!(BRIDGES, console_topics::BRIDGES);
         assert_eq!(EVENTS, console_topics::EVENTS);

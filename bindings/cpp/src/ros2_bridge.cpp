@@ -1,4 +1,5 @@
 #include "ros2_bridge_internal.hpp"
+#include "demand_tracker.hpp"
 
 #include <robot_bus/robot_bus_interfaces/msg/v1/console_status.pb.h>
 
@@ -99,8 +100,7 @@ struct Ros2Bridge::Impl {
   std::vector<std::shared_ptr<void>> keep_alive;
   std::vector<LazyTopic> lazy_routes;
   std::unordered_set<std::string> eager_bus_topics;
-  std::unordered_map<std::string, uint32_t> subscriber_counts;
-  std::optional<bool> console_live;
+  DemandTracker demand;
   std::optional<std::chrono::steady_clock::time_point> first_spin;
   std::atomic<bool> halt{false};
   std::atomic<bool> stop{false};
@@ -154,23 +154,30 @@ struct Ros2Bridge::Impl {
     if (lazy_routes.empty()) {
       return;
     }
-    if (!console_live.has_value() && first_spin.has_value()) {
-      const auto elapsed = std::chrono::steady_clock::now() - *first_spin;
-      if (elapsed >= std::chrono::duration<double>(kConsoleDetectTimeoutSecs)) {
-        console_live = false;
-      }
+    const auto now = std::chrono::steady_clock::now();
+    if (first_spin.has_value()) {
+      demand.note_started(*first_spin);
     }
+    const auto detect = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+        std::chrono::duration<double>(kConsoleDetectTimeoutSecs));
+    const auto loss = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+        std::chrono::duration<double>(kConsoleLossTimeoutSecs));
+    const auto delay = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+        std::chrono::duration<double>(kLazyUnsubscribeDelaySecs));
+    demand.tick(now, detect, loss);
     for (auto &route : lazy_routes) {
-      const uint32_t n =
-          subscriber_counts.count(route.bus_topic) ? subscriber_counts[route.bus_topic] : 0;
-      const bool want = should_enable_ros_subscription(true, console_live, n);
-      if (want && !route.sub) {
+      const uint32_t n = demand.subscribers(route.bus_topic);
+      const bool want = should_enable_ros_subscription(true, demand.console_live(), n);
+      const auto hold =
+          hold_lazy_subscription(want, static_cast<bool>(route.sub), route.zero_since, now, delay);
+      route.zero_since = hold.zero_since;
+      if (hold.keep && !route.sub) {
         try {
           route.sub = route.create();
         } catch (const std::exception &e) {
           (void)e;
         }
-      } else if (!want && route.sub) {
+      } else if (!hold.keep && route.sub) {
         route.sub.reset();
       }
     }
@@ -184,19 +191,22 @@ struct Ros2Bridge::Impl {
           if (!msg.ParseFromArray(payload.data, static_cast<int>(payload.size))) {
             return;
           }
-          self->console_live = true;
-          self->subscriber_counts[msg.topic()] = msg.subscribers();
+          self->demand.apply_count(msg.topic(), msg.subscribers(), msg.revision(),
+                                   std::chrono::steady_clock::now());
         })));
     keep_alive.push_back(std::make_shared<SubscriptionHandle>(bus_node.create_subscription(
-        kTopicsSnapshot, [self](BytesView payload) {
-          robot_bus_interfaces::msg::v1::TopicStatsList list;
+        kTopicDemandSnapshot, [self](BytesView payload) {
+          robot_bus_interfaces::msg::v1::TopicDemandSnapshot list;
           if (!list.ParseFromArray(payload.data, static_cast<int>(payload.size))) {
             return;
           }
-          self->console_live = true;
+          std::unordered_map<std::string, uint32_t> counts;
+          counts.reserve(static_cast<std::size_t>(list.topics_size()));
           for (const auto &t : list.topics()) {
-            self->subscriber_counts[t.name()] = static_cast<uint32_t>(t.subscribers());
+            counts.emplace(t.topic(), t.subscribers());
           }
+          self->demand.apply_snapshot(std::move(counts), list.revision(),
+                                      std::chrono::steady_clock::now());
         })));
   }
 

@@ -12,20 +12,22 @@ from typing import Any, Callable, Optional
 import robot_bus
 
 from .config import (
-    CONSOLE_DETECT_TIMEOUT,
+    LAZY_UNSUBSCRIBE_DELAY,
     SERVICE_CALL_TIMEOUT,
     ActionWireContext,
+    DemandTracker,
     Direction,
     Ros2BridgeBuilder,
     RosContextPolicy,
     ServiceWireContext,
     TopicWireContext,
+    hold_lazy_subscription,
     should_enable_ros_subscription,
     _ros_qos,
     _ros_service_qos,
     _topic_supports_lazy,
     TOPIC_DEMAND,
-    TOPICS_SNAPSHOT,
+    TOPIC_DEMAND_SNAPSHOT,
     BRIDGES,
     EVENTS,
     IDLE_GRACE_S,
@@ -131,8 +133,7 @@ class Ros2Bridge:
         self._keep_alive: list[Any] = []
         self._lazy_routes: dict[str, dict[str, Any]] = {}
         self._eager_bus_topics: set[str] = set()
-        self._subscriber_counts: dict[str, int] = {}
-        self._console_live: Optional[bool] = None
+        self._demand = DemandTracker()
         self._first_spin_at: Optional[float] = None
         self._callback_group: Any = None
         self._console_routes: list[dict[str, Any]] = []
@@ -445,36 +446,45 @@ class Ros2Bridge:
                 return
             msg = TopicDemand()
             msg.ParseFromString(payload)
-            self._console_live = True
-            self._subscriber_counts[msg.topic] = int(msg.subscribers)
+            self._demand.apply_count(
+                msg.topic, int(msg.subscribers), int(msg.revision), time.monotonic()
+            )
 
-        def on_topics(payload: bytes) -> None:
+        def on_snapshot(payload: bytes) -> None:
             try:
-                from robot_bus.robot_bus_interfaces.msg.v1 import TopicStatsList
+                from robot_bus.robot_bus_interfaces.msg.v1 import TopicDemandSnapshot
             except ImportError:
                 return
-            msg = TopicStatsList()
+            msg = TopicDemandSnapshot()
             msg.ParseFromString(payload)
-            self._console_live = True
-            for row in msg.topics:
-                self._subscriber_counts[row.name] = int(row.subscribers)
+            counts = {row.topic: int(row.subscribers) for row in msg.topics}
+            self._demand.apply_snapshot(counts, int(msg.revision), time.monotonic())
 
         self._keep_alive.append(self._bus.create_subscription(TOPIC_DEMAND, on_demand))
-        self._keep_alive.append(self._bus.create_subscription(TOPICS_SNAPSHOT, on_topics))
+        self._keep_alive.append(self._bus.create_subscription(TOPIC_DEMAND_SNAPSHOT, on_snapshot))
 
     def _apply_lazy(self) -> None:
         if not self._lazy_routes:
             return
-        if self._console_live is None and self._first_spin_at is not None:
-            if time.monotonic() - self._first_spin_at >= CONSOLE_DETECT_TIMEOUT:
-                self._console_live = False
+        now = time.monotonic()
+        if self._first_spin_at is not None:
+            self._demand.note_started(self._first_spin_at)
+        self._demand.tick(now)
         for bus_topic, route in self._lazy_routes.items():
-            n = self._subscriber_counts.get(bus_topic, 0)
-            want = should_enable_ros_subscription(True, self._console_live, n)
+            n = self._demand.subscribers(bus_topic)
+            want = should_enable_ros_subscription(True, self._demand.console_live, n)
+            keep, zero_since = hold_lazy_subscription(
+                want,
+                route["sub"] is not None,
+                route.get("zero_since"),
+                now,
+                LAZY_UNSUBSCRIBE_DELAY,
+            )
+            route["zero_since"] = zero_since
             sub = route["sub"]
-            if want and sub is None:
+            if keep and sub is None:
                 route["sub"] = route["create"]()
-            elif not want and sub is not None:
+            elif not keep and sub is not None:
                 try:
                     self._ros_node.destroy_subscription(sub)
                 except Exception:  # noqa: BLE001
@@ -552,7 +562,7 @@ class Ros2Bridge:
             return self._ros_node.create_subscription(t, rt, on_ros, rq)
 
         if lazy:
-            self._lazy_routes[bus_topic] = {"create": create_sub, "sub": None}
+            self._lazy_routes[bus_topic] = {"create": create_sub, "sub": None, "zero_since": None}
             self._keep_alive.append(bus_pub)
             return
 

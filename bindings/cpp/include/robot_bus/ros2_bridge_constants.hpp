@@ -6,12 +6,15 @@
 namespace robot_bus {
 
 inline constexpr const char *kTopicDemand = "/robot_bus/topic_demand";
+inline constexpr const char *kTopicDemandSnapshot = "/robot_bus/topic_demand_snapshot";
 inline constexpr const char *kTopicsSnapshot = "/robot_bus/topics";
 inline constexpr const char *kBridges = "/robot_bus/bridges";
 inline constexpr const char *kEvents = "/robot_bus/events";
 
 inline constexpr double kIdleGraceSecs = 15.0;
 inline constexpr double kConsoleDetectTimeoutSecs = 2.0;
+inline constexpr double kLazyUnsubscribeDelaySecs = 5.0;
+inline constexpr double kConsoleLossTimeoutSecs = 5.0;
 inline constexpr double kSnapshotIntervalSecs = 1.0;
 
 inline constexpr double kServiceCallTimeoutSecs = 5.0;

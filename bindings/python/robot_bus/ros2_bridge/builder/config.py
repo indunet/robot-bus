@@ -12,12 +12,15 @@ from .constants import (  # noqa: F401  (generated; re-exported for the builder 
     ACTION_CONCURRENCY,
     BRIDGES,
     CONSOLE_DETECT_TIMEOUT,
+    CONSOLE_LOSS_TIMEOUT,
     EVENTS,
     IDLE_GRACE_S,
+    LAZY_UNSUBSCRIBE_DELAY,
     SERVICE_CALL_TIMEOUT,
     SERVICE_CONCURRENCY,
     SNAPSHOT_INTERVAL_S,
     TOPIC_DEMAND,
+    TOPIC_DEMAND_SNAPSHOT,
     TOPICS_SNAPSHOT,
 )
 
@@ -190,6 +193,84 @@ def should_enable_ros_subscription(
     if console_live is False:
         return True
     return subscribers > 0
+
+
+class DemandTracker:
+    """Subscriber counts from ``TopicDemand`` and the 1 Hz snapshot.
+
+    A message older than ``applied_revision`` does not change counts. Every
+    decoded message still refreshes ``last_demand_at``.
+    """
+
+    def __init__(self) -> None:
+        self.counts: dict[str, int] = {}
+        self.applied_revision = 0
+        self.console_live: Optional[bool] = None
+        self.last_demand_at: Optional[float] = None
+        self.started_at: Optional[float] = None
+
+    def subscribers(self, topic: str) -> int:
+        return self.counts.get(topic, 0)
+
+    def note_started(self, now: float) -> None:
+        if self.started_at is None:
+            self.started_at = now
+
+    def apply_count(self, topic: str, subscribers: int, revision: int, now: float) -> None:
+        self._mark_live(now)
+        if revision < self.applied_revision:
+            return
+        self.applied_revision = revision
+        if subscribers <= 0:
+            self.counts.pop(topic, None)
+        else:
+            self.counts[topic] = int(subscribers)
+
+    def apply_snapshot(self, counts: dict[str, int], revision: int, now: float) -> None:
+        self._mark_live(now)
+        if revision < self.applied_revision:
+            return
+        self.applied_revision = revision
+        self.counts = {name: int(n) for name, n in counts.items() if int(n) > 0}
+
+    def tick(
+        self,
+        now: float,
+        detect_timeout: float = CONSOLE_DETECT_TIMEOUT,
+        loss_timeout: float = CONSOLE_LOSS_TIMEOUT,
+    ) -> None:
+        if self.console_live is None:
+            if self.started_at is not None and now - self.started_at >= detect_timeout:
+                self.console_live = False
+        elif self.console_live is True:
+            if self.last_demand_at is not None and now - self.last_demand_at >= loss_timeout:
+                self.console_live = False
+                self.applied_revision = 0
+                self.counts.clear()
+
+    def _mark_live(self, now: float) -> None:
+        self.last_demand_at = now
+        self.console_live = True
+
+
+def hold_lazy_subscription(
+    want: bool,
+    has_sub: bool,
+    zero_since: Optional[float],
+    now: float,
+    delay: float,
+) -> tuple[bool, Optional[float]]:
+    """Return ``(subscription should exist, zero_since to store)``.
+
+    Turning on is immediate. A zero count keeps an existing subscription until
+    ``delay`` has passed, and a returning subscriber cancels that teardown.
+    """
+    if want or not has_sub:
+        return want, None
+    since = now if zero_since is None else zero_since
+    if now - since >= delay:
+        return False, None
+    return True, since
 
 
 def _ros_qos_profile(qos: RosQos, services: bool = False) -> Any:

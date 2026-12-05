@@ -212,6 +212,27 @@ struct TopologyInner {
     pending_demand: HashSet<String>,
     /// `(topic, endpoint_id)` for publishers removed by the sweep.
     pending_publishers: Vec<(String, String)>,
+    /// Bumped when the set of live subscribers changes. Heartbeats and publisher
+    /// updates leave it alone, so a demand message and a snapshot can be ordered.
+    demand_revision: u64,
+}
+
+impl TopologyInner {
+    fn bump_demand(&mut self) {
+        self.demand_revision = self.demand_revision.saturating_add(1);
+    }
+}
+
+/// True when this register changes who is subscribed, not just `last_seen`.
+fn subscriber_set_changed(prev: Option<&EndpointRecord>, kind: EndpointKind, topic: &str) -> bool {
+    match prev {
+        None => kind == EndpointKind::Subscriber,
+        Some(old) => {
+            let was = old.kind == EndpointKind::Subscriber;
+            let now = kind == EndpointKind::Subscriber;
+            was != now || (now && old.topic != topic)
+        }
+    }
 }
 
 /// Shared map of live endpoints registered by clients.
@@ -230,9 +251,15 @@ impl TopologyRegistry {
     }
 
     /// Upsert an endpoint and refresh `last_seen`.
+    ///
+    /// A new subscriber, a subscriber that moves to another topic, or a kind
+    /// change into or out of `subscriber` bumps [`Self::subscriber_demand`]'s
+    /// revision. Refreshing the same subscriber does not.
     pub fn register(&self, endpoint_id: &str, node_name: &str, kind: EndpointKind, topic: &str) {
         let now = Instant::now();
-        self.lock().endpoints.insert(
+        let mut inner = self.lock();
+        let changed = subscriber_set_changed(inner.endpoints.get(endpoint_id), kind, topic);
+        inner.endpoints.insert(
             endpoint_id.to_string(),
             EndpointRecord {
                 endpoint_id: endpoint_id.to_string(),
@@ -243,10 +270,18 @@ impl TopologyRegistry {
                 last_seen_unix_ms: unix_ms(),
             },
         );
+        if changed {
+            inner.bump_demand();
+        }
     }
 
     pub fn unregister(&self, endpoint_id: &str) -> Option<EndpointRecord> {
-        self.lock().endpoints.remove(endpoint_id)
+        let mut inner = self.lock();
+        let removed = inner.endpoints.remove(endpoint_id)?;
+        if removed.kind == EndpointKind::Subscriber {
+            inner.bump_demand();
+        }
+        Some(removed)
     }
 
     /// Drop endpoints that have not refreshed within [`ENDPOINT_TTL`].
@@ -268,6 +303,7 @@ impl TopologyRegistry {
             match rec.kind {
                 EndpointKind::Subscriber => {
                     inner.pending_demand.insert(rec.topic.clone());
+                    inner.bump_demand();
                 }
                 EndpointKind::Publisher => {
                     inner
@@ -339,6 +375,40 @@ impl TopologyRegistry {
             }
         }
         (pubs, subs)
+    }
+
+    /// Live subscriber count for `topic` and the demand revision, after a TTL sweep.
+    ///
+    /// The pair is read under one lock, so it describes a single subscriber set.
+    /// `revision` advances only when that set changes.
+    pub fn subscriber_demand(&self, topic: &str) -> (u64, u32) {
+        self.sweep_expired();
+        let inner = self.lock();
+        let subscribers = inner
+            .endpoints
+            .values()
+            .filter(|rec| rec.topic == topic && rec.kind == EndpointKind::Subscriber)
+            .count() as u32;
+        (inner.demand_revision, subscribers)
+    }
+
+    /// Topics with at least one live subscriber, sorted by name, plus the demand revision.
+    ///
+    /// Topics with zero subscribers are omitted. An empty list is a valid snapshot:
+    /// the revision still tells a bridge whether this view is newer than the last one.
+    pub fn subscriber_demand_snapshot(&self) -> (u64, Vec<(String, u32)>) {
+        self.sweep_expired();
+        let inner = self.lock();
+        let mut counts: HashMap<String, u32> = HashMap::new();
+        for rec in inner.endpoints.values() {
+            if rec.kind != EndpointKind::Subscriber {
+                continue;
+            }
+            *counts.entry(rec.topic.clone()).or_default() += 1;
+        }
+        let mut topics: Vec<_> = counts.into_iter().collect();
+        topics.sort_by(|a, b| a.0.cmp(&b.0));
+        (inner.demand_revision, topics)
     }
 
     /// Publisher/subscriber counts keyed by topic (after sweep).
@@ -499,5 +569,66 @@ mod tests {
         r.sweep_expired();
         r.forget_pending_demand("/imu");
         assert!(r.take_pending_demand_topics().is_empty());
+    }
+
+    #[test]
+    fn demand_revision_tracks_the_subscriber_set_only() {
+        let r = TopologyRegistry::new();
+        assert_eq!(r.subscriber_demand("/imu"), (0, 0));
+
+        r.register("pub", "talker", EndpointKind::Publisher, "/imu");
+        r.register("pub", "talker", EndpointKind::Publisher, "/imu");
+        assert_eq!(r.subscriber_demand("/imu"), (0, 0));
+
+        r.register("sub", "listener", EndpointKind::Subscriber, "/imu");
+        assert_eq!(r.subscriber_demand("/imu"), (1, 1));
+        r.register("sub", "listener-renamed", EndpointKind::Subscriber, "/imu");
+        assert_eq!(r.subscriber_demand("/imu"), (1, 1));
+
+        r.register("sub2", "listener", EndpointKind::Subscriber, "/imu");
+        assert_eq!(r.subscriber_demand("/imu"), (2, 2));
+        r.unregister("pub");
+        assert_eq!(r.subscriber_demand("/imu"), (2, 2));
+
+        r.register("sub", "listener", EndpointKind::Subscriber, "/cam");
+        assert_eq!(r.subscriber_demand("/cam"), (3, 1));
+        assert_eq!(r.subscriber_demand("/imu"), (3, 1));
+
+        assert!(r.unregister("sub2").is_some());
+        assert_eq!(r.subscriber_demand("/imu"), (4, 0));
+
+        r.register("sub2", "listener", EndpointKind::Subscriber, "/imu");
+        let (before, _) = r.subscriber_demand("/imu");
+        r.backdate("sub2", ENDPOINT_TTL + Duration::from_secs(1));
+        r.backdate("pub", ENDPOINT_TTL + Duration::from_secs(1));
+        let (after, n) = r.subscriber_demand("/imu");
+        assert_eq!(n, 0);
+        assert_eq!(
+            after,
+            before + 1,
+            "publisher expiry must not bump the revision"
+        );
+    }
+
+    #[test]
+    fn demand_snapshot_lists_only_live_subscribers() {
+        let r = TopologyRegistry::new();
+        r.register("pub", "talker", EndpointKind::Publisher, "/quiet");
+        r.register("a1", "listener", EndpointKind::Subscriber, "/cam");
+        r.register("a2", "listener", EndpointKind::Subscriber, "/cam");
+        r.register("b", "listener", EndpointKind::Subscriber, "/imu");
+        let (revision, topics) = r.subscriber_demand_snapshot();
+        assert!(revision >= 1);
+        assert_eq!(
+            topics,
+            vec![("/cam".to_string(), 2), ("/imu".to_string(), 1)]
+        );
+
+        r.unregister("a1");
+        r.unregister("a2");
+        r.unregister("b");
+        let (revision, topics) = r.subscriber_demand_snapshot();
+        assert!(revision >= 1);
+        assert!(topics.is_empty());
     }
 }

@@ -9,6 +9,7 @@ use std::time::Duration;
 use rclrs::{Context as RosContext, CreateBasicExecutor, SpinOptions};
 
 use crate::drop_stats::RouteHealth;
+use crate::lazy_subscribe::DemandTracker;
 use crate::mapper::{ActionMapper, BusQos, Direction, RosQos, ServiceMapper, TopicMapper};
 use crate::observe::{self, ConsoleRoute};
 use robot_bus::discovery::DiscoverOpts;
@@ -346,8 +347,7 @@ impl Ros2BridgeBuilder {
             bus_pubs,
             lazy_routes,
             demand_rx,
-            subscriber_counts: HashMap::new(),
-            console_live: None,
+            demand: DemandTracker::default(),
             first_spin_at: None,
             _demand_subs: demand_subs,
             eager_bus_topics,

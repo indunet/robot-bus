@@ -102,8 +102,11 @@ fn federated_config(
             bind_opts: Default::default(),
             broker_id: broker_id.to_string(),
             peers: svc_peer.into_iter().collect(),
+            // Sweep peers often so advertisements show up quickly. Leave the
+            // worker liveness timeout at the 7500ms default: WorkerThread
+            // heartbeats every 2500ms, and a shorter timeout evicts a live
+            // worker before its first heartbeat.
             heartbeat_interval_ms: 200,
-            heartbeat_timeout_ms: 2_000,
             ..ServiceBusConfig::default()
         },
         action: ActionBusConfig {
@@ -116,7 +119,6 @@ fn federated_config(
             broker_id: broker_id.to_string(),
             peers: act_peer.into_iter().collect(),
             heartbeat_interval_ms: 200,
-            heartbeat_timeout_ms: 2_000,
             pending_timeout_ms: 3_000,
             ..ActionBusConfig::default()
         },

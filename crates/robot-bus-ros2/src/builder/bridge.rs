@@ -7,7 +7,10 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crate::drop_stats::DropStatsSnapshot;
-use crate::lazy_subscribe::{CONSOLE_DETECT_TIMEOUT, should_enable_ros_subscription};
+use crate::lazy_subscribe::{
+    DemandTracker, LAZY_UNSUBSCRIBE_DELAY, LazyHold, hold_lazy_subscription,
+    should_enable_ros_subscription,
+};
 use crate::observe::{self, ConsoleRoute, IDLE_GRACE, SNAPSHOT_INTERVAL};
 use robot_bus::errors::{BusError, Result};
 use robot_bus::runtime::{Node, TopicPublisherRaw};
@@ -28,9 +31,7 @@ pub struct Ros2Bridge {
     pub(super) bus_pubs: HashMap<String, TopicPublisherRaw>,
     pub(super) lazy_routes: HashMap<String, super::specs::LazyRos2ToBus>,
     pub(super) demand_rx: Receiver<DemandEvent>,
-    pub(super) subscriber_counts: HashMap<String, u32>,
-    /// `None` until a console snapshot arrives or [`CONSOLE_DETECT_TIMEOUT`] elapses.
-    pub(super) console_live: Option<bool>,
+    pub(super) demand: DemandTracker,
     pub(super) first_spin_at: Option<Instant>,
     pub(super) _demand_subs: Vec<robot_bus::runtime::SubscriptionHandle>,
     pub(super) eager_bus_topics: HashSet<String>,
@@ -148,14 +149,12 @@ impl Ros2Bridge {
 
     fn housekeeping(&mut self) {
         self.drain_demand();
-        if self.console_live.is_none() {
-            if let Some(started) = self.first_spin_at {
-                if started.elapsed() >= CONSOLE_DETECT_TIMEOUT {
-                    self.console_live = Some(false);
-                    self.apply_lazy_routes();
-                }
-            }
+        let now = Instant::now();
+        if let Some(started) = self.first_spin_at {
+            self.demand.note_started(started);
         }
+        self.demand.tick(now);
+        self.apply_lazy_routes(now);
         self.publish_observe();
     }
 
@@ -222,63 +221,89 @@ impl Ros2Bridge {
     }
 
     fn drain_demand(&mut self) {
-        let mut dirty = false;
+        let now = Instant::now();
         while let Ok(event) = self.demand_rx.try_recv() {
-            self.console_live = Some(true);
-            dirty = true;
             match event {
-                DemandEvent::Count { topic, subscribers } => {
-                    self.subscriber_counts.insert(topic, subscribers);
-                }
-                DemandEvent::Snapshot { counts } => {
-                    for (topic, n) in counts {
-                        self.subscriber_counts.insert(topic, n);
-                    }
+                DemandEvent::Count {
+                    topic,
+                    subscribers,
+                    revision,
+                } => self.demand.apply_count(topic, subscribers, revision, now),
+                DemandEvent::Snapshot { counts, revision } => {
+                    self.demand.apply_snapshot(counts, revision, now)
                 }
             }
-        }
-        if dirty {
-            self.apply_lazy_routes();
         }
     }
 
-    fn apply_lazy_routes(&mut self) {
-        let console_live = self.console_live;
-        let counts = &self.subscriber_counts;
-        let ros_node = self.ros_node.clone();
-        let mut to_enable: Vec<String> = Vec::new();
-        let mut to_disable: Vec<String> = Vec::new();
-        for (bus_topic, route) in &self.lazy_routes {
-            let n = counts.get(bus_topic).copied().unwrap_or(0);
+    fn apply_lazy_routes(&mut self, now: Instant) {
+        let console_live = self.demand.console_live();
+        let topics: Vec<String> = self.lazy_routes.keys().cloned().collect();
+        let mut holds = Vec::with_capacity(topics.len());
+        for topic in topics {
+            let n = self.demand.subscribers(&topic);
             let want = should_enable_ros_subscription(true, console_live, n);
-            match (want, route.sub.is_some()) {
-                (true, false) => to_enable.push(bus_topic.clone()),
-                (false, true) => to_disable.push(bus_topic.clone()),
-                _ => {}
-            }
-        }
-        for topic in to_disable {
-            if let Some(route) = self.lazy_routes.get_mut(&topic) {
-                route.sub = None;
-            }
-        }
-        for topic in to_enable {
-            let Some(bus_pub) = self.bus_pubs.get(&topic).cloned() else {
+            let Some(route) = self.lazy_routes.get(&topic) else {
                 continue;
             };
-            let Some(route) = self.lazy_routes.get_mut(&topic) else {
-                continue;
-            };
-            match create_ros2_to_bus_sub(
-                &ros_node,
-                bus_pub,
-                &route.mapper,
-                &route.ros_topic,
-                route.ros_qos,
-                Arc::clone(&route.health),
-            ) {
-                Ok(sub) => route.sub = Some(sub),
-                Err(err) => log::warn!("lazy ros2 subscribe {topic}: {err}"),
+            let hold = hold_lazy_subscription(
+                want,
+                route.sub.is_some(),
+                route.zero_since,
+                now,
+                LAZY_UNSUBSCRIBE_DELAY,
+            );
+            holds.push((topic, hold));
+        }
+        let ros_node = self.ros_node.clone();
+        for (topic, hold) in holds {
+            match hold {
+                LazyHold::Off => {
+                    if let Some(route) = self.lazy_routes.get_mut(&topic) {
+                        route.zero_since = None;
+                        route.sub = None;
+                    }
+                }
+                LazyHold::On { zero_since } => {
+                    let needs_create = self
+                        .lazy_routes
+                        .get(&topic)
+                        .is_some_and(|route| route.sub.is_none());
+                    let bus_pub = if needs_create {
+                        self.bus_pubs.get(&topic).cloned()
+                    } else {
+                        None
+                    };
+                    let Some(route) = self.lazy_routes.get_mut(&topic) else {
+                        continue;
+                    };
+                    route.zero_since = zero_since;
+                    if route.sub.is_some() {
+                        continue;
+                    }
+                    let Some(bus_pub) = bus_pub else {
+                        continue;
+                    };
+                    match create_ros2_to_bus_sub(
+                        &ros_node,
+                        bus_pub,
+                        &route.mapper,
+                        &route.ros_topic,
+                        route.ros_qos,
+                        Arc::clone(&route.health),
+                    ) {
+                        Ok(sub) => {
+                            route.create_failed = false;
+                            route.sub = Some(sub);
+                        }
+                        Err(err) => {
+                            if !route.create_failed {
+                                log::warn!("lazy ros2 subscribe {topic}: {err}");
+                                route.create_failed = true;
+                            }
+                        }
+                    }
+                }
             }
         }
     }

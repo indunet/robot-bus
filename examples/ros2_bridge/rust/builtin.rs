@@ -10,7 +10,7 @@
 use std::time::Duration;
 
 use robot_bus_ros2::{
-    FibonacciActionMapper, BusQos, Ros2Bridge, RosQos, StdMsgsStringMapper, TriggerServiceMapper,
+    BusQos, FibonacciActionMapper, Ros2Bridge, RosQos, StdMsgsStringMapper, TriggerServiceMapper,
 };
 
 fn main() -> robot_bus::Result<()> {

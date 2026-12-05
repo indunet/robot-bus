@@ -140,7 +140,7 @@ Rules:
 - **No-console broker** (`--no-console`): `.lazy()` routes **fall back to eager** (there is no demand signal).
 - Demand counts `kind == subscriber` on the bus topic. A raw `Subscriber` (no `Node`) and a WebSocket client with topology off do **not** open a lazy route. After a crash, topology TTL is about 30s.
 
-The broker publishes immediate [`TopicDemand`](../../proto/robot_bus_interfaces/msg/v1/console_status.proto) on `/robot_bus/topic_demand` when a subscriber registers or unregisters. Bridges also read `/robot_bus/topics` so a late-starting lazy route still sees existing subscribers.
+The broker publishes an immediate [`TopicDemand`](../../proto/robot_bus_interfaces/msg/v1/console_status.proto) on `/robot_bus/topic_demand` when a subscriber registers or unregisters, and a 1 Hz [`TopicDemandSnapshot`](../../proto/robot_bus_interfaces/msg/v1/console_status.proto) on `/robot_bus/topic_demand_snapshot` that carries only topic names and subscriber counts. Both messages include a topology revision. A bridge drops a message older than the revision it already applied, and a snapshot replaces the whole table so topics that disappeared return to zero. The ROS subscription turns on as soon as the count is above zero, and turns off only after the count has stayed at zero for 5 seconds. If no demand signal arrives for 5 seconds after the console was live (broker restart, or the console loop has exited), lazy routes fall back to eager until a signal returns. A late-starting bridge learns existing subscribers from the snapshot.
 
 C++ custom mappers that only override `attach` (entities stuffed into `keep_alive`) cannot tear the ROS subscription down; `.lazy().add()` throws. Use `TypedTopicMapper`.
 

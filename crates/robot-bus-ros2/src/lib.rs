@@ -48,7 +48,10 @@ pub use builder::{
     ServiceReady, Topic,
 };
 pub use drop_stats::{DropStatsSnapshot, RouteHealth, RpcStats};
-pub use lazy_subscribe::{CONSOLE_DETECT_TIMEOUT, should_enable_ros_subscription};
+pub use lazy_subscribe::{
+    CONSOLE_DETECT_TIMEOUT, CONSOLE_LOSS_TIMEOUT, LAZY_UNSUBSCRIBE_DELAY,
+    should_enable_ros_subscription,
+};
 pub use mapper::{
     ActionMapper, ActionWireContext, BusQos, Direction, RosDurability, RosQos, RosQosKeepLast,
     RosReliability, ServiceMapper, ServiceWireContext, TopicMapper, TopicWireContext,

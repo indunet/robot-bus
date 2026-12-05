@@ -10,7 +10,8 @@ use crate::console_topics;
 use crate::message_bus::Publisher;
 use crate::robot_bus_interfaces::msg::v1::{
     ActionStats, ActionStatsList, BrokerStatus, ConsoleEvent, ServiceStats, ServiceStatsList,
-    TopicStats, TopicStatsList, TopologyEdge, TopologyNode, TopologySnapshot,
+    TopicDemandSnapshot, TopicStats, TopicStatsList, TopicSubscriberCount, TopologyEdge,
+    TopologyNode, TopologySnapshot,
 };
 
 use super::state::{
@@ -50,6 +51,20 @@ pub fn encode_topics(state: &ConsoleState) -> Vec<u8> {
         topics: merged_topics(state)
             .into_iter()
             .map(TopicStats::from)
+            .collect(),
+    }
+    .encode_to_vec()
+}
+
+/// Slim 1 Hz view for lazy bridges: topic name, subscriber count, and the
+/// demand revision. Skips rates, types, and the rest of [`TopicStats`].
+fn encode_topic_demand_snapshot(state: &ConsoleState) -> Vec<u8> {
+    let (revision, topics) = state.topology.subscriber_demand_snapshot();
+    TopicDemandSnapshot {
+        revision,
+        topics: topics
+            .into_iter()
+            .map(|(topic, subscribers)| TopicSubscriberCount { topic, subscribers })
             .collect(),
     }
     .encode_to_vec()
@@ -396,6 +411,13 @@ impl StatusPublisherHandle {
                         break;
                     }
                     let _ = publisher.publish(console_topics::TOPICS, &encode_topics(&state));
+                    if stop_flag.load(std::sync::atomic::Ordering::Relaxed) {
+                        break;
+                    }
+                    let _ = publisher.publish(
+                        console_topics::TOPIC_DEMAND_SNAPSHOT,
+                        &encode_topic_demand_snapshot(&state),
+                    );
                     if stop_flag.load(std::sync::atomic::Ordering::Relaxed) {
                         break;
                     }

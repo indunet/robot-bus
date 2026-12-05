@@ -10,6 +10,10 @@ from robot_bus.ros2_bridge.builder.client_pool import ClientPool
 from robot_bus.ros2_bridge.builder import bridge as runtime
 from robot_bus.ros2_bridge.builder.config import (
     CONSOLE_DETECT_TIMEOUT,
+    CONSOLE_LOSS_TIMEOUT,
+    LAZY_UNSUBSCRIBE_DELAY,
+    DemandTracker,
+    hold_lazy_subscription,
     should_enable_ros_subscription,
 )
 
@@ -74,7 +78,75 @@ class LazyFallbackTests(unittest.TestCase):
             bridge._apply_lazy()
         self.assertEqual(created, [1])
         self.assertTrue(bridge.has_ros_subscription("/bus/cam"))
-        self.assertFalse(bridge._console_live)
+        self.assertFalse(bridge._demand.console_live)
+
+
+class DemandTrackerTests(unittest.TestCase):
+    def test_stale_snapshot_does_not_overwrite_a_newer_count(self):
+        demand = DemandTracker()
+        demand.apply_count("/cam", 1, 5, 0.0)
+        demand.apply_snapshot({"/cam": 0}, 4, 0.0)
+        self.assertEqual(demand.subscribers("/cam"), 1)
+        self.assertTrue(demand.console_live)
+
+    def test_snapshot_drops_topics_that_disappeared(self):
+        demand = DemandTracker()
+        demand.apply_snapshot({"/a": 1, "/b": 2}, 1, 0.0)
+        demand.apply_snapshot({"/a": 1}, 2, 0.0)
+        self.assertEqual(demand.subscribers("/a"), 1)
+        self.assertEqual(demand.subscribers("/b"), 0)
+
+    def test_silence_falls_back_and_accepts_a_smaller_revision(self):
+        demand = DemandTracker()
+        demand.apply_count("/a", 1, 10, 0.0)
+        demand.tick(CONSOLE_LOSS_TIMEOUT - 0.01)
+        self.assertTrue(demand.console_live)
+        demand.tick(CONSOLE_LOSS_TIMEOUT)
+        self.assertFalse(demand.console_live)
+        self.assertEqual(demand.subscribers("/a"), 0)
+        demand.apply_snapshot({"/b": 2}, 1, CONSOLE_LOSS_TIMEOUT + 0.01)
+        self.assertTrue(demand.console_live)
+        self.assertEqual(demand.subscribers("/b"), 2)
+
+    def test_zero_holds_then_drops_and_a_return_cancels(self):
+        self.assertEqual(
+            hold_lazy_subscription(False, True, None, 10.0, LAZY_UNSUBSCRIBE_DELAY),
+            (True, 10.0),
+        )
+        self.assertEqual(
+            hold_lazy_subscription(
+                False, True, 10.0, 10.0 + LAZY_UNSUBSCRIBE_DELAY - 0.01, LAZY_UNSUBSCRIBE_DELAY
+            ),
+            (True, 10.0),
+        )
+        self.assertEqual(
+            hold_lazy_subscription(
+                False, True, 10.0, 10.0 + LAZY_UNSUBSCRIBE_DELAY, LAZY_UNSUBSCRIBE_DELAY
+            ),
+            (False, None),
+        )
+        self.assertEqual(
+            hold_lazy_subscription(True, True, 10.0, 11.0, LAZY_UNSUBSCRIBE_DELAY),
+            (True, None),
+        )
+
+    def test_apply_lazy_holds_a_zero_count(self):
+        bridge = runtime.Ros2Bridge()
+        bridge._ros_node = Mock()
+        self.addCleanup(bridge.close)
+        sub = object()
+        bridge._lazy_routes["/bus/cam"] = {"sub": sub, "create": Mock(), "zero_since": None}
+        bridge._demand.console_live = True
+        bridge._demand.counts["/bus/cam"] = 0
+        bridge._first_spin_at = 0.0
+        with patch.object(runtime.time, "monotonic", return_value=1000.0):
+            bridge._apply_lazy()
+        self.assertIs(bridge._lazy_routes["/bus/cam"]["sub"], sub)
+        bridge._ros_node.destroy_subscription.assert_not_called()
+        with patch.object(runtime.time, "monotonic", return_value=1000.0 + LAZY_UNSUBSCRIBE_DELAY):
+            bridge._apply_lazy()
+        self.assertIsNone(bridge._lazy_routes["/bus/cam"]["sub"])
+        bridge._ros_node.destroy_subscription.assert_called_once_with(sub)
 
 
 class ClientPoolTests(unittest.TestCase):

@@ -380,12 +380,7 @@ where
                                 // `send_goal`'s timeout is the execution budget: it cancels the
                                 // bus goal. `None` leaves a long task running. `wait_result`
                                 // below has no second clock; the client thread reports the timeout.
-                                client.send_goal(
-                                    &bus_goal,
-                                    None,
-                                    result_timeout,
-                                    Some(feedback_cb),
-                                )
+                                client.send_goal(&bus_goal, None, result_timeout, Some(feedback_cb))
                             })();
                             let bus_handle = match sent {
                                 Ok(h) => h,
@@ -520,9 +515,9 @@ fn wait_ros_action_server<A: ActionIdl>(
                 )));
             }
         }
-        let remaining = deadline.remaining().map_err(|_| {
-            BusError::Timeout("timed out waiting for ROS action server".into())
-        })?;
+        let remaining = deadline
+            .remaining()
+            .map_err(|_| BusError::Timeout("timed out waiting for ROS action server".into()))?;
         thread::park_timeout(remaining.min(ACTION_POLL));
     }
 }

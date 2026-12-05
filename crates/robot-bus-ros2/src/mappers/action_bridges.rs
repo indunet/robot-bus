@@ -68,7 +68,9 @@ mod tests {
     #[test]
     fn fibonacci_goal_feedback_result_roundtrip() {
         let m = FibonacciActionMapper;
-        let bus_goal = m.ros_goal_to_bus(&ros_act::Fibonacci_Goal { order: 5 }).unwrap();
+        let bus_goal = m
+            .ros_goal_to_bus(&ros_act::Fibonacci_Goal { order: 5 })
+            .unwrap();
         assert_eq!(bus_goal.order, 5);
         assert_eq!(m.bus_goal_to_ros(&bus_goal).unwrap().order, 5);
 
@@ -77,7 +79,10 @@ mod tests {
         };
         let bus_fb = m.ros_feedback_to_bus(&ros_fb).unwrap();
         assert_eq!(bus_fb.sequence, vec![0, 1, 1, 2]);
-        assert_eq!(m.bus_feedback_to_ros(&bus_fb).unwrap().sequence, vec![0, 1, 1, 2]);
+        assert_eq!(
+            m.bus_feedback_to_ros(&bus_fb).unwrap().sequence,
+            vec![0, 1, 1, 2]
+        );
 
         let ros_res = ros_act::Fibonacci_Result {
             sequence: vec![0, 1, 1, 2, 3],

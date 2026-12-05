@@ -17,6 +17,8 @@ pub const TOPOLOGY: &str = "/robot_bus/topology";
 pub const EVENTS: &str = "/robot_bus/events";
 /// Immediate [`crate::robot_bus_interfaces::msg::v1::TopicDemand`] (subscriber count).
 pub const TOPIC_DEMAND: &str = "/robot_bus/topic_demand";
+/// 1 Hz [`crate::robot_bus_interfaces::msg::v1::TopicDemandSnapshot`] (name and count only).
+pub const TOPIC_DEMAND_SNAPSHOT: &str = "/robot_bus/topic_demand_snapshot";
 /// 1 Hz [`crate::robot_bus_interfaces::msg::v1::BridgeSnapshot`] from each `Ros2Bridge`.
 /// Published by the bridge process, not the broker status loop.
 pub const BRIDGES: &str = "/robot_bus/bridges";
@@ -33,7 +35,15 @@ pub const CONTROL_SUBSCRIBE: &[&str] =
     &[TOPOLOGY_REGISTER, TOPOLOGY_UNREGISTER, TOPIC_TYPE_REGISTER];
 
 /// Snapshot topics the broker status publisher emits.
-pub const SNAPSHOT_PUBLISH: &[&str] = &[STATUS, TOPICS, SERVICES, ACTIONS, TOPOLOGY, EVENTS];
+pub const SNAPSHOT_PUBLISH: &[&str] = &[
+    STATUS,
+    TOPICS,
+    TOPIC_DEMAND_SNAPSHOT,
+    SERVICES,
+    ACTIONS,
+    TOPOLOGY,
+    EVENTS,
+];
 
 /// Built-in TANK endpoints (`/robot_bus/tank/*`).
 pub const TANK_PREFIX: &str = "/robot_bus/tank";

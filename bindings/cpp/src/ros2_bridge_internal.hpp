@@ -2,6 +2,7 @@
 
 #include <robot_bus/ros2_bridge.hpp>
 
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -41,6 +42,8 @@ struct LazyTopic {
   std::string bus_topic;
   CreateRosSub create;
   rclcpp::SubscriptionBase::SharedPtr sub;
+  /// When the bus count first hit zero while `sub` was still held.
+  std::optional<std::chrono::steady_clock::time_point> zero_since;
 };
 
 /// `suffix` distinguishes the topic node (`_bus`) from the RPC node (`_rpc`).

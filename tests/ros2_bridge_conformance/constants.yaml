@@ -7,6 +7,7 @@
 
 console_topics:
   topic_demand: /robot_bus/topic_demand
+  topic_demand_snapshot: /robot_bus/topic_demand_snapshot
   topics_snapshot: /robot_bus/topics
   bridges: /robot_bus/bridges
   events: /robot_bus/events
@@ -16,6 +17,10 @@ timing_secs:
   idle_grace: 15.0
   # Lazy bridge waits this long for a console snapshot before assuming --no-console.
   console_detect_timeout: 2.0
+  # Drop a lazy ROS subscription only after the bus count has stayed at 0 this long.
+  lazy_unsubscribe_delay: 5.0
+  # No demand signal for this long after the console was live => fall back to eager.
+  console_loss_timeout: 5.0
   # BridgeSnapshot publish period.
   snapshot_interval: 1.0
 

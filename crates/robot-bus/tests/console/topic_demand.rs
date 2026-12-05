@@ -7,7 +7,7 @@ use crate::common::{ephemeral_robot_bus_config, lock_brokers};
 use prost::Message;
 use robot_bus::RobotBusBroker;
 use robot_bus::console_topics;
-use robot_bus::robot_bus_interfaces::msg::v1::{TopicDemand, TopicStatsList};
+use robot_bus::robot_bus_interfaces::msg::v1::{TopicDemand, TopicDemandSnapshot, TopicStatsList};
 use robot_bus::{MessageCallback, Node, NodeOptions};
 
 fn console_on_config() -> robot_bus::RobotBusConfig {
@@ -86,19 +86,22 @@ fn subscriber_register_unregister_emits_topic_demand() {
     let sub = listener
         .create_subscription_raw("/lazy/cam", Arc::new(|_| {}), None)
         .expect("subscribe");
-    wait_demand(&mut watcher, &seen, "/lazy/cam", 1, Duration::from_secs(3));
+    let first = wait_demand(&mut watcher, &seen, "/lazy/cam", 1, Duration::from_secs(3));
+    assert!(first.revision >= 1);
 
     let mut listener2 = Node::with_options("demand-sub-2", opts.clone());
     let sub2 = listener2
         .create_subscription_raw("/lazy/cam", Arc::new(|_| {}), None)
         .expect("subscribe 2");
-    wait_demand(&mut watcher, &seen, "/lazy/cam", 2, Duration::from_secs(3));
+    let second = wait_demand(&mut watcher, &seen, "/lazy/cam", 2, Duration::from_secs(3));
+    assert!(second.revision > first.revision);
 
     listener.destroy_subscription(sub).expect("destroy 1");
     wait_demand(&mut watcher, &seen, "/lazy/cam", 1, Duration::from_secs(3));
 
     listener2.destroy_subscription(sub2).expect("destroy 2");
-    wait_demand(&mut watcher, &seen, "/lazy/cam", 0, Duration::from_secs(3));
+    let gone = wait_demand(&mut watcher, &seen, "/lazy/cam", 0, Duration::from_secs(3));
+    assert!(gone.revision > second.revision);
 
     broker.stop().expect("stop");
 }
@@ -204,6 +207,81 @@ fn topics_snapshot_subscriber_count_matches_demand() {
         assert!(
             Instant::now() < deadline,
             "topics snapshot never showed subscribers=1"
+        );
+    }
+
+    broker.stop().expect("stop");
+}
+
+#[test]
+fn demand_snapshot_tracks_subscribers_and_drops_absent_topics() {
+    let _guard = lock_brokers();
+    let broker = RobotBusBroker::start(console_on_config()).expect("broker");
+    let opts = node_options_from_broker(&broker);
+
+    let snap: Arc<Mutex<Option<TopicDemandSnapshot>>> = Arc::new(Mutex::new(None));
+    let snap_cb = Arc::clone(&snap);
+    let mut watcher = Node::with_options("demand-slim", opts.clone());
+    let _h = watcher
+        .create_subscription_raw(
+            console_topics::TOPIC_DEMAND_SNAPSHOT,
+            Arc::new(move |payload| {
+                if let Ok(msg) = TopicDemandSnapshot::decode(payload) {
+                    *snap_cb.lock().expect("lock") = Some(msg);
+                }
+            }),
+            None,
+        )
+        .expect("snapshot sub");
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let _ = watcher.spin_once(Some(Duration::from_millis(50)));
+        if snap.lock().expect("lock").is_some() {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "demand snapshot was never published"
+        );
+    }
+
+    let mut listener = Node::with_options("demand-slim-sub", opts);
+    let sub = listener
+        .create_subscription_raw("/lazy/slim", Arc::new(|_| {}), None)
+        .expect("sub");
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let seen_rev = loop {
+        let _ = watcher.spin_once(Some(Duration::from_millis(50)));
+        if let Some(list) = snap.lock().expect("lock").clone() {
+            if list
+                .topics
+                .iter()
+                .any(|t| t.topic == "/lazy/slim" && t.subscribers == 1)
+            {
+                break list.revision;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "demand snapshot never showed /lazy/slim"
+        );
+    };
+
+    listener.destroy_subscription(sub).expect("destroy");
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let _ = watcher.spin_once(Some(Duration::from_millis(50)));
+        if let Some(list) = snap.lock().expect("lock").clone() {
+            let present = list.topics.iter().any(|t| t.topic == "/lazy/slim");
+            if list.revision > seen_rev && !present {
+                break;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "demand snapshot kept /lazy/slim after unsubscribe"
         );
     }
 
