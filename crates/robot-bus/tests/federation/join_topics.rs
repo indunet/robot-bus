@@ -50,9 +50,12 @@ fn joining_broker_reaches_running_broker_in_both_directions() {
     let broker_b =
         RobotBusBroker::start(federated_bus_config("broker-b", Vec::new(), b)).expect("broker b");
     thread::sleep(Duration::from_millis(100));
-    let broker_a =
-        RobotBusBroker::start(federated_bus_config("broker-a", vec![join_peer("broker-b", b)], a))
-            .expect("broker a");
+    let broker_a = RobotBusBroker::start(federated_bus_config(
+        "broker-a",
+        vec![join_peer("broker-b", b)],
+        a,
+    ))
+    .expect("broker a");
 
     let sub_a = subscriber(&broker_a, "fleet/pose");
     let sub_b = subscriber(&broker_b, "fleet/pose");
@@ -79,9 +82,12 @@ fn joined_broker_is_a_plain_proxy_until_someone_joins() {
     publish_until_received(&pub_b, "local/topic", &sub_b, b"before-join");
 
     // A joins while B's subscribers and publishers stay connected.
-    let broker_a =
-        RobotBusBroker::start(federated_bus_config("broker-a", vec![join_peer("broker-b", b)], a))
-            .expect("broker a");
+    let broker_a = RobotBusBroker::start(federated_bus_config(
+        "broker-a",
+        vec![join_peer("broker-b", b)],
+        a,
+    ))
+    .expect("broker a");
     let sub_a = subscriber(&broker_a, "local/topic");
     thread::sleep(Duration::from_millis(1500));
 
@@ -100,9 +106,12 @@ fn joined_messages_arrive_once_and_without_framing_artifacts() {
 
     let broker_b =
         RobotBusBroker::start(federated_bus_config("broker-b", Vec::new(), b)).expect("broker b");
-    let broker_a =
-        RobotBusBroker::start(federated_bus_config("broker-a", vec![join_peer("broker-b", b)], a))
-            .expect("broker a");
+    let broker_a = RobotBusBroker::start(federated_bus_config(
+        "broker-a",
+        vec![join_peer("broker-b", b)],
+        a,
+    ))
+    .expect("broker a");
 
     // Subscribers on both sides for the same topic: neither side may see echoes or
     // duplicates, and B's clients must see plain `[topic][payload]` messages.
@@ -112,8 +121,14 @@ fn joined_messages_arrive_once_and_without_framing_artifacts() {
     thread::sleep(Duration::from_millis(1500));
 
     pub_a.publish("once", b"unique").expect("publish");
-    assert_eq!(count_matching(&sub_a, b"unique", Duration::from_millis(600)), 1);
-    assert_eq!(count_matching(&sub_b, b"unique", Duration::from_millis(600)), 1);
+    assert_eq!(
+        count_matching(&sub_a, b"unique", Duration::from_millis(600)),
+        1
+    );
+    assert_eq!(
+        count_matching(&sub_b, b"unique", Duration::from_millis(600)),
+        1
+    );
 
     broker_a.stop().expect("stop a");
     broker_b.stop().expect("stop b");
@@ -125,12 +140,18 @@ fn configuring_both_sides_keeps_one_link() {
     let ports = alloc_message_broker_ports(2);
     let (a, b) = (&ports[0], &ports[1]);
 
-    let broker_a =
-        RobotBusBroker::start(federated_bus_config("broker-a", vec![join_peer("broker-b", b)], a))
-            .expect("broker a");
-    let broker_b =
-        RobotBusBroker::start(federated_bus_config("broker-b", vec![join_peer("broker-a", a)], b))
-            .expect("broker b");
+    let broker_a = RobotBusBroker::start(federated_bus_config(
+        "broker-a",
+        vec![join_peer("broker-b", b)],
+        a,
+    ))
+    .expect("broker a");
+    let broker_b = RobotBusBroker::start(federated_bus_config(
+        "broker-b",
+        vec![join_peer("broker-a", a)],
+        b,
+    ))
+    .expect("broker b");
 
     let sub_a = subscriber(&broker_a, "mesh");
     let sub_b = subscriber(&broker_b, "mesh");
@@ -144,11 +165,23 @@ fn configuring_both_sides_keeps_one_link() {
     while sub_b.receive(Some(Duration::from_millis(200))).is_ok() {}
 
     pub_a.publish("mesh", b"from-a").expect("publish a");
-    assert_eq!(count_matching(&sub_b, b"from-a", Duration::from_millis(600)), 1);
-    assert_eq!(count_matching(&sub_a, b"from-a", Duration::from_millis(100)), 1);
+    assert_eq!(
+        count_matching(&sub_b, b"from-a", Duration::from_millis(600)),
+        1
+    );
+    assert_eq!(
+        count_matching(&sub_a, b"from-a", Duration::from_millis(100)),
+        1
+    );
     pub_b.publish("mesh", b"from-b").expect("publish b");
-    assert_eq!(count_matching(&sub_a, b"from-b", Duration::from_millis(600)), 1);
-    assert_eq!(count_matching(&sub_b, b"from-b", Duration::from_millis(100)), 1);
+    assert_eq!(
+        count_matching(&sub_a, b"from-b", Duration::from_millis(600)),
+        1
+    );
+    assert_eq!(
+        count_matching(&sub_b, b"from-b", Duration::from_millis(100)),
+        1
+    );
 
     broker_a.stop().expect("stop a");
     broker_b.stop().expect("stop b");
@@ -162,12 +195,18 @@ fn two_brokers_joining_one_hub_reach_each_other_through_it() {
 
     let hub =
         RobotBusBroker::start(federated_bus_config("hub", Vec::new(), b)).expect("hub broker");
-    let broker_a =
-        RobotBusBroker::start(federated_bus_config("broker-a", vec![join_peer("hub", b)], a))
-            .expect("broker a");
-    let broker_c =
-        RobotBusBroker::start(federated_bus_config("broker-c", vec![join_peer("hub", b)], c))
-            .expect("broker c");
+    let broker_a = RobotBusBroker::start(federated_bus_config(
+        "broker-a",
+        vec![join_peer("hub", b)],
+        a,
+    ))
+    .expect("broker a");
+    let broker_c = RobotBusBroker::start(federated_bus_config(
+        "broker-c",
+        vec![join_peer("hub", b)],
+        c,
+    ))
+    .expect("broker c");
 
     let sub_c = subscriber(&broker_c, "via/hub");
     let sub_hub = subscriber(&hub, "via/hub");
@@ -189,9 +228,12 @@ fn reserved_topics_do_not_cross_a_join_link() {
 
     let broker_b =
         RobotBusBroker::start(federated_bus_config("broker-b", Vec::new(), b)).expect("broker b");
-    let broker_a =
-        RobotBusBroker::start(federated_bus_config("broker-a", vec![join_peer("broker-b", b)], a))
-            .expect("broker a");
+    let broker_a = RobotBusBroker::start(federated_bus_config(
+        "broker-a",
+        vec![join_peer("broker-b", b)],
+        a,
+    ))
+    .expect("broker a");
 
     let status = robot_bus::console_topics::STATUS;
     let sub_b = subscriber(&broker_b, status);
@@ -200,7 +242,10 @@ fn reserved_topics_do_not_cross_a_join_link() {
     thread::sleep(Duration::from_millis(1500));
 
     pub_a.publish(status, b"status-a").expect("publish status");
-    assert_eq!(count_matching(&sub_b, b"status-a", Duration::from_millis(600)), 0);
+    assert_eq!(
+        count_matching(&sub_b, b"status-a", Duration::from_millis(600)),
+        0
+    );
     publish_until_received(&pub_a, "fleet/pose", &sub_b, b"user-topic");
 
     broker_a.stop().expect("stop a");
@@ -215,9 +260,12 @@ fn joined_broker_restart_is_rejoined_automatically() {
 
     let broker_b =
         RobotBusBroker::start(federated_bus_config("broker-b", Vec::new(), b)).expect("broker b");
-    let broker_a =
-        RobotBusBroker::start(federated_bus_config("broker-a", vec![join_peer("broker-b", b)], a))
-            .expect("broker a");
+    let broker_a = RobotBusBroker::start(federated_bus_config(
+        "broker-a",
+        vec![join_peer("broker-b", b)],
+        a,
+    ))
+    .expect("broker a");
     let sub_a = subscriber(&broker_a, "again");
     let pub_b = publisher(&broker_b);
     publish_until_received(&pub_b, "again", &sub_a, b"first");
@@ -258,9 +306,12 @@ fn leaving_broker_leaves_no_demand_behind() {
     probe.set_xpub_verbose(true).expect("verbose");
     probe.connect(&broker_b.message.xsub_bind).expect("connect");
 
-    let broker_a =
-        RobotBusBroker::start(federated_bus_config("broker-a", vec![join_peer("broker-b", b)], a))
-            .expect("broker a");
+    let broker_a = RobotBusBroker::start(federated_bus_config(
+        "broker-a",
+        vec![join_peer("broker-b", b)],
+        a,
+    ))
+    .expect("broker a");
     let sub_a = subscriber(&broker_a, "ghost");
 
     let wait_for = |want: &[u8], secs: u64| -> bool {
@@ -280,10 +331,7 @@ fn leaving_broker_leaves_no_demand_behind() {
 
     drop(sub_a);
     broker_a.stop().expect("stop a");
-    assert!(
-        wait_for(b"\x00ghost", 10),
-        "B kept A's demand after A left"
-    );
+    assert!(wait_for(b"\x00ghost", 10), "B kept A's demand after A left");
 
     broker_b.stop().expect("stop b");
 }
@@ -294,12 +342,10 @@ fn legacy_peers_still_work_with_mutual_configuration() {
     let ports = alloc_message_broker_ports(2);
     let (a, b) = (&ports[0], &ports[1]);
 
-    let broker_a =
-        RobotBusBroker::start(federated_bus_config("broker-a", vec![msg_peer(b)], a))
-            .expect("broker a");
-    let broker_b =
-        RobotBusBroker::start(federated_bus_config("broker-b", vec![msg_peer(a)], b))
-            .expect("broker b");
+    let broker_a = RobotBusBroker::start(federated_bus_config("broker-a", vec![msg_peer(b)], a))
+        .expect("broker a");
+    let broker_b = RobotBusBroker::start(federated_bus_config("broker-b", vec![msg_peer(a)], b))
+        .expect("broker b");
     thread::sleep(Duration::from_millis(100));
 
     let sub_b = subscriber(&broker_b, "legacy");

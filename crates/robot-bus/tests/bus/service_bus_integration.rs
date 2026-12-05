@@ -5,11 +5,11 @@
 
 use robot_bus::RobotBusBroker;
 use robot_bus::broker::service_bus::ServiceBusConfig;
+use robot_bus::zmq_helpers::{self as zmq, Context as ZmqContext, SocketType};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
-use robot_bus::zmq_helpers::{self as zmq, Context as ZmqContext, SocketType};
 
 use crate::common::{BrokerLockGuard, ephemeral_robot_bus_config, lock_brokers};
 

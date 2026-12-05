@@ -227,7 +227,10 @@ fn node_topic_keep_last_has_an_independent_receive_queue() {
         None,
     )
     .expect("subscription with qos");
-    assert_eq!(node.stream_hwm().expect("stream hwm"), HighWaterMark::STREAM);
+    assert_eq!(
+        node.stream_hwm().expect("stream hwm"),
+        HighWaterMark::STREAM
+    );
 }
 
 #[test]

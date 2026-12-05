@@ -2,18 +2,20 @@
 
 use std::convert::Infallible;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use axum::Json;
 use axum::extract::{Extension, Path};
 use axum::http::StatusCode;
-use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::IntoResponse;
-use axum::Json;
+use axum::response::sse::{Event, KeepAlive, Sse};
 use serde::Serialize;
-use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::StreamExt;
+use tokio_stream::wrappers::BroadcastStream;
+use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 
-use super::state::{broker_error_total, quantize_hz, ConsoleState, LogEntryDto};
+use super::state::{ConsoleState, LogEntryDto, broker_error_total, quantize_hz};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -175,8 +177,8 @@ pub async fn topic_info(
     Path(name): Path<String>,
 ) -> impl IntoResponse {
     let name = normalize_topic_path(&name);
-    match merge_topics(&state).into_iter().find(|t| t.name == name) {
-        Some(t) => (StatusCode::OK, Json(t)).into_response(),
+    match super::bus_publish::merged_topic(&state, &name) {
+        Some(t) => (StatusCode::OK, Json(topic_response(t))).into_response(),
         None => (StatusCode::NOT_FOUND, "topic not found").into_response(),
     }
 }
@@ -216,21 +218,25 @@ fn build_topology(state: &ConsoleState) -> TopologyResponse {
 fn merge_topics(state: &ConsoleState) -> Vec<TopicResponse> {
     super::bus_publish::merged_topics(state)
         .into_iter()
-        .map(|t| TopicResponse {
-            name: t.name,
-            type_name: t.type_name,
-            msg_per_sec: t.msg_per_sec,
-            bytes_per_sec: t.bytes_per_sec,
-            last_seen: t.last_seen,
-            age_ms: t.age_ms,
-            idle: t.idle,
-            status: t.status.to_string(),
-            total_msgs: t.total_msgs,
-            subscribers: t.subscribers,
-            publishers: t.publishers,
-            conflict_types: t.conflict_types,
-        })
+        .map(topic_response)
         .collect()
+}
+
+fn topic_response(t: super::bus_publish::MergedTopic) -> TopicResponse {
+    TopicResponse {
+        name: t.name,
+        type_name: t.type_name,
+        msg_per_sec: t.msg_per_sec,
+        bytes_per_sec: t.bytes_per_sec,
+        last_seen: t.last_seen,
+        age_ms: t.age_ms,
+        idle: t.idle,
+        status: t.status.to_string(),
+        total_msgs: t.total_msgs,
+        subscribers: t.subscribers,
+        publishers: t.publishers,
+        conflict_types: t.conflict_types,
+    }
 }
 
 /// Axum `{*name}` may omit a leading `/`; registered topics usually include it.
@@ -295,9 +301,14 @@ pub async fn events(
             .into_iter()
             .map(|e| Ok::<Event, Infallible>(event_from_dto(&e))),
     );
-    let live = BroadcastStream::new(rx).filter_map(|res| match res {
+    let lagged_total = AtomicU64::new(0);
+    let live = BroadcastStream::new(rx).filter_map(move |res| match res {
         Ok(entry) => Some(Ok::<Event, Infallible>(event_from_dto(&entry))),
-        Err(_) => None,
+        Err(BroadcastStreamRecvError::Lagged(skipped)) => {
+            let total = lagged_total.fetch_add(skipped, Ordering::Relaxed) + skipped;
+            log::warn!("console event stream lagged, skipped {skipped} (total {total})");
+            None
+        }
     });
 
     let stream = hist.chain(live);

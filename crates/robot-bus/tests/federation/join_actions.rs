@@ -119,32 +119,28 @@ fn cancellable_worker(backend: &str, action: &'static str) -> thread::JoinHandle
         let mut last_hb = Instant::now();
         while Instant::now() < end {
             if last_hb.elapsed() > Duration::from_millis(100) {
-                let _ = sock.send_multipart(
-                    [b"HEARTBEAT".as_slice(), action.as_bytes()],
-                    zmq::DONTWAIT,
-                );
+                let _ = sock
+                    .send_multipart([b"HEARTBEAT".as_slice(), action.as_bytes()], zmq::DONTWAIT);
                 last_hb = Instant::now();
             }
             if sock.poll(zmq::POLLIN, 50).unwrap_or(0) == 0 {
                 continue;
             }
-            let Ok(f) = sock.recv_multipart(0) else { continue };
+            let Ok(f) = sock.recv_multipart(0) else {
+                continue;
+            };
             if f.len() != 5 {
                 continue;
             }
             let (cid, act, gid, kind) = (&f[0], &f[1], &f[2], &f[3]);
             match kind.as_slice() {
                 b"GOAL" => {
-                    let _ = sock.send_multipart(
-                        [cid.as_slice(), act, gid, b"FEEDBACK", b"started"],
-                        0,
-                    );
+                    let _ =
+                        sock.send_multipart([cid.as_slice(), act, gid, b"FEEDBACK", b"started"], 0);
                 }
                 b"CANCEL" => {
-                    let _ = sock.send_multipart(
-                        [cid.as_slice(), act, gid, b"RESULT", b"cancelled"],
-                        0,
-                    );
+                    let _ =
+                        sock.send_multipart([cid.as_slice(), act, gid, b"RESULT", b"cancelled"], 0);
                     return;
                 }
                 _ => {}
@@ -265,10 +261,10 @@ fn two_brokers_joining_one_hub_reach_each_other_through_it() {
     let (a, b, c) = (&ports[0], &ports[1], &ports[2]);
 
     let hub = RobotBusBroker::start(config("hub", Vec::new(), b)).expect("hub");
-    let broker_a = RobotBusBroker::start(config("broker-a", vec![join_peer("hub", b)], a))
-        .expect("broker a");
-    let broker_c = RobotBusBroker::start(config("broker-c", vec![join_peer("hub", b)], c))
-        .expect("broker c");
+    let broker_a =
+        RobotBusBroker::start(config("broker-a", vec![join_peer("hub", b)], a)).expect("broker a");
+    let broker_c =
+        RobotBusBroker::start(config("broker-c", vec![join_peer("hub", b)], c)).expect("broker c");
     let w_a = worker(&broker_a, "act.a", b"a");
     let w_c = worker(&broker_c, "act.c", b"c");
 
@@ -336,7 +332,10 @@ fn leaving_broker_takes_its_actions_with_it() {
         .expect("broker a");
     let w_a = worker(&broker_a, "act.a", b"a");
     let client_b = client(&broker_b);
-    assert_eq!(result_of(&goal_until(&broker_b, "act.a", b"1")), b"done:a:1");
+    assert_eq!(
+        result_of(&goal_until(&broker_b, "act.a", b"1")),
+        b"done:a:1"
+    );
 
     w_a.stop();
     broker_a.stop().expect("stop a");

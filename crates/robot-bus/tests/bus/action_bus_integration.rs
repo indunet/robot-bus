@@ -5,11 +5,11 @@
 //! of goal/feedback/result and cancel flows.
 
 use robot_bus::broker::action_bus::{ActionBusConfig, run_loop};
+use robot_bus::zmq_helpers::{self as zmq, Context as ZmqContext, SocketType};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
-use robot_bus::zmq_helpers::{self as zmq, Context as ZmqContext, SocketType};
 
 /// Helper: bind a ROUTER to `tcp://127.0.0.1:0` and return (socket, real_endpoint).
 fn bind_ephemeral_router(ctx: &ZmqContext) -> (zmq::Socket, String) {

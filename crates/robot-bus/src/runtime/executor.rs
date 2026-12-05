@@ -28,7 +28,6 @@ use uuid::Uuid;
 use crate::runtime::Context;
 
 use crate::errors::{BusError, Result};
-use crate::typed::WireMessage;
 use crate::runtime::callback_group::{CallbackGroup, CallbackGroupType, SubscriptionCallback};
 use crate::runtime::dispatch::{
     dispatch_registration, flush_outbound, flush_reply_queue, tick_heartbeats,
@@ -49,6 +48,7 @@ use crate::transports::{
     action_backend_endpoint, action_frontend_endpoint, message_xpub_endpoint,
     service_backend_endpoint,
 };
+use crate::typed::WireMessage;
 use crate::zmq_helpers::{HighWaterMark, apply_subscriber_options_with, wait_for_connection};
 
 const DEFAULT_POLL_TIMEOUT_MS: i64 = 250;

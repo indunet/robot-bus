@@ -1,9 +1,9 @@
 //! Peer DEALER links and the RemoteActions routing table.
 
+use crate::zmq::{self, Context as ZmqContext, Socket, SocketType};
 use anyhow::{Context, Result};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
-use crate::zmq::{self, Context as ZmqContext, Socket, SocketType};
 
 use super::super::broker::{GoalReply, extend_hops};
 use super::protocol::FED_ID_PREFIX;
@@ -264,9 +264,10 @@ pub(in crate::broker::action_bus) fn is_fed_identity(identity: &[u8]) -> bool {
 /// The link a message from `fed/<via>` on our backend belongs to: the link that peer joined
 /// us through, else a configured link (mutual legacy configuration).
 pub(super) fn learn_peer_broker_id(peers: &mut [PeerLink], via: &str) -> Option<usize> {
-    if let Some(idx) = peers.iter().position(|p| {
-        matches!(p.kind, LinkKind::In(_)) && p.peer_broker_id.as_deref() == Some(via)
-    }) {
+    if let Some(idx) = peers
+        .iter()
+        .position(|p| matches!(p.kind, LinkKind::In(_)) && p.peer_broker_id.as_deref() == Some(via))
+    {
         return Some(idx);
     }
     if let Some(idx) = peers.iter().position(|p| {

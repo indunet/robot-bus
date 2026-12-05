@@ -1,9 +1,9 @@
 //! Goal dispatch, cancel, reply delivery, and pending-queue retry.
 
+use crate::zmq::{self, Socket};
 use anyhow::{Context, Result};
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
-use crate::zmq::{self, Socket};
 
 use super::super::broker::{
     GoalEntry, GoalReply, GoalTable, WorkerRegistry, build_client_reply, build_error_body,
@@ -194,7 +194,10 @@ pub(super) fn handle_cancel(
     if let Some(entry) = goals.get(goal_id) {
         if let Some(peer_idx) = entry.via_peer {
             let hop = ""; // cancel follows established goal; hop not needed for routing
-            peers[peer_idx].send(backend, &[action, goal_id, KIND_CANCEL, hop.as_bytes(), body]);
+            peers[peer_idx].send(
+                backend,
+                &[action, goal_id, KIND_CANCEL, hop.as_bytes(), body],
+            );
         } else if !entry.worker_identity.is_empty() {
             let fwd = build_worker_cancel(&entry.worker_identity, client_id, action, goal_id, body);
             backend
@@ -309,7 +312,10 @@ pub(super) fn send_error_result(
             );
         }
         GoalReply::FedDealer { peer_idx } => {
-            peers[*peer_idx].send(backend, &[action, goal_id, KIND_RESULT, b"", err.as_slice()]);
+            peers[*peer_idx].send(
+                backend,
+                &[action, goal_id, KIND_RESULT, b"", err.as_slice()],
+            );
         }
     }
     Ok(())

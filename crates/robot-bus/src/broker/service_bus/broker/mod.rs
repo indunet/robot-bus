@@ -16,12 +16,12 @@ pub use wire::{
     parse_service_name,
 };
 
+use crate::zmq::{self, Socket};
 use anyhow::{Context, Result};
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
-use crate::zmq::{self, Socket};
 
 use super::ServiceBusConfig;
 use super::metrics::ServiceMetrics;

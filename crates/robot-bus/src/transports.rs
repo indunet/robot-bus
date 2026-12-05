@@ -1,9 +1,9 @@
 //! Multi-transport endpoints: TCP (remote), inproc (same process), ipc (local machine).
 
+use crate::zmq::{self, Socket};
 use anyhow::{Context, Result, bail};
 use std::fs;
 use std::path::{Path, PathBuf};
-use crate::zmq::{self, Socket};
 
 /// Legacy fixed TCP ports for client helpers when not using HTTP discover.
 /// Distinct from [`DEFAULT_API_PORT`] (console / WS / discover). Prefer discover / explicit binds.

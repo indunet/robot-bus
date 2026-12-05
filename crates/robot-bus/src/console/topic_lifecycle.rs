@@ -200,8 +200,8 @@ mod tests {
     use std::sync::Arc;
 
     use super::{
-        claim_topic_type, reap_stale_topics, topic_status, unix_ms, EndpointKind, RegisterOutcome,
-        TOPIC_ACTIVE, TOPIC_IDLE, TOPIC_NO_PUBLISHER, TOPIC_ORPHAN, TOPIC_STALE_AFTER_MS,
+        EndpointKind, RegisterOutcome, TOPIC_ACTIVE, TOPIC_IDLE, TOPIC_NO_PUBLISHER, TOPIC_ORPHAN,
+        TOPIC_STALE_AFTER_MS, claim_topic_type, reap_stale_topics, topic_status, unix_ms,
     };
     use crate::broker::action_bus::ActionMetrics;
     use crate::broker::message_bus::MessageMetrics;

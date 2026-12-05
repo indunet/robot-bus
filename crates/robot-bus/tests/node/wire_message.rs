@@ -80,7 +80,10 @@ fn custom_codec_round_trips_a_topic_and_a_service() {
             break;
         }
         if std::time::Instant::now() >= deadline {
-            panic!("timed out waiting for text topic: {:?}", got.lock().unwrap());
+            panic!(
+                "timed out waiting for text topic: {:?}",
+                got.lock().unwrap()
+            );
         }
         thread::sleep(Duration::from_millis(20));
     }

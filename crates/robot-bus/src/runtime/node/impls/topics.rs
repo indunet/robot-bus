@@ -7,13 +7,13 @@ use crate::message_bus::Publisher as BusPublisher;
 use crate::runtime::callback_group::CallbackGroup;
 use crate::runtime::qos::QosProfile;
 use crate::runtime::registrations::MessageCallback;
-use crate::runtime::retained_topic::{is_internal_topic, RetainedPublisher};
+use crate::runtime::retained_topic::{RetainedPublisher, is_internal_topic};
 use crate::runtime::timers::{SubscriptionHandle, TimerCallback, TimerHandle};
 use crate::typed::WireMessage;
 use crate::zmq_helpers::HighWaterMark;
 
-use super::super::publishers::{TopicPublisher, TopicPublisherBackend, TopicPublisherRaw};
 use super::super::Node;
+use super::super::publishers::{TopicPublisher, TopicPublisherBackend, TopicPublisherRaw};
 
 impl Node {
     /// Create a typed topic publisher (ROS 2 `create_publisher`).

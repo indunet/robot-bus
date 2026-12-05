@@ -5,9 +5,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-use crate::zmq::Context;
 #[cfg(test)]
 use crate::zmq;
+use crate::zmq::Context;
 
 use crate::errors::BusError;
 use crate::service_bus::ServiceClient;

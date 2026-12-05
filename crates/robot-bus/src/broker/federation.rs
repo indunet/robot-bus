@@ -7,13 +7,13 @@ use anyhow::{Context as _, Result, bail};
 use uuid::Uuid;
 
 use crate::discovery::{DiscoverResponse, fetch_discover, normalize_api_base};
+pub(super) use crate::local_broker::{InprocRegistration, answer_probe};
+use crate::local_broker::{joinable_prefix, verify_ipc as verify_ipc_probes};
 use crate::runtime::Context;
 use crate::transports::{
     ACTION_BACKEND_CHANNEL, MESSAGE_FED_CHANNEL, SERVICE_BACKEND_CHANNEL, XPUB_CHANNEL,
     XSUB_CHANNEL, inproc_endpoint_with_prefix, ipc_endpoint_in, ipc_supported, tcp_endpoint,
 };
-use crate::local_broker::{joinable_prefix, verify_ipc as verify_ipc_probes};
-pub(super) use crate::local_broker::{InprocRegistration, answer_probe};
 use crate::zmq::{Context as ZmqContext, Socket};
 
 use super::action_bus::ActionPeer;

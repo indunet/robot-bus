@@ -557,7 +557,9 @@ mod tests {
         let client = context.socket(SocketType::PAIR).unwrap();
         client.connect(&endpoint).unwrap();
         let payload: Vec<u8> = (0..2_000_000u32).map(|i| i as u8).collect();
-        client.send_multipart([b"t".as_slice(), payload.as_slice()], 0).unwrap();
+        client
+            .send_multipart([b"t".as_slice(), payload.as_slice()], 0)
+            .unwrap();
         server.set_rcvtimeo(5_000).unwrap();
         let frames = server.recv_multipart(0).unwrap();
         assert_eq!(frames, vec![b"t".to_vec(), payload]);

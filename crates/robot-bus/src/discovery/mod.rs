@@ -38,12 +38,12 @@ pub use packet::{decode_announce, encode_announce, try_parse_datagram};
 use crate::errors::{BusError, Result};
 use crate::local_broker::{is_loopback_host, local_prefix, verify_ipc};
 use crate::runtime::NodeOptions;
-use crate::zmq::Context as ZmqContext;
 use crate::transports::{
     ACTION_BACKEND_CHANNEL, ACTION_FRONTEND_CHANNEL, SERVICE_BACKEND_CHANNEL,
     SERVICE_FRONTEND_CHANNEL, XPUB_CHANNEL, XSUB_CHANNEL, inproc_endpoint_with_prefix,
     ipc_endpoint_in, tcp_endpoint,
 };
+use crate::zmq::Context as ZmqContext;
 
 /// Client wait: HTTP GET `/api/v1/discover` on the broker API port.
 pub fn wait(opts: DiscoverOpts) -> Result<BrokerAnnouncement> {

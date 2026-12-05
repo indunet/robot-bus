@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use prost::Message;
 use crate::zmq::Context as ZmqContext;
+use prost::Message;
 
 use crate::console_topics;
 use crate::robot_bus_interfaces::msg::v1::{TopologyRegister, TopologyUnregister};
@@ -161,15 +161,16 @@ fn post_register(
         topic: topic.to_string(),
     }
     .encode_to_vec();
-    match ServiceClient::with_context_hwm(zmq, Some(service_frontend), HighWaterMark::RPC)
-        .and_then(|client| {
+    match ServiceClient::with_context_hwm(zmq, Some(service_frontend), HighWaterMark::RPC).and_then(
+        |client| {
             client.call(
                 console_topics::TOPOLOGY_REGISTER,
                 &payload,
                 None,
                 Some(CALL_TIMEOUT),
             )
-        }) {
+        },
+    ) {
         Ok(_) => {}
         Err(err) => {
             log::warn!("topology register {endpoint_id} ({kind} {topic}): {err}");
@@ -182,15 +183,16 @@ fn post_unregister(zmq: &ZmqContext, service_frontend: &str, endpoint_id: &str) 
         endpoint_id: endpoint_id.to_string(),
     }
     .encode_to_vec();
-    match ServiceClient::with_context_hwm(zmq, Some(service_frontend), HighWaterMark::RPC)
-        .and_then(|client| {
+    match ServiceClient::with_context_hwm(zmq, Some(service_frontend), HighWaterMark::RPC).and_then(
+        |client| {
             client.call(
                 console_topics::TOPOLOGY_UNREGISTER,
                 &payload,
                 None,
                 Some(CALL_TIMEOUT),
             )
-        }) {
+        },
+    ) {
         Ok(_) => {}
         Err(err) => {
             log::warn!("topology unregister {endpoint_id}: {err}");

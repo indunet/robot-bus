@@ -16,12 +16,12 @@
 
 mod link;
 
+use crate::zmq::{self, Context as ZmqContext, Socket, SocketType};
 use anyhow::{Context, Result};
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
-use crate::zmq::{self, Context as ZmqContext, Socket, SocketType};
 
 use self::link::{
     CMD_DATA, CMD_HELLO, CMD_RESYNC, CMD_SET, CMD_SUB, CMD_UNSUB, CMD_WELCOME, DEFER,
@@ -152,9 +152,7 @@ impl Forwarder {
             socket
                 .set_rcvhwm(self.rcv_hwm.max(1000))
                 .context("federation rcvhwm")?;
-            socket
-                .set_immediate(true)
-                .context("federation immediate")?;
+            socket.set_immediate(true).context("federation immediate")?;
             socket
                 .connect(fed)
                 .with_context(|| format!("connect federation DEALER -> {fed}"))?;
@@ -357,7 +355,13 @@ impl Forwarder {
             .collect();
         for (i, other) in self.links.iter().enumerate() {
             if i != idx && other.active() {
-                out.extend(other.peer_demand.iter().filter(|t| should_federate(t)).cloned());
+                out.extend(
+                    other
+                        .peer_demand
+                        .iter()
+                        .filter(|t| should_federate(t))
+                        .cloned(),
+                );
             }
         }
         out
@@ -447,7 +451,12 @@ impl Forwarder {
             }
             self.send_router(
                 &identity,
-                &[CMD_WELCOME, self.id.as_bytes(), self.epoch.as_bytes(), DEFER],
+                &[
+                    CMD_WELCOME,
+                    self.id.as_bytes(),
+                    self.epoch.as_bytes(),
+                    DEFER,
+                ],
             );
             return Ok(());
         }
@@ -566,7 +575,13 @@ impl Forwarder {
     }
 
     /// Frames shared by both link sides (`SUB`, `UNSUB`, `SET`, `RESYNC`, `DATA`).
-    fn on_link_frame(&mut self, idx: usize, cmd: &[u8], rest: &[Vec<u8>], now: Instant) -> Result<()> {
+    fn on_link_frame(
+        &mut self,
+        idx: usize,
+        cmd: &[u8],
+        rest: &[Vec<u8>],
+        now: Instant,
+    ) -> Result<()> {
         if self.links[idx].passive {
             return Ok(());
         }
@@ -645,10 +660,7 @@ impl Forwarder {
             }
         }
 
-        let sync_due = self
-            .links
-            .iter()
-            .any(|l| l.active() && now >= l.full_due);
+        let sync_due = self.links.iter().any(|l| l.active() && now >= l.full_due);
         if self.demand_dirty || sync_due {
             self.demand_dirty = false;
             self.sync_demand(now);

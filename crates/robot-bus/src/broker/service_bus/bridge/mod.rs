@@ -17,13 +17,13 @@ mod dispatch;
 mod protocol;
 mod remote;
 
+use crate::zmq::{self, Context as ZmqContext, Socket};
 use anyhow::{Context, Result};
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
-use crate::zmq::{self, Context as ZmqContext, Socket};
 
 use self::advertise::{send_peer_heartbeats, sync_all_advertisements};
 use self::dispatch::{
@@ -144,10 +144,7 @@ pub fn run_federated(
 
         let frontend_ready = items[0].is_readable();
         let backend_ready = items[1].is_readable();
-        let peer_ready: Vec<bool> = items[2..]
-            .iter()
-            .map(|it| it.is_readable())
-            .collect();
+        let peer_ready: Vec<bool> = items[2..].iter().map(|it| it.is_readable()).collect();
         drop(items);
 
         if frontend_ready {
@@ -559,7 +556,8 @@ impl State {
                         }
                     } else {
                         let svc_str = String::from_utf8_lossy(svc).into_owned();
-                        self.registry.register(worker_id.to_vec(), svc_str.clone(), now);
+                        self.registry
+                            .register(worker_id.to_vec(), svc_str.clone(), now);
                         if let Some(m) = metrics {
                             m.set_workers(&svc_str, self.registry.worker_count(&svc_str) as u64);
                         }
@@ -621,8 +619,14 @@ impl State {
                 {
                     self.registry.heartbeat(worker_id, now);
                 } else {
-                    self.registry
-                        .register_federated(worker_id.to_vec(), svc, now, via, origin, hop);
+                    self.registry.register_federated(
+                        worker_id.to_vec(),
+                        svc,
+                        now,
+                        via,
+                        origin,
+                        hop,
+                    );
                     self.sync(backend)?;
                 }
                 Ok(())

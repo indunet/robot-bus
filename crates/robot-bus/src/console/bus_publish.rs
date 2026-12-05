@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use prost::Message;
 
@@ -12,7 +13,9 @@ use crate::robot_bus_interfaces::msg::v1::{
     TopicStats, TopicStatsList, TopologyEdge, TopologyNode, TopologySnapshot,
 };
 
-use super::state::{broker_error_total, quantize_hz, ConsoleState, LogEntryDto, TopicRate};
+use super::state::{
+    ConsoleState, EventPoll, EventWait, LogEntryDto, TopicRate, broker_error_total, quantize_hz,
+};
 use super::topology_registry::{self, TopologyGraph};
 
 pub fn encode_status(state: &ConsoleState) -> Vec<u8> {
@@ -195,25 +198,80 @@ pub(super) fn merged_topics(state: &ConsoleState) -> Vec<MergedTopic> {
         .into_iter()
         .filter_map(|name| {
             let t = by_name.remove(&name)?;
-            let rate = quantize_hz(t.msg_per_sec);
             let (publishers, subscribers) = counts.get(&name).copied().unwrap_or((0, 0));
-            let idle = topic_is_idle(t.last_seen_unix_ms, rate, now_ms);
-            Some(MergedTopic {
-                name: t.name,
-                type_name: type_map.get(&name).cloned(),
-                msg_per_sec: rate,
-                bytes_per_sec: t.bytes_per_sec.round() as u64,
-                last_seen: t.last_seen_unix_ms,
-                age_ms: topic_age_ms(t.last_seen_unix_ms, now_ms),
-                idle,
-                status: super::topic_lifecycle::topic_status(publishers, subscribers, idle),
-                total_msgs: t.total_msgs,
-                subscribers,
+            Some(merged_row(
+                t,
+                type_map.get(&name).cloned(),
                 publishers,
-                conflict_types: conflict_map.get(&name).cloned().unwrap_or_default(),
-            })
+                subscribers,
+                conflict_map.get(&name).cloned().unwrap_or_default(),
+                now_ms,
+            ))
         })
         .collect()
+}
+
+/// One topic, without building the full merged list.
+///
+/// A row exists when the name is in the rate view, the type registry, or the
+/// live publisher/subscriber counts. `rates()` still clones the cached view;
+/// this only skips assembling every other row.
+pub(super) fn merged_topic(state: &ConsoleState, name: &str) -> Option<MergedTopic> {
+    super::topic_lifecycle::reap_stale_topics(state);
+    let now_ms = unix_ms();
+    let rates = state.rates();
+    let rate = rates
+        .topics
+        .binary_search_by(|t| t.name.as_str().cmp(name))
+        .ok()
+        .map(|index| rates.topics[index].clone());
+    let type_name = state.topic_types.get(name);
+    let (publishers, subscribers) = state.topology.counts_for_topic(name);
+    if rate.is_none() && type_name.is_none() && publishers == 0 && subscribers == 0 {
+        return None;
+    }
+    let rate = rate.unwrap_or_else(|| TopicRate {
+        name: name.to_string(),
+        total_msgs: 0,
+        total_bytes: 0,
+        last_seen_unix_ms: 0,
+        msg_per_sec: 0.0,
+        bytes_per_sec: 0.0,
+    });
+    Some(merged_row(
+        rate,
+        type_name,
+        publishers,
+        subscribers,
+        state.topic_types.conflicts(name),
+        now_ms,
+    ))
+}
+
+fn merged_row(
+    t: TopicRate,
+    type_name: Option<String>,
+    publishers: u64,
+    subscribers: u64,
+    conflict_types: Vec<String>,
+    now_ms: u64,
+) -> MergedTopic {
+    let rate = quantize_hz(t.msg_per_sec);
+    let idle = topic_is_idle(t.last_seen_unix_ms, rate, now_ms);
+    MergedTopic {
+        name: t.name,
+        type_name,
+        msg_per_sec: rate,
+        bytes_per_sec: t.bytes_per_sec.round() as u64,
+        last_seen: t.last_seen_unix_ms,
+        age_ms: topic_age_ms(t.last_seen_unix_ms, now_ms),
+        idle,
+        status: super::topic_lifecycle::topic_status(publishers, subscribers, idle),
+        total_msgs: t.total_msgs,
+        subscribers,
+        publishers,
+        conflict_types,
+    }
 }
 
 impl From<MergedTopic> for TopicStats {
@@ -292,9 +350,16 @@ fn build_topology_proto(state: &ConsoleState) -> TopologySnapshot {
     }
 }
 
+enum PublishedEvent {
+    Entry(LogEntryDto),
+    Lagged(u64),
+    Closed,
+}
+
 /// Background publisher: 1 Hz snapshots + live event fan-out on the message bus.
 pub struct StatusPublisherHandle {
     stop: Arc<std::sync::atomic::AtomicBool>,
+    wait: Arc<EventWait>,
     handle: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -302,6 +367,8 @@ impl StatusPublisherHandle {
     pub fn start(state: Arc<ConsoleState>, message_xsub: String) -> anyhow::Result<Self> {
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stop_flag = Arc::clone(&stop);
+        let wait = state.events.waiter();
+        let wait_thread = Arc::clone(&wait);
         let handle = std::thread::Builder::new()
             .name("rbus-console-pub".into())
             .spawn(move || {
@@ -316,6 +383,7 @@ impl StatusPublisherHandle {
                     log::warn!("console status publisher sndtimeo: {err}");
                 }
                 let mut events_rx = state.events.subscribe();
+                let mut lagged_total = 0u64;
                 for entry in state.events.recent() {
                     if stop_flag.load(std::sync::atomic::Ordering::Relaxed) {
                         return;
@@ -341,32 +409,52 @@ impl StatusPublisherHandle {
                     }
                     let _ = publisher.publish(console_topics::TOPOLOGY, &encode_topology(&state));
 
-                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
-                    while std::time::Instant::now() < deadline
+                    let deadline = Instant::now() + Duration::from_secs(1);
+                    while Instant::now() < deadline
                         && !stop_flag.load(std::sync::atomic::Ordering::Relaxed)
                     {
-                        match events_rx.try_recv() {
-                            Ok(entry) => {
+                        let remaining = deadline.saturating_duration_since(Instant::now());
+                        if remaining.is_zero() {
+                            break;
+                        }
+                        match wait_thread.poll(remaining, || match events_rx.try_recv() {
+                            Ok(entry) => EventPoll::Ready(PublishedEvent::Entry(entry)),
+                            Err(tokio::sync::broadcast::error::TryRecvError::Empty) => {
+                                EventPoll::Pending
+                            }
+                            Err(tokio::sync::broadcast::error::TryRecvError::Lagged(n)) => {
+                                EventPoll::Ready(PublishedEvent::Lagged(n))
+                            }
+                            Err(tokio::sync::broadcast::error::TryRecvError::Closed) => {
+                                EventPoll::Ready(PublishedEvent::Closed)
+                            }
+                        }) {
+                            EventPoll::Ready(PublishedEvent::Entry(entry)) => {
                                 let _ = publisher
                                     .publish(console_topics::EVENTS, &encode_event(&entry));
                             }
-                            Err(tokio::sync::broadcast::error::TryRecvError::Empty) => {
-                                std::thread::sleep(std::time::Duration::from_millis(20));
+                            EventPoll::Ready(PublishedEvent::Lagged(skipped)) => {
+                                lagged_total = lagged_total.saturating_add(skipped);
+                                log::warn!(
+                                    "console event publish lagged, skipped {skipped} (total {lagged_total})"
+                                );
                             }
-                            Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {}
-                            Err(tokio::sync::broadcast::error::TryRecvError::Closed) => return,
+                            EventPoll::Ready(PublishedEvent::Closed) => return,
+                            EventPoll::Pending => {}
                         }
                     }
                 }
             })?;
         Ok(Self {
             stop,
+            wait,
             handle: Some(handle),
         })
     }
 
     pub fn request_stop(&self) {
         self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.wait.notify();
     }
 
     pub fn stop(mut self) {
@@ -380,6 +468,7 @@ impl StatusPublisherHandle {
 impl Drop for StatusPublisherHandle {
     fn drop(&mut self) {
         self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.wait.notify();
         if let Some(handle) = self.handle.take() {
             join_with_timeout(handle, std::time::Duration::from_secs(2));
         }

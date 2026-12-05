@@ -15,9 +15,9 @@
 //! "Demand" is the set of topic prefixes the sender's side has subscribers for. A
 //! broker only sends a topic over a link when the other side asked for it.
 
+use crate::zmq::{self, Socket};
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
-use crate::zmq::{self, Socket};
 
 pub(super) const CMD_HELLO: &[u8] = b"HELLO";
 pub(super) const CMD_WELCOME: &[u8] = b"WELCOME";

@@ -7,8 +7,8 @@ use std::thread;
 use std::time::Duration;
 
 use crate::runtime::topic_type_register;
-use crate::zmq::Context as ZmqContext;
 use crate::runtime::topology_register::TopologyEndpointGuard;
+use crate::zmq::Context as ZmqContext;
 
 const KEEP_ALIVE: Duration = Duration::from_secs(10);
 

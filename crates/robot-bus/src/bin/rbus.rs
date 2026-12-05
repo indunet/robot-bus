@@ -7,12 +7,12 @@ use std::io;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use robot_bus::discovery::normalize_api_base;
-use robot_bus::{DiscoverResponse, DEFAULT_API_DISCOVER_PATH};
-use serde::de::DeserializeOwned;
+use robot_bus::{DEFAULT_API_DISCOVER_PATH, DiscoverResponse};
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 const DEFAULT_URL: &str = "http://127.0.0.1:15560";

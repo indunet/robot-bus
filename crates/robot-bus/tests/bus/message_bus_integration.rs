@@ -4,9 +4,9 @@
 //! XPUB side. The proxy forwards multipart frames without parsing them.
 
 use robot_bus::transports::{BindAllOpts, bind_all, inproc_endpoint};
+use robot_bus::zmq_helpers::{self as zmq, Context as ZmqContext, SocketType};
 use std::thread;
 use std::time::Duration;
-use robot_bus::zmq_helpers::{self as zmq, Context as ZmqContext, SocketType};
 
 fn bind_ephemeral(ctx: &ZmqContext, ty: SocketType) -> (zmq::Socket, String) {
     let sock = ctx.socket(ty).expect("create socket");

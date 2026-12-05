@@ -42,14 +42,16 @@ pub fn register_topic_type(
     let Some(endpoint) = resolve_service_frontend(service_frontend, host, transport) else {
         return;
     };
-    match ServiceClient::with_context_hwm(zmq, Some(&endpoint), HighWaterMark::RPC).and_then(|client| {
-        client.call(
-            console_topics::TOPIC_TYPE_REGISTER,
-            &payload,
-            None,
-            Some(std::time::Duration::from_secs(2)),
-        )
-    }) {
+    match ServiceClient::with_context_hwm(zmq, Some(&endpoint), HighWaterMark::RPC).and_then(
+        |client| {
+            client.call(
+                console_topics::TOPIC_TYPE_REGISTER,
+                &payload,
+                None,
+                Some(std::time::Duration::from_secs(2)),
+            )
+        },
+    ) {
         Ok(_) => {}
         Err(err) => {
             log::warn!("topic type register {topic} -> {type_name} failed ({endpoint}): {err}");

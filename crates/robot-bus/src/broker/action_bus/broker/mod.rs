@@ -21,12 +21,12 @@ pub use wire::{
     build_worker_cancel, build_worker_goal, parse_client_message, parse_worker_message,
 };
 
+use crate::zmq::{self, Socket};
 use anyhow::{Context, Result};
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
-use crate::zmq::{self, Socket};
 
 use super::ActionBusConfig;
 use super::metrics::ActionMetrics;

@@ -6,8 +6,8 @@
 use std::sync::Mutex;
 use std::time::Duration;
 
-use uuid::Uuid;
 use crate::zmq::{Context, Socket, SocketType};
+use uuid::Uuid;
 
 use crate::errors::{BusError, Result, parse_error_body};
 use crate::transports;

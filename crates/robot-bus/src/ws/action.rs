@@ -9,8 +9,8 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use tokio::sync::mpsc;
 use crate::zmq::Context;
+use tokio::sync::mpsc;
 
 use crate::action_bus::{ActionClient, ActionKind as WireKind, ActionMessage};
 use crate::errors::{BusError, parse_error_body};

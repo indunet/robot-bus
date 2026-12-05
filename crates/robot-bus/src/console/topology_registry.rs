@@ -205,10 +205,19 @@ pub fn build_topology_graph(
     TopologyGraph { nodes, edges }
 }
 
+#[derive(Debug, Default)]
+struct TopologyInner {
+    endpoints: HashMap<String, EndpointRecord>,
+    /// Subscriber topics removed by [`TopologyRegistry::sweep_expired`].
+    pending_demand: HashSet<String>,
+    /// `(topic, endpoint_id)` for publishers removed by the sweep.
+    pending_publishers: Vec<(String, String)>,
+}
+
 /// Shared map of live endpoints registered by clients.
 #[derive(Debug, Default)]
 pub struct TopologyRegistry {
-    endpoints: Mutex<HashMap<String, EndpointRecord>>,
+    inner: Mutex<TopologyInner>,
 }
 
 impl TopologyRegistry {
@@ -216,11 +225,14 @@ impl TopologyRegistry {
         Arc::new(Self::default())
     }
 
+    fn lock(&self) -> std::sync::MutexGuard<'_, TopologyInner> {
+        self.inner.lock().unwrap_or_else(|err| err.into_inner())
+    }
+
     /// Upsert an endpoint and refresh `last_seen`.
     pub fn register(&self, endpoint_id: &str, node_name: &str, kind: EndpointKind, topic: &str) {
         let now = Instant::now();
-        let mut map = self.endpoints.lock().unwrap_or_else(|e| e.into_inner());
-        map.insert(
+        self.lock().endpoints.insert(
             endpoint_id.to_string(),
             EndpointRecord {
                 endpoint_id: endpoint_id.to_string(),
@@ -234,23 +246,73 @@ impl TopologyRegistry {
     }
 
     pub fn unregister(&self, endpoint_id: &str) -> Option<EndpointRecord> {
-        let mut map = self.endpoints.lock().unwrap_or_else(|e| e.into_inner());
-        map.remove(endpoint_id)
+        self.lock().endpoints.remove(endpoint_id)
     }
 
     /// Drop endpoints that have not refreshed within [`ENDPOINT_TTL`].
-    pub fn sweep_expired(&self) -> usize {
-        let mut map = self.endpoints.lock().unwrap_or_else(|e| e.into_inner());
-        let before = map.len();
-        map.retain(|_, rec| rec.last_seen.elapsed() < ENDPOINT_TTL);
-        before.saturating_sub(map.len())
+    ///
+    /// Expired subscribers are queued for [`Self::take_pending_demand_topics`].
+    /// Expired publishers are queued for [`Self::take_expired_publishers`].
+    pub fn sweep_expired(&self) -> Vec<EndpointRecord> {
+        let mut inner = self.lock();
+        let mut removed = Vec::new();
+        inner.endpoints.retain(|_, rec| {
+            if rec.last_seen.elapsed() < ENDPOINT_TTL {
+                true
+            } else {
+                removed.push(rec.clone());
+                false
+            }
+        });
+        for rec in &removed {
+            match rec.kind {
+                EndpointKind::Subscriber => {
+                    inner.pending_demand.insert(rec.topic.clone());
+                }
+                EndpointKind::Publisher => {
+                    inner
+                        .pending_publishers
+                        .push((rec.topic.clone(), rec.endpoint_id.clone()));
+                }
+                _ => {}
+            }
+        }
+        removed
+    }
+
+    /// Subscriber topics whose count changed because an endpoint expired.
+    pub fn take_pending_demand_topics(&self) -> Vec<String> {
+        self.lock().pending_demand.drain().collect()
+    }
+
+    /// Drop a topic from the pending-demand set. Explicit register/unregister
+    /// publishes that topic itself, so the sweep queue must not send it again.
+    pub fn forget_pending_demand(&self, topic: &str) {
+        self.lock().pending_demand.remove(topic);
+    }
+
+    /// Publishers removed by a sweep since the previous take.
+    pub fn take_expired_publishers(&self) -> Vec<(String, String)> {
+        let mut inner = self.lock();
+        std::mem::take(&mut inner.pending_publishers)
+    }
+
+    /// Move `last_seen` backward so unit tests can expire an endpoint without waiting.
+    #[cfg(test)]
+    pub fn backdate(&self, endpoint_id: &str, age: Duration) {
+        let mut inner = self.lock();
+        if let Some(rec) = inner.endpoints.get_mut(endpoint_id) {
+            if let Some(at) = Instant::now().checked_sub(age) {
+                rec.last_seen = at;
+            }
+        }
     }
 
     /// Live endpoints after TTL sweep, sorted by topic then node.
     pub fn snapshot(&self) -> Vec<EndpointRecord> {
         self.sweep_expired();
-        let map = self.endpoints.lock().unwrap_or_else(|e| e.into_inner());
-        let mut out: Vec<_> = map.values().cloned().collect();
+        let inner = self.lock();
+        let mut out: Vec<_> = inner.endpoints.values().cloned().collect();
         out.sort_by(|a, b| {
             a.topic
                 .cmp(&b.topic)
@@ -263,10 +325,10 @@ impl TopologyRegistry {
     /// Count live publishers and subscribers for a topic (after sweep).
     pub fn counts_for_topic(&self, topic: &str) -> (u64, u64) {
         self.sweep_expired();
-        let map = self.endpoints.lock().unwrap_or_else(|e| e.into_inner());
+        let inner = self.lock();
         let mut pubs = 0u64;
         let mut subs = 0u64;
-        for rec in map.values() {
+        for rec in inner.endpoints.values() {
             if rec.topic != topic {
                 continue;
             }
@@ -284,9 +346,9 @@ impl TopologyRegistry {
     /// Service / action endpoints are ignored so Topics table counts stay pub/sub.
     pub fn counts_by_topic(&self) -> HashMap<String, (u64, u64)> {
         self.sweep_expired();
-        let map = self.endpoints.lock().unwrap_or_else(|e| e.into_inner());
+        let inner = self.lock();
         let mut out: HashMap<String, (u64, u64)> = HashMap::new();
-        for rec in map.values() {
+        for rec in inner.endpoints.values() {
             if !rec.kind.is_pubsub() {
                 continue;
             }
@@ -397,5 +459,45 @@ mod tests {
         let server = g.edges.iter().find(|e| e.kind == "service_server").unwrap();
         assert_eq!(server.source, "service:/set_bool");
         assert_eq!(server.target, "node:worker");
+    }
+
+    #[test]
+    fn sweep_queues_expired_subscribers_and_publishers() {
+        let r = TopologyRegistry::new();
+        r.register("pub", "talker", EndpointKind::Publisher, "/imu");
+        r.register("sub", "listener", EndpointKind::Subscriber, "/imu");
+        r.register("sub-live", "listener", EndpointKind::Subscriber, "/cam");
+        r.register("svc", "worker", EndpointKind::ServiceServer, "/set_bool");
+        let age = ENDPOINT_TTL + Duration::from_secs(1);
+        r.backdate("pub", age);
+        r.backdate("sub", age);
+        r.backdate("svc", age);
+
+        let removed = r.sweep_expired();
+        let mut ids: Vec<_> = removed.iter().map(|rec| rec.endpoint_id.as_str()).collect();
+        ids.sort();
+        assert_eq!(ids, ["pub", "sub", "svc"]);
+
+        let mut demand = r.take_pending_demand_topics();
+        demand.sort();
+        assert_eq!(demand, vec!["/imu".to_string()]);
+
+        let mut publishers = r.take_expired_publishers();
+        publishers.sort();
+        assert_eq!(publishers, vec![("/imu".to_string(), "pub".to_string())]);
+
+        assert_eq!(r.counts_for_topic("/imu"), (0, 0));
+        assert_eq!(r.counts_for_topic("/cam"), (0, 1));
+        assert!(r.take_pending_demand_topics().is_empty());
+    }
+
+    #[test]
+    fn forget_pending_demand_drops_the_topic() {
+        let r = TopologyRegistry::new();
+        r.register("sub", "listener", EndpointKind::Subscriber, "/imu");
+        r.backdate("sub", ENDPOINT_TTL + Duration::from_secs(1));
+        r.sweep_expired();
+        r.forget_pending_demand("/imu");
+        assert!(r.take_pending_demand_topics().is_empty());
     }
 }

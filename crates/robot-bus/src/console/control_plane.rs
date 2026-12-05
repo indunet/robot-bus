@@ -1,7 +1,7 @@
 //! Subscribe to `/robot_bus/topology/*` and `/robot_bus/topic_type/register`.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
@@ -89,6 +89,7 @@ impl ControlPlaneHandle {
                             thread::sleep(Duration::from_millis(50));
                         }
                     }
+                    publish_expired(&state, demand_pub.as_ref());
                 }
             })?;
         Ok(Self {
@@ -139,6 +140,7 @@ fn join_with_timeout(handle: thread::JoinHandle<()>, limit: Duration) {
 
 fn publish_topic_demand(publisher: &Publisher, state: &ConsoleState, topic: &str) {
     let (_pubs, subscribers) = state.topology.counts_for_topic(topic);
+    state.topology.forget_pending_demand(topic);
     let payload = TopicDemand {
         topic: topic.to_string(),
         subscribers: subscribers as u32,
@@ -146,6 +148,30 @@ fn publish_topic_demand(publisher: &Publisher, state: &ConsoleState, topic: &str
     .encode_to_vec();
     if let Err(err) = publisher.publish(console_topics::TOPIC_DEMAND, &payload) {
         log::warn!("publish topic demand {topic}: {err}");
+    }
+}
+
+/// Sweep TTL expirations and mirror an explicit unregister: publishers release
+/// their type claim, subscribers publish a fresh [`TopicDemand`].
+///
+/// `clear_publisher` and [`publish_topic_demand`] both sweep again, so drain in
+/// a short loop until a pass finds nothing new.
+fn publish_expired(state: &ConsoleState, demand_pub: Option<&Arc<Publisher>>) {
+    for _ in 0..4 {
+        state.topology.sweep_expired();
+        let publishers = state.topology.take_expired_publishers();
+        let topics = state.topology.take_pending_demand_topics();
+        if publishers.is_empty() && topics.is_empty() {
+            break;
+        }
+        for (topic, endpoint_id) in publishers {
+            super::topic_lifecycle::clear_publisher(state, &topic, &endpoint_id);
+        }
+        if let Some(publisher) = demand_pub {
+            for topic in topics {
+                publish_topic_demand(publisher, state, &topic);
+            }
+        }
     }
 }
 

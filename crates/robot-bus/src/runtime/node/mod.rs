@@ -881,11 +881,13 @@ ros__parameters:
                     .as_deref(),
                 Some("http://10.0.0.1:15560")
             );
-            assert!(NodeOptions::ws()
-                .message_xpub_endpoint()
-                .unwrap_err()
-                .to_string()
-                .contains("WebSocket"));
+            assert!(
+                NodeOptions::ws()
+                    .message_xpub_endpoint()
+                    .unwrap_err()
+                    .to_string()
+                    .contains("WebSocket")
+            );
         }
     }
 

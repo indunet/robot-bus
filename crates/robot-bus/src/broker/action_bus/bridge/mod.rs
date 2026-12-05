@@ -20,13 +20,13 @@ mod dispatch;
 mod protocol;
 mod remote;
 
+use crate::zmq::{self, Context as ZmqContext, Socket};
 use anyhow::{Context, Result};
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
-use crate::zmq::{self, Context as ZmqContext, Socket};
 
 use self::advertise::{send_peer_heartbeats, sync_all_advertisements};
 use self::dispatch::{
@@ -145,10 +145,7 @@ pub fn run_federated(
 
         let frontend_ready = items[0].is_readable();
         let backend_ready = items[1].is_readable();
-        let peer_ready: Vec<bool> = items[2..]
-            .iter()
-            .map(|it| it.is_readable())
-            .collect();
+        let peer_ready: Vec<bool> = items[2..].iter().map(|it| it.is_readable()).collect();
         drop(items);
 
         if frontend_ready {
@@ -286,7 +283,15 @@ impl State {
         if hop_contains(&hops, &self.broker_id) {
             if kind == KIND_GOAL {
                 let err = build_error_body(protocol::ERR_NO_WORKER, action);
-                send_reply(&self.peers, backend, &reply, action, goal_id, KIND_RESULT, &err);
+                send_reply(
+                    &self.peers,
+                    backend,
+                    &reply,
+                    action,
+                    goal_id,
+                    KIND_RESULT,
+                    &err,
+                );
             }
             return Ok(());
         }
@@ -406,9 +411,7 @@ impl State {
                     &via,
                     &identity,
                     GoalReply::FedDealer { peer_idx },
-                    [
-                        &frames[0], &frames[1], &frames[2], &frames[3], &frames[4],
-                    ],
+                    [&frames[0], &frames[1], &frames[2], &frames[3], &frames[4]],
                     metrics,
                 );
             }
@@ -673,9 +676,7 @@ impl State {
                     &via,
                     identity,
                     reply,
-                    [
-                        &frames[1], &frames[2], &frames[3], &frames[4], &frames[5],
-                    ],
+                    [&frames[1], &frames[2], &frames[3], &frames[4], &frames[5]],
                     metrics,
                 )
             }

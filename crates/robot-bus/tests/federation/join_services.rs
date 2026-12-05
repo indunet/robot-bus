@@ -130,10 +130,10 @@ fn two_brokers_joining_one_hub_reach_each_other_through_it() {
     let (a, b, c) = (&ports[0], &ports[1], &ports[2]);
 
     let hub = RobotBusBroker::start(config("hub", Vec::new(), b)).expect("hub");
-    let broker_a = RobotBusBroker::start(config("broker-a", vec![join_peer("hub", b)], a))
-        .expect("broker a");
-    let broker_c = RobotBusBroker::start(config("broker-c", vec![join_peer("hub", b)], c))
-        .expect("broker c");
+    let broker_a =
+        RobotBusBroker::start(config("broker-a", vec![join_peer("hub", b)], a)).expect("broker a");
+    let broker_c =
+        RobotBusBroker::start(config("broker-c", vec![join_peer("hub", b)], c)).expect("broker c");
     let w_a = worker(&broker_a, "svc.a", "a");
     let w_c = worker(&broker_c, "svc.c", "c");
 

@@ -110,7 +110,9 @@ fn peer(broker_id: &str, backend: u16) -> ActionPeer {
     }
 }
 
-pub(crate) fn demo_handler(tag: &'static [u8]) -> Arc<dyn Fn(&[u8]) -> Vec<(String, Vec<u8>)> + Send + Sync> {
+pub(crate) fn demo_handler(
+    tag: &'static [u8],
+) -> Arc<dyn Fn(&[u8]) -> Vec<(String, Vec<u8>)> + Send + Sync> {
     Arc::new(move |body| {
         vec![
             ("FEEDBACK".into(), [b"fb:", tag].concat()),

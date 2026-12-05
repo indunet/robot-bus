@@ -16,8 +16,8 @@ use robot_bus::WsConfig;
 use robot_bus::broker::action_bus::ActionBusConfig;
 use robot_bus::broker::message_bus::BusConfig;
 use robot_bus::broker::service_bus::ServiceBusConfig;
-use robot_bus::{DiscoveryConfig, RobotBusBroker, RobotBusConfig};
 use robot_bus::zmq_helpers::{self as zmq, Context, Socket, SocketType};
+use robot_bus::{DiscoveryConfig, RobotBusBroker, RobotBusConfig};
 
 static PROXY_ID: AtomicU64 = AtomicU64::new(0);
 

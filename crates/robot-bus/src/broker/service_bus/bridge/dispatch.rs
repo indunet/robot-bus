@@ -1,9 +1,9 @@
 //! Request dispatch, reply delivery, and pending / corr-id bookkeeping.
 
+use crate::zmq::Socket;
 use anyhow::{Context, Result};
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
-use crate::zmq::Socket;
 
 use super::super::broker::{
     ERR_NO_WORKER, ERR_WORKER_DIED, InFlightEntry, InFlightTable, WorkerRegistry,

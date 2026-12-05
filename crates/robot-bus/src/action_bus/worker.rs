@@ -3,8 +3,8 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use uuid::Uuid;
 use crate::zmq::{self, Context, Socket, SocketType};
+use uuid::Uuid;
 
 use crate::errors::{BusError, Result};
 use crate::transports;
