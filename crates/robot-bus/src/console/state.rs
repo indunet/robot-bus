@@ -472,6 +472,7 @@ fn service_rate_zero(snap: &ServiceMetricsSnapshot) -> ServiceRateView {
                 name: s.name.clone(),
                 calls: s.calls,
                 errors: s.errors,
+                timeouts: s.pending_timeout,
                 workers: s.workers,
                 avg_latency_ms: s.avg_latency_ms,
                 last_seen_unix_ms: s.last_seen_unix_ms,
@@ -498,6 +499,7 @@ fn service_rate_from_delta(
             name: s.name.clone(),
             calls: s.calls,
             errors: s.errors,
+            timeouts: s.pending_timeout,
             workers: s.workers,
             avg_latency_ms: s.avg_latency_ms,
             last_seen_unix_ms: s.last_seen_unix_ms,
@@ -647,6 +649,8 @@ pub struct ServiceRate {
     pub name: String,
     pub calls: u64,
     pub errors: u64,
+    /// Pending-queue and correlation timeouts. Already included in `errors`.
+    pub timeouts: u64,
     pub workers: u64,
     pub avg_latency_ms: u64,
     pub last_seen_unix_ms: u64,
@@ -658,6 +662,13 @@ pub struct ServiceRateView {
     pub calls_per_sec: f64,
     pub total_calls: u64,
     pub services: Vec<ServiceRate>,
+}
+
+/// Service plus action broker failures. Service `errors` already includes timeouts.
+pub(super) fn broker_error_total(svc: &ServiceRateView, act: &ActionRateView) -> u64 {
+    let service_errors = svc.services.iter().map(|s| s.errors).sum::<u64>();
+    let action_errors = act.actions.iter().map(|a| a.errors).sum::<u64>();
+    service_errors.saturating_add(action_errors)
 }
 
 #[derive(Clone, Debug)]

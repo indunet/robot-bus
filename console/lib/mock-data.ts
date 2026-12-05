@@ -29,11 +29,17 @@ export interface TopicInfo {
   typeName?: string
   msgPerSec: number
   bytesPerSec: number
-  lastSeen: number // unix ms
+  lastSeen: number // unix ms on the broker clock; 0 if never seen
+  /** Broker-clock age of `lastSeen`. 0 when the topic has never been seen. */
+  ageMs: number
+  /** Broker-clock idle flag. Do not recompute from `lastSeen` and `Date.now()`. */
+  idle: boolean
   totalMsgs: number
-  sparkline: number[] // recent samples (client-maintained)
+  sparkline: number[] // recent samples, kept only in the browser
   subscribers: number
   publishers: number
+  /** Other type names registered for this topic. Empty or absent when the kept type is uncontested. */
+  conflictTypes?: string[]
 }
 
 export interface TopologyNodeInfo {
@@ -181,14 +187,16 @@ export function u64(value: string | number | bigint | undefined | null): number 
   return Number.isFinite(n) ? n : 0
 }
 
-/** Keep client-side sparklines when merging topic snapshots. */
+const SPARKLINE_LEN = 20
+
+/** Roll a client-side sparkline. The broker does not send rate history. */
 export function mergeTopics(prev: TopicInfo[], next: TopicInfo[]): TopicInfo[] {
   const prevMap = new Map(prev.map((t) => [t.name, t]))
   return next.map((t) => {
     const old = prevMap.get(t.name)
-    const spark = old
-      ? [...old.sparkline.slice(1), t.msgPerSec]
-      : Array.from({ length: 20 }, () => t.msgPerSec)
+    const spark = old?.sparkline.length
+      ? [...old.sparkline.slice(-(SPARKLINE_LEN - 1)), t.msgPerSec]
+      : Array.from({ length: SPARKLINE_LEN }, () => t.msgPerSec)
     return { ...t, sparkline: spark }
   })
 }
@@ -233,15 +241,6 @@ export function f64(value: string | number | bigint | undefined | null): number 
   if (typeof value === 'bigint') return Number(value)
   const n = Number(value)
   return Number.isFinite(n) ? n : 0
-}
-
-export function topicIsIdle(lastSeen: number, msgPerSec: number, now = Date.now()): boolean {
-  if (!lastSeen && msgPerSec < 0.05) return true
-  if (!lastSeen) return msgPerSec < 0.05
-  if (msgPerSec < 0.05) return now - lastSeen > 8_000
-  const periodMs = 1000 / msgPerSec
-  const idleAfter = Math.min(15_000, Math.max(2_500, 2.5 * periodMs))
-  return now - lastSeen > idleAfter
 }
 
 export function fmtAge(ts: number): string {

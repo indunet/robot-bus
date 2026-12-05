@@ -17,6 +17,6 @@ python3.11 -m http.server 8174 --bind 127.0.0.1 --directory /tmp/robot-bus-pages
 
 公开站点使用 `gh-pages` 分支中的静态文件，访问地址为 [indunet.github.io/robot-bus/](https://indunet.github.io/robot-bus/)。
 
-启用自动发布时，先将工作流合入 `master`，再在 GitHub 仓库的 **Settings → Pages → Build and deployment → Source** 选择 **GitHub Actions**。可在 **Actions → Robot Bus website** 手动运行，站点相关文件推送到 `master` 时也会自动运行。
+启用自动发布时，先将工作流合入 `master`，再在 GitHub 仓库的 **Settings → Pages → Build and deployment → Source** 选择 **Deploy from a branch**，分支为 **gh-pages**，目录为 **/**（根目录）。可在 **Actions → Robot Bus website** 手动运行，站点相关文件推送到 `master` 时也会自动运行。
 
-工作流将静态文件提交到 `gh-pages`，再从该提交打包并用 GitHub Pages Action 部署。分支同步和网站更新均由这次运行完成。
+工作流只把静态文件提交到 `gh-pages`。GitHub Pages 根据该分支发布站点，不再另走 `actions/deploy-pages`。

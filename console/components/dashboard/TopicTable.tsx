@@ -1,13 +1,13 @@
 'use client'
 
 import { useMemo, useState } from 'react'
-import { type TopicInfo, fmtBytes, fmtNum, fmtRate, topicIsIdle } from '@/lib/mock-data'
+import { type TopicInfo, fmtBytes, fmtNum, fmtRate } from '@/lib/mock-data'
 import { PanelHeader } from './BrokerOverview'
 import NameFilter, { nameMatches } from './NameFilter'
 import TruncateTip from './TruncateTip'
 import { LineChart, Line, ResponsiveContainer } from 'recharts'
 import { Radio } from 'lucide-react'
-import { fmtAgeLocalized, useI18n } from '@/lib/i18n'
+import { fmtBrokerAgeLocalized, useI18n } from '@/lib/i18n'
 
 interface Props {
   topics: TopicInfo[]
@@ -24,7 +24,9 @@ export default function TopicTable({ topics, maxBodyHeight, bridgedNames }: Prop
   const sorted = useMemo(
     () =>
       [...topics]
-        .filter((topic) => nameMatches(query, topic.name, topic.typeName))
+        .filter((topic) =>
+          nameMatches(query, topic.name, topic.typeName, ...(topic.conflictTypes ?? [])),
+        )
         .sort((a, b) => b.msgPerSec - a.msgPerSec),
     [topics, query],
   )
@@ -90,7 +92,7 @@ export default function TopicTable({ topics, maxBodyHeight, bridgedNames }: Prop
 
 function TopicRow({ topic, bridged }: { topic: TopicInfo; bridged: boolean }) {
   const { t } = useI18n()
-  const isIdle = topicIsIdle(topic.lastSeen, topic.msgPerSec)
+  const isIdle = topic.idle
   const isHot = topic.msgPerSec > 80
 
   const sparkData = topic.sparkline.map((v, i) => ({ i, v }))
@@ -115,10 +117,20 @@ function TopicRow({ topic, bridged }: { topic: TopicInfo; bridged: boolean }) {
         ) : null}
       </div>
 
-      <TruncateTip
-        text={topic.typeName || undefined}
-        className="font-mono text-[12px] text-[#6b8294]"
-      />
+      <div className="flex items-center gap-1 min-w-0">
+        <TruncateTip
+          text={topic.typeName || undefined}
+          className="flex-1 font-mono text-[12px] text-[#6b8294]"
+        />
+        {topic.conflictTypes && topic.conflictTypes.length > 0 ? (
+          <span
+            title={t('topicTypeConflict', { types: topic.conflictTypes.join(', ') })}
+            className="font-mono text-[9px] tracking-wider text-bus-amber border border-bus-amber/50 px-1 py-px rounded-sm shrink-0"
+          >
+            {t('typeConflictMark')}
+          </span>
+        ) : null}
+      </div>
 
       <div className="flex items-center justify-end gap-1.5">
         <div className="w-12 h-5">
@@ -157,7 +169,7 @@ function TopicRow({ topic, bridged }: { topic: TopicInfo; bridged: boolean }) {
       </span>
 
       <span className={`font-mono text-[13px] tabular-nums text-right ${isIdle ? 'text-bus-amber' : 'text-bus-muted'}`}>
-        {fmtAgeLocalized(topic.lastSeen, t)}
+        {fmtBrokerAgeLocalized(topic.ageMs, topic.lastSeen > 0, t)}
       </span>
     </div>
   )

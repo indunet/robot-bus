@@ -195,6 +195,8 @@ const en = {
   bridgeRpcTraffic: 'Calls / succeeded; counters describe bridge and transport outcomes',
   bridgeLazy: 'lazy',
   bridgedMark: 'bridged',
+  typeConflictMark: 'conflict',
+  topicTypeConflict: 'Also registered as {types}',
 
   servicesTitle: 'SERVICES',
   servicesKnown: '{n} known',
@@ -448,6 +450,8 @@ const zh: Record<MessageKey, string> = {
   bridgeRpcTraffic: '调用数 / 成功数；统计桥接及通信结果',
   bridgeLazy: '惰性',
   bridgedMark: '已桥接',
+  typeConflictMark: '冲突',
+  topicTypeConflict: '另登记为 {types}',
 
   servicesTitle: '服务',
   servicesKnown: '{n} 已知',
@@ -609,6 +613,20 @@ export function fmtAgeLocalized(
 ): string {
   if (!ts) return t('ageDash')
   const age = Date.now() - ts
+  if (age < 1000) return t('ageMs', { n: age })
+  if (age < 60000) return t('ageSec', { n: Math.floor(age / 1000) })
+  if (age < 3600000) return t('ageMin', { n: Math.floor(age / 60000) })
+  return t('ageHour', { n: Math.floor(age / 3600000) })
+}
+
+/** Format a broker-supplied age. `seen` is false when the source has never observed the row. */
+export function fmtBrokerAgeLocalized(
+  ageMs: number,
+  seen: boolean,
+  t: I18nValue['t'],
+): string {
+  if (!seen) return t('ageDash')
+  const age = Number.isFinite(ageMs) && ageMs > 0 ? Math.floor(ageMs) : 0
   if (age < 1000) return t('ageMs', { n: age })
   if (age < 60000) return t('ageSec', { n: Math.floor(age / 1000) })
   if (age < 3600000) return t('ageMin', { n: Math.floor(age / 60000) })

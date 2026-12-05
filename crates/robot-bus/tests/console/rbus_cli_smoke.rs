@@ -163,6 +163,8 @@ fn rbus_lists_and_status() {
         "{stdout}"
     );
     assert!(stdout.contains("Total msgs: "), "{stdout}");
+    assert!(stdout.contains("Age ms: "), "{stdout}");
+    assert!(stdout.contains("Idle: "), "{stdout}");
 
     let topics = rbus_json(&url, &["topic", "list"]);
     let topic = topics["topics"]
@@ -171,10 +173,15 @@ fn rbus_lists_and_status() {
         .iter()
         .find(|item| item["name"] == "/rbus/cli")
         .unwrap();
-    assert!(topic["sparkline"].is_array(), "{topic}");
+    assert!(topic.get("sparkline").is_none(), "{topic}");
+    assert!(topic["ageMs"].is_u64(), "{topic}");
+    assert!(topic["idle"].is_boolean(), "{topic}");
     let detail = rbus_json(&url, &["topic", "info", "/rbus/cli"]);
     assert_eq!(detail["name"], "/rbus/cli");
     assert!(detail["totalMsgs"].is_u64(), "{detail}");
+    assert!(detail.get("sparkline").is_none(), "{detail}");
+    assert!(detail["ageMs"].is_u64(), "{detail}");
+    assert!(detail["idle"].is_boolean(), "{detail}");
     let services = rbus_json(&url, &["service", "list"]);
     assert!(
         services["services"]

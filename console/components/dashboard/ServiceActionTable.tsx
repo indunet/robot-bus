@@ -91,8 +91,8 @@ function ServicesPanel({
               </span>
               <span className="font-mono text-[13px] text-bus-muted tabular-nums text-right">{fmtNum(s.calls)}</span>
               <span className="font-mono text-[13px] text-bus-muted tabular-nums text-right">{s.workers}</span>
-              <span className={`font-mono text-[13px] tabular-nums text-right ${s.errors + s.timeouts > 0 ? 'text-bus-red' : 'text-bus-muted'}`}>
-                {s.errors + s.timeouts > 0 ? s.errors + s.timeouts : '—'}
+              <span className={`font-mono text-[13px] tabular-nums text-right ${s.errors > 0 ? 'text-bus-red' : 'text-bus-muted'}`}>
+                {s.errors > 0 ? s.errors : '—'}
               </span>
               <span className="font-mono text-[13px] text-bus-cyan tabular-nums text-right">
                 {s.calls > 0 ? s.avgLatencyMs : '—'}

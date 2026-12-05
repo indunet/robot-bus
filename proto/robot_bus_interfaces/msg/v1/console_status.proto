@@ -31,9 +31,17 @@ message TopicStats {
   uint64 bytes_per_sec = 4;
   uint64 last_seen = 5;
   uint64 total_msgs = 6;
-  repeated double sparkline = 7;
+  // Field 7 was a synthetic sparkline of identical rate samples. History stays on the client.
+  reserved 7;
+  reserved "sparkline";
   uint64 subscribers = 8;
   uint64 publishers = 9;
+  // Type names registered after the one kept in type_name. Empty when there is no conflict.
+  repeated string conflict_types = 10;
+  // Milliseconds since last_seen on the broker clock. 0 when last_seen is 0.
+  uint64 age_ms = 11;
+  // Idle on the broker clock. Receivers must not recompute this from last_seen.
+  bool idle = 12;
 }
 
 message TopicStatsList {

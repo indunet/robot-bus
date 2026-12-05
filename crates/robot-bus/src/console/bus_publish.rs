@@ -12,7 +12,7 @@ use crate::robot_bus_interfaces::msg::v1::{
     TopicStats, TopicStatsList, TopologyEdge, TopologyNode, TopologySnapshot,
 };
 
-use super::state::{ConsoleState, LogEntryDto, TopicRate, quantize_hz};
+use super::state::{ConsoleState, LogEntryDto, TopicRate, broker_error_total, quantize_hz};
 use super::topology_registry::{self, TopologyGraph};
 
 pub fn encode_status(state: &ConsoleState) -> Vec<u8> {
@@ -37,14 +37,17 @@ pub fn encode_status(state: &ConsoleState) -> Vec<u8> {
         svc_calls_per_sec: quantize_hz(svc.calls_per_sec),
         act_runs_per_sec: quantize_hz(act.runs_per_sec),
         total_messages: rates.total_msgs,
-        total_errors: 0,
+        total_errors: broker_error_total(&svc, &act),
     }
     .encode_to_vec()
 }
 
 pub fn encode_topics(state: &ConsoleState) -> Vec<u8> {
     TopicStatsList {
-        topics: merge_topic_stats(state),
+        topics: merged_topics(state)
+            .into_iter()
+            .map(TopicStats::from)
+            .collect(),
     }
     .encode_to_vec()
 }
@@ -60,7 +63,7 @@ pub fn encode_services(state: &ConsoleState) -> Vec<u8> {
                 calls: s.calls,
                 calls_per_sec: quantize_hz(s.calls_per_sec),
                 errors: s.errors,
-                timeouts: 0,
+                timeouts: s.timeouts,
                 avg_latency_ms: s.avg_latency_ms,
                 last_call_at: s.last_seen_unix_ms,
                 workers: s.workers,
@@ -105,9 +108,64 @@ pub fn encode_event(entry: &LogEntryDto) -> Vec<u8> {
     .encode_to_vec()
 }
 
-fn merge_topic_stats(state: &ConsoleState) -> Vec<TopicStats> {
+/// One topic row shared by `GET /api/v1/topics` and `/robot_bus/topics`.
+pub(super) struct MergedTopic {
+    pub name: String,
+    pub type_name: Option<String>,
+    pub msg_per_sec: f64,
+    pub bytes_per_sec: u64,
+    pub last_seen: u64,
+    /// Broker-clock age of `last_seen`. 0 when the topic has never been seen.
+    pub age_ms: u64,
+    /// Broker-clock idle flag. Independent of the receiver's clock.
+    pub idle: bool,
+    pub total_msgs: u64,
+    pub subscribers: u64,
+    pub publishers: u64,
+    pub conflict_types: Vec<String>,
+}
+
+/// Age of `last_seen` on the broker clock. Never-seen topics (`last_seen == 0`) stay at 0.
+fn topic_age_ms(last_seen_unix_ms: u64, now_unix_ms: u64) -> u64 {
+    if last_seen_unix_ms == 0 {
+        0
+    } else {
+        now_unix_ms.saturating_sub(last_seen_unix_ms)
+    }
+}
+
+/// Idle on the broker clock.
+///
+/// A topic that has never been seen is idle only when its rate is also quiet.
+/// Below 0.05 Hz the cutoff is 8 s. Faster topics go idle after 2.5 periods,
+/// clamped to 2.5–15 s.
+fn topic_is_idle(last_seen_unix_ms: u64, msg_per_sec: f64, now_unix_ms: u64) -> bool {
+    if last_seen_unix_ms == 0 {
+        return msg_per_sec < 0.05;
+    }
+    let age = topic_age_ms(last_seen_unix_ms, now_unix_ms);
+    if msg_per_sec < 0.05 {
+        return age > 8_000;
+    }
+    let period_ms = 1000.0 / msg_per_sec;
+    let idle_after = (2.5 * period_ms).clamp(2_500.0, 15_000.0);
+    (age as f64) > idle_after
+}
+
+fn unix_ms() -> u64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Union of rate, type-registry, and topology rows, sorted by topic name.
+pub(super) fn merged_topics(state: &ConsoleState) -> Vec<MergedTopic> {
+    let now_ms = unix_ms();
     let rates = state.rates();
     let type_map: HashMap<String, String> = state.topic_types.snapshot().into_iter().collect();
+    let conflict_map = state.topic_types.conflict_snapshot();
     let counts = state.topology.counts_by_topic();
 
     let mut by_name: HashMap<String, TopicRate> = rates
@@ -136,19 +194,39 @@ fn merge_topic_stats(state: &ConsoleState) -> Vec<TopicStats> {
             let t = by_name.remove(&name)?;
             let rate = quantize_hz(t.msg_per_sec);
             let (publishers, subscribers) = counts.get(&name).copied().unwrap_or((0, 0));
-            Some(TopicStats {
+            Some(MergedTopic {
                 name: t.name,
                 type_name: type_map.get(&name).cloned(),
                 msg_per_sec: rate,
                 bytes_per_sec: t.bytes_per_sec.round() as u64,
                 last_seen: t.last_seen_unix_ms,
+                age_ms: topic_age_ms(t.last_seen_unix_ms, now_ms),
+                idle: topic_is_idle(t.last_seen_unix_ms, rate, now_ms),
                 total_msgs: t.total_msgs,
-                sparkline: vec![rate; 20],
                 subscribers,
                 publishers,
+                conflict_types: conflict_map.get(&name).cloned().unwrap_or_default(),
             })
         })
         .collect()
+}
+
+impl From<MergedTopic> for TopicStats {
+    fn from(t: MergedTopic) -> Self {
+        Self {
+            name: t.name,
+            type_name: t.type_name,
+            msg_per_sec: t.msg_per_sec,
+            bytes_per_sec: t.bytes_per_sec,
+            last_seen: t.last_seen,
+            age_ms: t.age_ms,
+            idle: t.idle,
+            total_msgs: t.total_msgs,
+            subscribers: t.subscribers,
+            publishers: t.publishers,
+            conflict_types: t.conflict_types,
+        }
+    }
 }
 
 pub(super) fn topology_graph(state: &ConsoleState) -> TopologyGraph {
@@ -299,6 +377,48 @@ impl Drop for StatusPublisherHandle {
         if let Some(handle) = self.handle.take() {
             join_with_timeout(handle, std::time::Duration::from_secs(2));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::topic_is_idle;
+
+    #[test]
+    fn never_seen_is_idle_only_when_the_rate_is_quiet() {
+        assert!(topic_is_idle(0, 0.0, 1_000));
+        assert!(topic_is_idle(0, 0.049, 1_000));
+        assert!(!topic_is_idle(0, 0.05, 1_000));
+        assert!(!topic_is_idle(0, 10.0, 1_000));
+    }
+
+    #[test]
+    fn quiet_topic_idles_after_eight_seconds() {
+        let seen = 1_000_u64;
+        assert!(!topic_is_idle(seen, 0.0, seen + 8_000));
+        assert!(topic_is_idle(seen, 0.0, seen + 8_001));
+        assert!(!topic_is_idle(seen, 0.04, seen + 8_000));
+        assert!(topic_is_idle(seen, 0.04, seen + 8_001));
+    }
+
+    #[test]
+    fn active_topic_idles_after_clamped_periods() {
+        let seen = 10_000_u64;
+        // 10 Hz → period 100 ms → 2.5 periods clamps up to 2.5 s.
+        assert!(!topic_is_idle(seen, 10.0, seen + 2_500));
+        assert!(topic_is_idle(seen, 10.0, seen + 2_501));
+        // 0.2 Hz → period 5 s → 2.5 periods = 12.5 s, inside the clamp.
+        assert!(!topic_is_idle(seen, 0.2, seen + 12_500));
+        assert!(topic_is_idle(seen, 0.2, seen + 12_501));
+        // 0.1 Hz → period 10 s → 2.5 periods clamps down to 15 s.
+        assert!(!topic_is_idle(seen, 0.1, seen + 15_000));
+        assert!(topic_is_idle(seen, 0.1, seen + 15_001));
+    }
+
+    #[test]
+    fn future_last_seen_is_not_idle() {
+        assert_eq!(super::topic_age_ms(5_000, 1_000), 0);
+        assert!(!topic_is_idle(5_000, 0.0, 1_000));
     }
 }
 

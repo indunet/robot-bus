@@ -1,6 +1,5 @@
 //! REST / SSE monitoring endpoints for the embedded console.
 
-use std::collections::HashMap;
 use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,7 +13,7 @@ use serde::Serialize;
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::BroadcastStream;
 
-use super::state::{ConsoleState, LogEntryDto, TopicRate, quantize_hz};
+use super::state::{ConsoleState, LogEntryDto, broker_error_total, quantize_hz};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -52,8 +51,9 @@ struct TopicResponse {
     msg_per_sec: f64,
     bytes_per_sec: u64,
     last_seen: u64,
+    age_ms: u64,
+    idle: bool,
     total_msgs: u64,
-    sparkline: Vec<f64>,
     subscribers: u64,
     publishers: u64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -155,7 +155,7 @@ pub async fn status(Extension(state): Extension<Arc<ConsoleState>>) -> impl Into
         svc_calls_per_sec: quantize_hz(svc.calls_per_sec),
         act_runs_per_sec: quantize_hz(act.runs_per_sec),
         total_messages: rates.total_msgs,
-        total_errors: 0,
+        total_errors: broker_error_total(&svc, &act),
     })
 }
 
@@ -213,59 +213,20 @@ fn build_topology(state: &ConsoleState) -> TopologyResponse {
 }
 
 fn merge_topics(state: &ConsoleState) -> Vec<TopicResponse> {
-    let rates = state.rates();
-    let type_map: HashMap<String, String> = state.topic_types.snapshot().into_iter().collect();
-    let conflict_map = state.topic_types.conflict_snapshot();
-    let counts = state.topology.counts_by_topic();
-
-    let mut by_name: HashMap<String, TopicRate> = rates
-        .topics
+    super::bus_publish::merged_topics(state)
         .into_iter()
-        .map(|t| (t.name.clone(), t))
-        .collect();
-
-    for topic in type_map.keys() {
-        by_name.entry(topic.clone()).or_insert_with(|| TopicRate {
-            name: topic.clone(),
-            total_msgs: 0,
-            total_bytes: 0,
-            last_seen_unix_ms: 0,
-            msg_per_sec: 0.0,
-            bytes_per_sec: 0.0,
-        });
-    }
-    for topic in counts.keys() {
-        by_name.entry(topic.clone()).or_insert_with(|| TopicRate {
-            name: topic.clone(),
-            total_msgs: 0,
-            total_bytes: 0,
-            last_seen_unix_ms: 0,
-            msg_per_sec: 0.0,
-            bytes_per_sec: 0.0,
-        });
-    }
-
-    let mut names: Vec<_> = by_name.keys().cloned().collect();
-    names.sort();
-
-    names
-        .into_iter()
-        .filter_map(|name| {
-            let t = by_name.remove(&name)?;
-            let rate = quantize_hz(t.msg_per_sec);
-            let (publishers, subscribers) = counts.get(&name).copied().unwrap_or((0, 0));
-            Some(TopicResponse {
-                name: t.name,
-                type_name: type_map.get(&name).cloned(),
-                msg_per_sec: rate,
-                bytes_per_sec: t.bytes_per_sec.round() as u64,
-                last_seen: t.last_seen_unix_ms,
-                total_msgs: t.total_msgs,
-                sparkline: vec![rate; 20],
-                subscribers,
-                publishers,
-                conflict_types: conflict_map.get(&name).cloned().unwrap_or_default(),
-            })
+        .map(|t| TopicResponse {
+            name: t.name,
+            type_name: t.type_name,
+            msg_per_sec: t.msg_per_sec,
+            bytes_per_sec: t.bytes_per_sec,
+            last_seen: t.last_seen,
+            age_ms: t.age_ms,
+            idle: t.idle,
+            total_msgs: t.total_msgs,
+            subscribers: t.subscribers,
+            publishers: t.publishers,
+            conflict_types: t.conflict_types,
         })
         .collect()
 }
@@ -293,7 +254,7 @@ pub async fn services(Extension(state): Extension<Arc<ConsoleState>>) -> impl In
             calls: s.calls,
             calls_per_sec: quantize_hz(s.calls_per_sec),
             errors: s.errors,
-            timeouts: 0,
+            timeouts: s.timeouts,
             avg_latency_ms: s.avg_latency_ms,
             last_call_at: s.last_seen_unix_ms,
             workers: s.workers,
@@ -523,4 +484,164 @@ pub async fn tank_session() -> impl IntoResponse {
         StatusCode::FORBIDDEN,
         Json(serde_json::json!({"error": "tank demo not included in this build"})),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use prost::Message;
+
+    use super::super::bus_publish::{encode_services, encode_status, encode_topics};
+    use super::super::state::{BrokerEndpoints, ConsoleState};
+    use super::super::topology_registry::EndpointKind;
+    use super::merge_topics;
+    use crate::broker::action_bus::ActionMetrics;
+    use crate::broker::message_bus::MessageMetrics;
+    use crate::broker::service_bus::ServiceMetrics;
+    use crate::discovery::DiscoverResponse;
+    use crate::robot_bus_interfaces::msg::v1::{BrokerStatus, ServiceStatsList, TopicStatsList};
+
+    fn test_state() -> Arc<ConsoleState> {
+        let discover: DiscoverResponse = serde_json::from_value(serde_json::json!({
+            "brokerId": "test",
+            "messageXsubPort": 1,
+            "messageXpubPort": 2,
+            "serviceFrontendPort": 3,
+            "serviceBackendPort": 4,
+            "actionFrontendPort": 5,
+            "actionBackendPort": 6
+        }))
+        .expect("discover");
+        ConsoleState::new(
+            BrokerEndpoints {
+                msg_xsub: "tcp://127.0.0.1:1".into(),
+                msg_xpub: "tcp://127.0.0.1:2".into(),
+                svc_fe: "tcp://127.0.0.1:3".into(),
+                svc_be: "tcp://127.0.0.1:4".into(),
+                act_fe: "tcp://127.0.0.1:5".into(),
+                act_be: "tcp://127.0.0.1:6".into(),
+                ws: "127.0.0.1:7".into(),
+                web: "127.0.0.1:7".into(),
+                discover,
+            },
+            MessageMetrics::new(),
+            ServiceMetrics::new(),
+            ActionMetrics::new(),
+            #[cfg(feature = "demo-tank")]
+            crate::tank::TankManager::new(crate::tank::TankEndpoints {
+                message_xsub: "tcp://127.0.0.1:1".into(),
+                message_xpub: "tcp://127.0.0.1:2".into(),
+                service_frontend: "tcp://127.0.0.1:3".into(),
+                service_backend: "tcp://127.0.0.1:4".into(),
+                action_backend: "tcp://127.0.0.1:6".into(),
+            }),
+            false,
+            true,
+        )
+    }
+
+    #[test]
+    fn rest_and_bus_topic_rows_share_conflicts() {
+        let state = test_state();
+        state.topic_types.register("/conflict", "pkg.A");
+        state.topic_types.register("/conflict", "pkg.C");
+        state.topic_types.register("/conflict", "pkg.B");
+        state
+            .topology
+            .register("pub-1", "talker", EndpointKind::Publisher, "/conflict");
+        state
+            .topology
+            .register("sub-1", "listener", EndpointKind::Subscriber, "/topo-only");
+        state.metrics.record("/traffic-only", 8);
+
+        let rest = merge_topics(&state);
+        let bus = TopicStatsList::decode(encode_topics(&state).as_slice()).expect("decode topics");
+
+        assert_eq!(
+            rest.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
+            bus.topics
+                .iter()
+                .map(|t| t.name.as_str())
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            rest.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
+            vec!["/conflict", "/topo-only", "/traffic-only"]
+        );
+
+        let rest_conflict = rest.iter().find(|t| t.name == "/conflict").expect("rest");
+        let bus_conflict = bus
+            .topics
+            .iter()
+            .find(|t| t.name == "/conflict")
+            .expect("bus");
+        assert_eq!(rest_conflict.type_name.as_deref(), Some("pkg.A"));
+        assert_eq!(
+            rest_conflict.conflict_types,
+            vec!["pkg.B".to_string(), "pkg.C".to_string()]
+        );
+        assert_eq!(bus_conflict.type_name.as_deref(), Some("pkg.A"));
+        assert_eq!(bus_conflict.conflict_types, rest_conflict.conflict_types);
+        assert_eq!(rest_conflict.publishers, 1);
+        assert_eq!(bus_conflict.publishers, 1);
+        assert_eq!(rest_conflict.subscribers, 0);
+        assert_eq!(bus_conflict.subscribers, 0);
+
+        let rest_topo = rest.iter().find(|t| t.name == "/topo-only").expect("topo");
+        let bus_topo = bus
+            .topics
+            .iter()
+            .find(|t| t.name == "/topo-only")
+            .expect("topo");
+        assert!(rest_topo.conflict_types.is_empty());
+        assert!(bus_topo.conflict_types.is_empty());
+        assert_eq!(rest_topo.subscribers, 1);
+        assert_eq!(bus_topo.subscribers, 1);
+        assert!(rest_topo.idle);
+        assert_eq!(rest_topo.age_ms, 0);
+        assert!(bus_topo.idle);
+        assert_eq!(bus_topo.age_ms, 0);
+
+        let rest_traffic = rest
+            .iter()
+            .find(|t| t.name == "/traffic-only")
+            .expect("traffic");
+        let bus_traffic = bus
+            .topics
+            .iter()
+            .find(|t| t.name == "/traffic-only")
+            .expect("traffic");
+        assert_eq!(rest_traffic.total_msgs, 1);
+        assert!(!rest_traffic.idle);
+        assert!(rest_traffic.age_ms < 8_000);
+        assert!(!bus_traffic.idle);
+        assert!(bus_traffic.age_ms < 8_000);
+        assert_eq!(rest_conflict.idle, bus_conflict.idle);
+        assert_eq!(rest_conflict.age_ms, bus_conflict.age_ms);
+    }
+
+    #[test]
+    fn status_and_services_publish_live_error_counts() {
+        let state = test_state();
+        state.service_metrics.record_error("svc.a");
+        state.service_metrics.record_pending_timeout("svc.a");
+        state.action_metrics.record_error("act.b", None);
+
+        let status = BrokerStatus::decode(encode_status(&state).as_slice()).expect("status");
+        assert_eq!(status.total_errors, 2);
+
+        let services =
+            ServiceStatsList::decode(encode_services(&state).as_slice()).expect("services");
+        let svc = services
+            .services
+            .iter()
+            .find(|s| s.name == "svc.a")
+            .expect("svc.a");
+        assert_eq!(svc.errors, 1);
+        assert_eq!(svc.timeouts, 1);
+
+        let fresh = BrokerStatus::decode(encode_status(&test_state()).as_slice()).expect("fresh");
+        assert_eq!(fresh.total_errors, 0);
+    }
 }

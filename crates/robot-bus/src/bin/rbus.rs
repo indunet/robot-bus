@@ -123,6 +123,10 @@ struct TopicRow {
     #[serde(default)]
     last_seen: u64,
     #[serde(default)]
+    age_ms: u64,
+    #[serde(default)]
+    idle: bool,
+    #[serde(default)]
     total_msgs: u64,
     #[serde(default)]
     subscribers: u64,
@@ -217,6 +221,8 @@ fn run() -> Result<()> {
                 println!("Bytes/s: {}", t.bytes_per_sec);
                 println!("Total msgs: {}", t.total_msgs);
                 println!("Last seen: {}", t.last_seen);
+                println!("Age ms: {}", t.age_ms);
+                println!("Idle: {}", t.idle);
             })
         }
         Commands::Service {

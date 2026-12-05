@@ -67,10 +67,13 @@ function mapTopics(msg: TopicStatsList): TopicInfo[] {
       msgPerSec: rate,
       bytesPerSec: u64(t.bytesPerSec),
       lastSeen: u64(t.lastSeen),
+      ageMs: u64(t.ageMs),
+      idle: !!t.idle,
       totalMsgs: u64(t.totalMsgs),
-      sparkline: (t.sparkline?.length ? t.sparkline : Array(20).fill(rate)).map((v) => f64(v)),
+      sparkline: [],
       subscribers: u64(t.subscribers),
       publishers: u64(t.publishers),
+      conflictTypes: t.conflictTypes?.length ? [...t.conflictTypes] : undefined,
     }
   })
 }
