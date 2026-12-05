@@ -113,6 +113,9 @@ export interface BridgeRouteInfo {
   enabled: boolean
   rx: number
   tx: number
+  rxPerSec: number
+  txPerSec: number
+  conflict: boolean
   convertFail: number
   decodeFail: number
   publishFail: number

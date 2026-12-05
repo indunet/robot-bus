@@ -222,14 +222,6 @@ struct Ros2Bridge::Impl {
     return eager_bus_topics.count(route.bus_name) != 0;
   }
 
-  bool grace_elapsed() const {
-    if (!first_spin.has_value()) {
-      return false;
-    }
-    return (std::chrono::steady_clock::now() - *first_spin) >=
-           std::chrono::duration<double>(kIdleGraceSecs);
-  }
-
   void publish_observe() {
     const auto now = std::chrono::steady_clock::now();
     if (last_snapshot.has_value() &&
@@ -240,7 +232,6 @@ struct Ros2Bridge::Impl {
     if (!bridges_pub) {
       return;
     }
-    const bool grace = grace_elapsed();
     robot_bus_interfaces::msg::v1::BridgeSnapshot snap;
     snap.set_bridge_id(bridge_id);
     snap.set_bridge_name(bridge_name);
@@ -258,13 +249,14 @@ struct Ros2Bridge::Impl {
       proto->set_lazy(route.lazy);
       proto->set_enabled(enabled);
       if (health) {
+        health->set_enabled(enabled);
         proto->set_rx(health->rx.load(std::memory_order_relaxed));
         proto->set_tx(health->tx.load(std::memory_order_relaxed));
         proto->set_convert_fail(health->convert_fail.load(std::memory_order_relaxed));
         proto->set_decode_fail(health->decode_fail.load(std::memory_order_relaxed));
         proto->set_publish_fail(health->publish_fail.load(std::memory_order_relaxed));
         proto->set_last_rx_ms(health->last_rx_ms.load(std::memory_order_relaxed));
-        proto->set_idle(route.watch_idle && health->is_idle(enabled, grace));
+        proto->set_idle(route.watch_idle && health->is_idle(enabled));
         const auto rpc = health->rpc_snapshot();
         proto->set_calls(rpc.calls); proto->set_failures(rpc.failures);
         proto->set_timeouts(rpc.timeouts); proto->set_cancelled(rpc.cancelled);
@@ -282,12 +274,14 @@ struct Ros2Bridge::Impl {
         continue;
       }
       const bool enabled = route_enabled(route);
-      if (!route.health->take_idle_event(enabled, grace)) {
+      route.health->set_enabled(enabled);
+      if (!route.health->take_idle_event(enabled)) {
         continue;
       }
       const std::string msg =
-          "no traffic on " + route.direction + " " + route.ros_name +
-          " for 15s; check source traffic, connection, direction and ROS QoS";
+          "no traffic on " + route.direction + " " + route.ros_name + " for " +
+          idle_duration_label(route.idle_after_ms) +
+          "; check source traffic, connection, direction and ROS QoS";
       RCLCPP_WARN(ros2_bridge_logger(), "ros2_bridge/%s: %s", bridge_name.c_str(), msg.c_str());
       if (!events_pub) {
         continue;
@@ -532,6 +526,7 @@ Ros2Bridge Ros2BridgeBuilder::build() && {
         qos_console_label(svc.bus_qos),
         false,
         false,
+        0,
         svc.health});
   }
   for (auto act : state->actions) {
@@ -548,6 +543,7 @@ Ros2Bridge Ros2BridgeBuilder::build() && {
         qos_console_label(act.bus_qos),
         false,
         false,
+        0,
         act.health});
   }
 

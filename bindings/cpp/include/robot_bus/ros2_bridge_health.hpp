@@ -27,6 +27,12 @@ struct RouteHealth {
   std::atomic<uint64_t> decode_fail{0};
   std::atomic<uint64_t> publish_fail{0};
   std::atomic<uint64_t> last_rx_ms{0};
+  std::atomic<uint64_t> last_rx_mono_ms{0};
+  std::atomic<uint64_t> enabled_mono_ms{0};
+  /// 0 disables idle watch. Default is [`kIdleGraceSecs`].
+  std::atomic<uint64_t> idle_after_ms{15000};
+  /// Test clock. 0 uses the monotonic clock.
+  std::atomic<uint64_t> now_override_ms{0};
   std::atomic<uint64_t> last_warn_ms{0};
   std::atomic<bool> idle_latched{false};
   bool latched = false;
@@ -39,9 +45,39 @@ struct RouteHealth {
                                      .count());
   }
 
+  RouteHealth() {
+    idle_after_ms.store(static_cast<uint64_t>(kIdleGraceSecs * 1000.0), std::memory_order_relaxed);
+  }
+
+  uint64_t mono_now() const {
+    const auto over = now_override_ms.load(std::memory_order_relaxed);
+    if (over != 0) {
+      return over;
+    }
+    static const auto epoch = std::chrono::steady_clock::now();
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                             std::chrono::steady_clock::now() - epoch)
+                             .count();
+    return static_cast<uint64_t>(elapsed < 1 ? 1 : elapsed);
+  }
+
+  void set_idle_after_ms(uint64_t ms) { idle_after_ms.store(ms, std::memory_order_relaxed); }
+
+  void set_enabled(bool enabled) {
+    if (!enabled) {
+      enabled_mono_ms.store(0, std::memory_order_relaxed);
+      idle_latched.store(false, std::memory_order_relaxed);
+      return;
+    }
+    const auto now = mono_now();
+    uint64_t expected = 0;
+    enabled_mono_ms.compare_exchange_strong(expected, now, std::memory_order_relaxed);
+  }
+
   void record_rx() {
     rx.fetch_add(1, std::memory_order_relaxed);
     last_rx_ms.store(unix_ms(), std::memory_order_relaxed);
+    last_rx_mono_ms.store(mono_now(), std::memory_order_relaxed);
     idle_latched.store(false, std::memory_order_relaxed);
   }
   void record_tx() { tx.fetch_add(1, std::memory_order_relaxed); }
@@ -85,20 +121,41 @@ struct RouteHealth {
     return rpc;
   }
 
-  bool is_idle(bool enabled, bool grace_elapsed) const {
-    const auto last = last_rx_ms.load(std::memory_order_relaxed);
-    const auto now = unix_ms();
-    return enabled && grace_elapsed && (last == 0 || (!latched && now >= last && now - last >= 15000));
+  bool is_idle(bool enabled) const {
+    if (!enabled) {
+      return false;
+    }
+    const auto threshold = idle_after_ms.load(std::memory_order_relaxed);
+    if (threshold == 0) {
+      return false;
+    }
+    const auto enabled_at = enabled_mono_ms.load(std::memory_order_relaxed);
+    if (enabled_at == 0) {
+      return false;
+    }
+    const auto now = mono_now();
+    if (now < enabled_at || now - enabled_at < threshold) {
+      return false;
+    }
+    const auto last = last_rx_mono_ms.load(std::memory_order_relaxed);
+    return last == 0 || (!latched && now >= last && now - last >= threshold);
   }
 
-  bool take_idle_event(bool enabled, bool grace_elapsed) {
-    if (!is_idle(enabled, grace_elapsed)) {
+  bool take_idle_event(bool enabled) {
+    if (!is_idle(enabled)) {
       idle_latched.store(false, std::memory_order_relaxed);
       return false;
     }
     return !idle_latched.exchange(true, std::memory_order_relaxed);
   }
 };
+
+inline std::string idle_duration_label(uint64_t idle_after_ms) {
+  if (idle_after_ms % 1000 == 0) {
+    return std::to_string(idle_after_ms / 1000) + "s";
+  }
+  return std::to_string(idle_after_ms) + "ms";
+}
 
 class BridgeRpcError : public std::runtime_error {
  public:

@@ -1,10 +1,11 @@
 //! Startup route dump, 1 Hz [`BridgeSnapshot`], and idle ConsoleEvent.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use prost::Message;
 
-use crate::drop_stats::{RouteHealth, unix_ms};
+use crate::drop_stats::{RouteHealth, idle_duration_label, unix_ms};
 use crate::mapper::{BusQos, Direction, RosQos};
 use robot_bus::robot_bus_interfaces::msg::v1::{BridgeRoute, BridgeSnapshot, ConsoleEvent};
 
@@ -21,6 +22,8 @@ pub struct ConsoleRoute {
     pub bus_qos: String,
     pub lazy: bool,
     pub watch_idle: bool,
+    /// Silence threshold. Meaningful when [`Self::watch_idle`] is set.
+    pub idle_after: Duration,
     pub health: Arc<RouteHealth>,
 }
 
@@ -33,12 +36,14 @@ impl ConsoleRoute {
         ros_qos: RosQos,
         bus_qos: BusQos,
         lazy: bool,
+        idle_after: Option<Duration>,
         health: Arc<RouteHealth>,
     ) -> Self {
         health.latched.store(
             ros_qos.durability() == super::mapper::RosDurability::TransientLocal,
             std::sync::atomic::Ordering::Relaxed,
         );
+        health.set_idle_after(idle_after);
         Self {
             kind: "topic",
             direction,
@@ -48,7 +53,8 @@ impl ConsoleRoute {
             ros_qos: ros_qos.console_label(),
             bus_qos: bus_qos.console_label(),
             lazy,
-            watch_idle: true,
+            watch_idle: idle_after.is_some(),
+            idle_after: idle_after.unwrap_or(IDLE_GRACE),
             health,
         }
     }
@@ -63,6 +69,7 @@ impl ConsoleRoute {
         bus_qos: BusQos,
         health: Arc<RouteHealth>,
     ) -> Self {
+        health.set_idle_after(None);
         Self {
             kind,
             direction,
@@ -73,6 +80,7 @@ impl ConsoleRoute {
             bus_qos: bus_qos.console_label(),
             lazy: false,
             watch_idle: false,
+            idle_after: IDLE_GRACE,
             health,
         }
     }
@@ -104,8 +112,9 @@ impl ConsoleRoute {
         )
     }
 
-    pub fn to_proto(&self, enabled: bool, grace_elapsed: bool) -> BridgeRoute {
-        let idle = self.watch_idle && self.health.is_idle(enabled, grace_elapsed);
+    pub fn to_proto(&self, enabled: bool) -> BridgeRoute {
+        self.health.set_enabled(enabled);
+        let idle = self.watch_idle && self.health.is_idle(enabled);
         let rpc = self.health.rpc_snapshot();
         BridgeRoute {
             kind: self.kind.to_string(),
@@ -136,10 +145,10 @@ impl ConsoleRoute {
 
     pub fn idle_message(&self) -> String {
         format!(
-            "no traffic on {} {} for {}s; check source traffic, connection, direction and ROS QoS",
+            "no traffic on {} {} for {}; check source traffic, connection, direction and ROS QoS",
             self.direction.console_label(),
             self.ros_name,
-            IDLE_GRACE.as_secs(),
+            idle_duration_label(self.idle_after),
         )
     }
 }
@@ -158,14 +167,13 @@ pub fn encode_snapshot(
     bridge_name: &str,
     routes: &[ConsoleRoute],
     enabled: impl Fn(&ConsoleRoute) -> bool,
-    grace_elapsed: bool,
 ) -> Vec<u8> {
     BridgeSnapshot {
         bridge_id: bridge_id.to_string(),
         bridge_name: bridge_name.to_string(),
         routes: routes
             .iter()
-            .map(|r| r.to_proto(enabled(r), grace_elapsed))
+            .map(|r| r.to_proto(enabled(r)))
             .collect(),
     }
     .encode_to_vec()
@@ -199,16 +207,22 @@ mod tests {
             RosQos::keep_last(10).best_effort(),
             BusQos::stream(),
             true,
-            health,
+            Some(IDLE_GRACE),
+            health.clone(),
         );
         let line = row.log_line();
         assert!(line.contains("topic"));
         assert!(line.contains("ros→bus"));
         assert!(line.contains("/cam"));
         assert!(line.contains("lazy"));
-        let proto = row.to_proto(true, true);
+        health.set_mono_for_test(1_000);
+        let quiet = row.to_proto(true);
+        assert!(!quiet.idle);
+        health.set_mono_for_test(1_000 + IDLE_GRACE.as_millis() as u64);
+        let proto = row.to_proto(true);
         assert!(proto.idle);
         assert!(proto.lazy);
         assert_eq!(proto.kind, "topic");
+        assert!(row.idle_message().contains("15s"));
     }
 }

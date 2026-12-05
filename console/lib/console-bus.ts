@@ -22,6 +22,16 @@ import {
   type TopicInfo,
   type TopologyInfo,
 } from '@/lib/mock-data'
+import {
+  BRIDGE_TTL_MS,
+  conflictRouteKeys,
+  findBridgeConflicts,
+  nextRouteRate,
+  routeSampleKey,
+  takeConflictEvents,
+  type CountedRoute,
+  type RateSample,
+} from '@/lib/bridge-metrics'
 
 export type ConsoleBusHandlers = {
   onStatus: (status: BrokerInfo) => void
@@ -151,6 +161,9 @@ function mapBridge(msg: BridgeSnapshot): BridgeInfo {
         enabled: !!r.enabled,
         rx: u64(r.rx),
         tx: u64(r.tx),
+        rxPerSec: 0,
+        txPerSec: 0,
+        conflict: false,
         convertFail: u64(r.convertFail),
         decodeFail: u64(r.decodeFail),
         publishFail: u64(r.publishFail),
@@ -167,8 +180,6 @@ function mapBridge(msg: BridgeSnapshot): BridgeInfo {
     ),
   }
 }
-
-const BRIDGE_TTL_MS = 3000
 
 const DEFAULT_BROKER_PORT = '15560'
 /** Next.js `pnpm dev` ports — browser WS RPC should hit the broker directly. */
@@ -229,12 +240,45 @@ export function startConsoleBus(handlers: ConsoleBusHandlers): () => void {
   }, ConsoleEvent)
 
   const bridges = new Map<string, { info: BridgeInfo; seenAt: number }>()
+  const rateSamples = new Map<string, RateSample>()
+  const activeConflicts = new Set<string>()
   const emitBridges = () => {
     const now = Date.now()
     for (const [id, row] of bridges) {
       if (now - row.seenAt > BRIDGE_TTL_MS) bridges.delete(id)
     }
-    handlers.onBridges([...bridges.values()].map((row) => row.info))
+    const samples = new Map<string, RateSample>()
+    const listed = [...bridges.values()].map((row) => {
+      const routes = row.info.routes.map((route) => {
+        if (route.kind !== 'topic') return route
+        const key = routeSampleKey({ bridgeId: row.info.bridgeId, ...route })
+        const rate = nextRouteRate(rateSamples.get(key), route.rx, route.tx, now)
+        samples.set(key, rate.sample)
+        return { ...route, rxPerSec: rate.rxPerSec, txPerSec: rate.txPerSec }
+      })
+      return { ...row.info, routes }
+    })
+    rateSamples.clear()
+    for (const [key, sample] of samples) rateSamples.set(key, sample)
+    const counted: CountedRoute[][] = listed.map((bridge) =>
+      bridge.routes.map((route) => ({ ...route, bridgeId: bridge.bridgeId, bridgeName: bridge.bridgeName })),
+    )
+    const conflicts = findBridgeConflicts(
+      listed.map((bridge, index) => ({ ...bridge, routes: counted[index] })),
+    )
+    for (const event of takeConflictEvents(activeConflicts, conflicts, now)) {
+      handlers.onEvent(event)
+    }
+    const conflicted = conflictRouteKeys(conflicts)
+    handlers.onBridges(
+      listed.map((bridge) => ({
+        ...bridge,
+        routes: bridge.routes.map((route) => ({
+          ...route,
+          conflict: conflicted.has(routeSampleKey({ bridgeId: bridge.bridgeId, ...route })),
+        })),
+      })),
+    )
   }
   node.createSubscription(consoleTopics.BRIDGES, (msg) => {
     const info = mapBridge(msg)

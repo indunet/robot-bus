@@ -377,24 +377,32 @@ class RpcWaitTests(unittest.TestCase):
     def test_stream_stall_recovery_and_second_stall(self):
         from robot_bus.ros2_bridge.builder.drop_stats import RouteHealth
         health = RouteHealth()
-        with patch("robot_bus.ros2_bridge.builder.drop_stats.unix_ms", return_value=1000):
-            health.record_rx()
-        with patch("robot_bus.ros2_bridge.builder.drop_stats.unix_ms", return_value=16000):
-            self.assertTrue(health.take_idle_event(True, True))
-            self.assertFalse(health.take_idle_event(True, True))
-            health.record_rx()
-            self.assertFalse(health.is_idle(True, True))
-        with patch("robot_bus.ros2_bridge.builder.drop_stats.unix_ms", return_value=31000):
-            self.assertTrue(health.take_idle_event(True, True))
-            self.assertFalse(health.is_idle(False, True))
+        grace = health.idle_after_ms
+        health._now_override_ms = 1_000
+        health.set_enabled(True)
+        health.record_rx()
+        health._now_override_ms = 1_000 + grace
+        self.assertTrue(health.take_idle_event(True))
+        self.assertFalse(health.take_idle_event(True))
+        health.record_rx()
+        self.assertFalse(health.is_idle(True))
+        health._now_override_ms = 1_000 + grace + grace
+        self.assertTrue(health.take_idle_event(True))
+        self.assertFalse(health.is_idle(False))
 
     def test_latched_topic_is_quiet_after_first_sample(self):
         from robot_bus.ros2_bridge.builder.drop_stats import RouteHealth
         health = RouteHealth()
+        grace = health.idle_after_ms
         health.watch_stale = False
-        self.assertTrue(health.is_idle(True, True))
+        health._now_override_ms = 20_000
+        health.set_enabled(True)
+        health._now_override_ms = 20_000 + grace
+        self.assertTrue(health.is_idle(True))
+        health.record_rx()
         health.last_rx_ms = 1
-        self.assertFalse(health.is_idle(True, True))
+        health._now_override_ms = 20_000 + grace + grace
+        self.assertFalse(health.is_idle(True))
 
 
 if __name__ == "__main__":

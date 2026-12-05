@@ -20,7 +20,18 @@ WARN_INTERVAL_S = 1.0
 
 
 def unix_ms() -> int:
+    """Wall clock for snapshot display. Idle detection uses monotonic time."""
     return int(time.time() * 1000)
+
+
+def mono_ms() -> int:
+    return max(1, int(time.monotonic() * 1000))
+
+
+def idle_duration_label(idle_after_ms: int) -> str:
+    if idle_after_ms % 1000 == 0:
+        return f"{idle_after_ms // 1000}s"
+    return f"{idle_after_ms}ms"
 
 
 def sum_drops(routes: Any) -> dict[str, int]:
@@ -41,6 +52,10 @@ class RouteHealth:
         "decode_fail",
         "publish_fail",
         "last_rx_ms",
+        "last_rx_mono_ms",
+        "enabled_mono_ms",
+        "idle_after_ms",
+        "_now_override_ms",
         "last_warn_s",
         "idle_latched", "watch_stale", "calls", "failures", "timeouts",
         "cancelled", "rejected", "last_error", "last_status", "_lock",
@@ -53,6 +68,10 @@ class RouteHealth:
         self.decode_fail = 0
         self.publish_fail = 0
         self.last_rx_ms = 0
+        self.last_rx_mono_ms = 0
+        self.enabled_mono_ms = 0
+        self.idle_after_ms = int(IDLE_GRACE_S * 1000)
+        self._now_override_ms = 0
         self.last_warn_s = 0.0
         self.idle_latched = False
         self.watch_stale = True
@@ -60,9 +79,31 @@ class RouteHealth:
         self.last_error = self.last_status = ""
         self._lock = threading.Lock()
 
+    def _mono_now(self) -> int:
+        if self._now_override_ms:
+            return self._now_override_ms
+        return mono_ms()
+
+    def set_idle_after_ms(self, idle_after_ms: Optional[int]) -> None:
+        """``None`` turns idle watch off. A positive value is grace and stall threshold."""
+        if idle_after_ms is None:
+            self.idle_after_ms = 0
+            return
+        self.idle_after_ms = max(1, int(idle_after_ms))
+
+    def set_enabled(self, enabled: bool) -> None:
+        """Rising edge records the monotonic enable time. Falling edge starts the next grace over."""
+        if not enabled:
+            self.enabled_mono_ms = 0
+            self.idle_latched = False
+            return
+        if self.enabled_mono_ms == 0:
+            self.enabled_mono_ms = self._mono_now()
+
     def record_rx(self) -> None:
         self.rx += 1
         self.last_rx_ms = unix_ms()
+        self.last_rx_mono_ms = self._mono_now()
         self.idle_latched = False
 
     def record_tx(self) -> None:
@@ -84,13 +125,17 @@ class RouteHealth:
         self.last_warn_s = now
         return True
 
-    def is_idle(self, enabled: bool, grace_elapsed: bool) -> bool:
-        return bool(enabled and grace_elapsed and (self.last_rx_ms == 0 or (
-            self.watch_stale and unix_ms() - self.last_rx_ms >= IDLE_GRACE_S * 1000
-        )))
+    def is_idle(self, enabled: bool) -> bool:
+        if not enabled or self.idle_after_ms <= 0 or self.enabled_mono_ms == 0:
+            return False
+        now = self._mono_now()
+        if now - self.enabled_mono_ms < self.idle_after_ms:
+            return False
+        last = self.last_rx_mono_ms
+        return last == 0 or (self.watch_stale and now - last >= self.idle_after_ms)
 
-    def take_idle_event(self, enabled: bool, grace_elapsed: bool) -> bool:
-        if not self.is_idle(enabled, grace_elapsed):
+    def take_idle_event(self, enabled: bool) -> bool:
+        if not self.is_idle(enabled):
             self.idle_latched = False
             return False
         if self.idle_latched:

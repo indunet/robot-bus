@@ -3,6 +3,7 @@
 #include <robot_bus/ros2_bridge.hpp>
 
 #include <chrono>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -35,6 +36,7 @@ struct ConsoleRoute {
   std::string bus_qos;
   bool lazy = false;
   bool watch_idle = false;
+  uint64_t idle_after_ms = 0;
   std::shared_ptr<RouteHealth> health;
 };
 

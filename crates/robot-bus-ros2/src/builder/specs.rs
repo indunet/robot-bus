@@ -16,6 +16,8 @@ pub(crate) struct RouteSpec {
     pub(crate) type_name: String,
     pub(crate) direction: Direction,
     pub(crate) lazy: bool,
+    /// `None` disables idle watch. `Some` is the post-enable grace and the stall threshold.
+    pub(crate) idle_after: Option<Duration>,
     pub(crate) ros_qos: RosQos,
     pub(crate) bus_qos: BusQos,
 }

@@ -267,15 +267,19 @@ int test_drop_stats_snapshot() {
 #endif
 #ifdef ROBOT_BUS_HAS_ROS2
   robot_bus::RouteHealth health;
-  if (health.take_idle_event(true, false)) {
+  const uint64_t grace = health.idle_after_ms.load();
+  health.now_override_ms = 2000;
+  health.set_enabled(true);
+  if (health.take_idle_event(true)) {
     std::fprintf(stderr, "idle should wait for grace\n");
     return 1;
   }
-  if (!health.take_idle_event(true, true)) {
+  health.now_override_ms = 2000 + grace;
+  if (!health.take_idle_event(true)) {
     std::fprintf(stderr, "idle should fire once after grace\n");
     return 1;
   }
-  if (health.take_idle_event(true, true)) {
+  if (health.take_idle_event(true)) {
     std::fprintf(stderr, "idle should latch\n");
     return 1;
   }

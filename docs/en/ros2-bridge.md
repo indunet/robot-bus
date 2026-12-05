@@ -144,6 +144,10 @@ The broker publishes an immediate [`TopicDemand`](../../proto/robot_bus_interfac
 
 C++ custom mappers that only override `attach` (entities stuffed into `keep_alive`) cannot tear the ROS subscription down; `.lazy().add()` throws. Use `TypedTopicMapper`.
 
+### Idle watch
+
+Each topic route warns once after 15 seconds of silence, starting when **that route becomes enabled** (a lazy route that turns on again starts over). The check uses a monotonic clock, so an NTP step does not trip it. `.idle_after(...)` changes the threshold, which is both the post-enable grace and the stall limit. `.no_idle_watch()` turns the watch off. Use that, or a longer `.idle_after`, for occasional command topics such as `cmd_vel` and for bus→ros routes that have no publisher. Services and actions are not watched. A transient-local topic stops stall warnings after its first sample. The console emits another WARN when two bridges drive the same bus or ROS topic in opposite directions, or when two bridges both publish to the same bus topic.
+
 ### RosQos and BusQos
 
 ROS and bus endpoints do not share a QoS type: DDS-style reliability / durability exist only on the ROS side, the bus only has a queue depth. Pass one value per endpoint (depth may differ). `.add()` never fails; every route is validated together in `build()`.
@@ -605,7 +609,7 @@ with bridge:
         bridge.spin_once(0.01)
 ```
 
-Topic convert / decode / publish failures are dropped (the bridge stays up). Each bridge keeps atomic counters; `drop_stats()` returns the **sum** across routes (`convert_fail` / `decode_fail` / `publish_fail`). Failure logs are rate-limited per route (first plus at most one per second). `build()` prints the route table. Per-topic route counters are published at 1 Hz on `/robot_bus/bridges` (console **BRIDGE** tab). After 15s without topic traffic the bridge warns once per quiet episode on `/robot_bus/events`; receiving traffic rearms the warning. Transient-local topics are exempt after their first sample. See the diagnostics section for counters and interpretation.
+Topic convert / decode / publish failures are dropped (the bridge stays up). `rx` increments before convert and decode, so a failed sample still counts as `rx`. `tx` counts samples whose `publish` call returned success. `drop_stats()` returns the **sum** across routes (`convert_fail` / `decode_fail` / `publish_fail`). A ZMQ `PUB` socket on ros→bus drops silently when a subscriber high-water mark is full, and `publish` still returns success, so those drops are absent from `publish_fail` and already included in `tx`. The broker forwards opaque frames and does not count that drop either. Failure logs are rate-limited per route (first plus at most one per second). `build()` prints the route table. Per-route cumulative counters are published at 1 Hz on `/robot_bus/bridges` (console **BRIDGE** tab). The console derives rx/tx msg/s from successive snapshots. Idle warnings are described under [Idle watch](#idle-watch): they start when that route is enabled, use that route's threshold, and use a monotonic clock. One warning per quiet episode; receiving traffic rearms it. A lazy route that is not enabled stays quiet.
 
 ```python
 bridge.drop_stats()  # {"convert_fail": 0, "decode_fail": 0, "publish_fail": 0}

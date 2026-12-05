@@ -116,6 +116,7 @@ impl Ros2BridgeBuilder {
         type_name: String,
         direction: Direction,
         lazy: bool,
+        idle_after: Option<Duration>,
         ros_qos: RosQos,
         bus_qos: BusQos,
     ) -> Self {
@@ -126,6 +127,7 @@ impl Ros2BridgeBuilder {
             type_name,
             direction,
             lazy,
+            idle_after,
             ros_qos,
             bus_qos,
         });
@@ -260,6 +262,7 @@ impl Ros2BridgeBuilder {
                 route.ros_qos,
                 route.bus_qos,
                 route.lazy,
+                route.idle_after,
                 health,
             ));
         }

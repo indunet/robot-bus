@@ -173,6 +173,10 @@ Rust / C++ 同样是无参 `.lazy()`。`from_bus → to_ros`、服务、action �
 
 broker 在 subscriber register/unregister 时立刻往 `/robot_bus/topic_demand` 发 [`TopicDemand`](../../proto/robot_bus_interfaces/msg/v1/console_status.proto)，并以 1 Hz 往 `/robot_bus/topic_demand_snapshot` 发 [`TopicDemandSnapshot`](../../proto/robot_bus_interfaces/msg/v1/console_status.proto)，里面只有话题名和订阅数。两条消息都带拓扑 revision。桥丢掉比已应用版本更旧的消息；快照整表替换，快照里没有的话题回到 0。订阅数大于 0 时立刻建立 ROS subscription，连续 5 秒为 0 才拆掉。控制台曾经在线、但 5 秒没有需求信号（broker 重启或控制台循环退出）时，lazy 路由退回 eager，直到信号恢复。后启动的桥从快照得知已经存在的订阅者。
 
+### 空闲监测
+
+每条话题路由默认在启用后静默 15 秒发一次 WARN。时间从**这条路由变为启用**起算（lazy 重新打开会重新计），用单调时钟，不受 NTP 或系统时间跳变影响。`.idle_after(...)` 改这个时长（同时是启用后的宽限和断流阈值）。`.no_idle_watch()` 关掉监测。`cmd_vel` 这类偶发指令、以及没有发布者的 bus→ros，应关掉或把阈值放长。服务和 Action 不监测。transient-local 话题收到首帧后不再报断流。控制台会在两座桥把同一 bus 或 ROS 话题做成相反方向，或两座桥同时往同一 bus 话题写数据时再发一条 WARN。
+
 ### 自定义话题 mapper
 
 先写对齐 ROS `.msg` 的 bus protobuf，`protoc` 生成本语言 stubs，再只写字段转换；库负责 `create_subscription` / `create_publisher`。不必把类型放进 robot-bus 仓库。
@@ -614,7 +618,7 @@ with bridge:
         bridge.spin_once(0.01)
 ```
 
-话题转换 / 解码 / 发出失败会丢掉该帧（桥继续转）。每座桥有原子计数，`drop_stats()` 返回整桥合计（`convert_fail` / `decode_fail` / `publish_fail`）。失败日志按路由限流（首次 + 每秒至多一条）。`build()` 会打印路由表。每条话题路由另有独立计数，经 `/robot_bus/bridges` 以 1 Hz 发到 console（侧栏 **BRIDGE**）。话题路由在首次 `spin` 后 15s 仍未收到样本，或收到过样本后连续 15s 无新数据，会往 `/robot_bus/events` 发 WARN。每次静默只提醒一次；恢复收数后重新布防。lazy 未启用时不提醒；transient-local 静态话题收到首帧后不做持续断流告警。低频/事件型话题的静默也可能是正常行为，请结合消息源判断。
+话题转换 / 解码 / 发出失败会丢掉该帧（桥继续转）。`rx` 在转换和解码之前递增，所以失败的样本也算进 `rx`；`tx` 只算 `publish` 返回成功的样本。每座桥有原子计数，`drop_stats()` 返回整桥合计（`convert_fail` / `decode_fail` / `publish_fail`）。ros→bus 的 ZMQ `PUB` 在订阅端高水位满时会静默丢包，`publish` 仍然成功，因此这类丢包不进 `publish_fail`，并且已经算进 `tx`。broker 只转发不拆的帧，也不另计这一次丢弃。失败日志按路由限流（首次 + 每秒至多一条）。`build()` 会打印路由表。每条路由的累计计数以 1 Hz 发到 `/robot_bus/bridges`（控制台 **BRIDGE**）。控制台用相邻两拍算出收/发 msg/s。话题空闲告警见上文「空闲监测」：自该路由启用起、按路由阈值、单调时钟；每次静默只提醒一次，恢复收数后重新布防。lazy 未启用时不提醒。
 
 ```python
 bridge.drop_stats()  # {"convert_fail": 0, "decode_fail": 0, "publish_fail": 0}

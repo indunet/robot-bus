@@ -270,6 +270,11 @@ std::string action_type_name(const ActionRouteSpec &route) {
 
 ConsoleRoute make_topic_console_route(const TopicRouteSpec &route,
                                       std::shared_ptr<RouteHealth> health) {
+  const bool watch = route.watch_idle && route.idle_after_ms > 0;
+  const uint64_t after = watch ? route.idle_after_ms : 0;
+  if (health) {
+    health->set_idle_after_ms(after);
+  }
   return ConsoleRoute{"topic",
                       direction_label(route.direction),
                       route.ros_topic,
@@ -278,7 +283,8 @@ ConsoleRoute make_topic_console_route(const TopicRouteSpec &route,
                       qos_console_label(route.ros_qos),
                       qos_console_label(route.bus_qos),
                       route.lazy,
-                      true,
+                      watch,
+                      after,
                       std::move(health)};
 }
 

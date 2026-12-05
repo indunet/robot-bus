@@ -2,6 +2,8 @@
 
 #include <robot_bus/ros2_bridge_mappers.hpp>
 
+#include <chrono>
+#include <cstdint>
 #include <memory>
 #include <type_traits>
 #include <utility>
@@ -40,6 +42,8 @@ struct TopicRouteSpec {
   TopicBuiltin builtin = TopicBuiltin::StdMsgsString;
   std::shared_ptr<TopicMapper> custom;
   bool lazy = false;
+  bool watch_idle = true;
+  uint64_t idle_after_ms = 15000;
   RosQos ros_qos = RosQos::ros_default();
   BusQos bus_qos = BusQos::stream();
   bool is_custom() const { return static_cast<bool>(custom); }
@@ -171,6 +175,23 @@ class Ros2BridgeRos2ToBusReady {
     return std::move(*this);
   }
 
+  /// Silence threshold. Also the grace after this route becomes enabled.
+  Ros2BridgeRos2ToBusReady &&idle_after(std::chrono::milliseconds after) && {
+    if (after.count() <= 0) {
+      throw Error("ros2 bridge route: idle_after must be positive; use no_idle_watch() to disable");
+    }
+    watch_idle_ = true;
+    idle_after_ms_ = static_cast<uint64_t>(after.count());
+    return std::move(*this);
+  }
+
+  /// Do not warn when this route is quiet.
+  Ros2BridgeRos2ToBusReady &&no_idle_watch() && {
+    watch_idle_ = false;
+    idle_after_ms_ = 0;
+    return std::move(*this);
+  }
+
   Ros2BridgeBuilder add() &&;
 
  private:
@@ -182,6 +203,8 @@ class Ros2BridgeRos2ToBusReady {
   detail::TopicBuiltin builtin_ = detail::TopicBuiltin::StdMsgsString;
   std::shared_ptr<TopicMapper> custom_;
   bool lazy_ = false;
+  bool watch_idle_ = true;
+  uint64_t idle_after_ms_ = 15000;
 };
 
 /// After `from_bus`: only `to_ros`.
@@ -251,6 +274,23 @@ class Ros2BridgeBusToRosReady {
   Ros2BridgeBusToRosReady(Ros2BridgeBusToRosReady &&) noexcept = default;
   Ros2BridgeBusToRosReady &operator=(Ros2BridgeBusToRosReady &&) noexcept = default;
 
+  /// Silence threshold. Also the grace after this route becomes enabled.
+  Ros2BridgeBusToRosReady &&idle_after(std::chrono::milliseconds after) && {
+    if (after.count() <= 0) {
+      throw Error("ros2 bridge route: idle_after must be positive; use no_idle_watch() to disable");
+    }
+    watch_idle_ = true;
+    idle_after_ms_ = static_cast<uint64_t>(after.count());
+    return std::move(*this);
+  }
+
+  /// Do not warn when this route is quiet.
+  Ros2BridgeBusToRosReady &&no_idle_watch() && {
+    watch_idle_ = false;
+    idle_after_ms_ = 0;
+    return std::move(*this);
+  }
+
   Ros2BridgeBuilder add() &&;
 
  private:
@@ -261,6 +301,8 @@ class Ros2BridgeBusToRosReady {
   BusQos bus_qos_;
   detail::TopicBuiltin builtin_ = detail::TopicBuiltin::StdMsgsString;
   std::shared_ptr<TopicMapper> custom_;
+  bool watch_idle_ = true;
+  uint64_t idle_after_ms_ = 15000;
 };
 
 template <typename M, typename>
@@ -686,6 +728,8 @@ inline Ros2BridgeBuilder Ros2BridgeRos2ToBusReady::add() && {
   spec.builtin = builtin_;
   spec.custom = std::move(custom_);
   spec.lazy = lazy_;
+  spec.watch_idle = watch_idle_;
+  spec.idle_after_ms = idle_after_ms_;
   spec.ros_qos = ros_qos_;
   spec.bus_qos = bus_qos_;
   state_->routes.push_back(std::move(spec));
@@ -728,6 +772,8 @@ inline Ros2BridgeBuilder Ros2BridgeBusToRosReady::add() && {
   spec.builtin = builtin_;
   spec.custom = std::move(custom_);
   spec.lazy = false;
+  spec.watch_idle = watch_idle_;
+  spec.idle_after_ms = idle_after_ms_;
   spec.ros_qos = ros_qos_;
   spec.bus_qos = bus_qos_;
   state_->routes.push_back(std::move(spec));

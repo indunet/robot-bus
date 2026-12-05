@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Optional
 
+from .constants import IDLE_GRACE_S
 from .config import (
     Direction,
     Ros2BridgeBuilder,
@@ -84,9 +85,25 @@ class Ros2ToBusReady:
         self._bus_qos = bus_qos
         self._mapper = mapper
         self._lazy = False
+        self._watch_idle = True
+        self._idle_after_s: Optional[float] = IDLE_GRACE_S
 
     def lazy(self) -> "Ros2ToBusReady":
         self._lazy = True
+        return self
+
+    def idle_after(self, after: float) -> "Ros2ToBusReady":
+        """Seconds of silence before an idle warning. Also the grace after this route is enabled."""
+        if after <= 0:
+            raise ValueError("idle_after must be positive; use no_idle_watch() to disable")
+        self._watch_idle = True
+        self._idle_after_s = float(after)
+        return self
+
+    def no_idle_watch(self) -> "Ros2ToBusReady":
+        """Do not warn when this route is quiet."""
+        self._watch_idle = False
+        self._idle_after_s = None
         return self
 
     def add(self) -> Ros2BridgeBuilder:
@@ -97,6 +114,8 @@ class Ros2ToBusReady:
                 "mapper": self._mapper,
                 "direction": Direction.Ros2ToBus,
                 "lazy": self._lazy,
+                "watch_idle": self._watch_idle,
+                "idle_after_s": self._idle_after_s,
                 "ros_qos": self._ros_qos,
                 "bus_qos": self._bus_qos,
             }
@@ -165,6 +184,22 @@ class BusToRos2Ready:
         self._bus_topic = bus_topic
         self._bus_qos = bus_qos
         self._mapper = mapper
+        self._watch_idle = True
+        self._idle_after_s: Optional[float] = IDLE_GRACE_S
+
+    def idle_after(self, after: float) -> "BusToRos2Ready":
+        """Seconds of silence before an idle warning. Also the grace after this route is enabled."""
+        if after <= 0:
+            raise ValueError("idle_after must be positive; use no_idle_watch() to disable")
+        self._watch_idle = True
+        self._idle_after_s = float(after)
+        return self
+
+    def no_idle_watch(self) -> "BusToRos2Ready":
+        """Do not warn when this route is quiet."""
+        self._watch_idle = False
+        self._idle_after_s = None
+        return self
 
     def add(self) -> Ros2BridgeBuilder:
         self._parent._routes.append(
@@ -174,6 +209,8 @@ class BusToRos2Ready:
                 "mapper": self._mapper,
                 "direction": Direction.BusToRos2,
                 "lazy": False,
+                "watch_idle": self._watch_idle,
+                "idle_after_s": self._idle_after_s,
                 "ros_qos": self._ros_qos,
                 "bus_qos": self._bus_qos,
             }

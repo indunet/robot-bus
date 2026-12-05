@@ -1,7 +1,7 @@
 'use client'
 
 import { useMemo, useState } from 'react'
-import { type BridgeInfo, type BridgeRouteInfo, fmtNum } from '@/lib/mock-data'
+import { type BridgeInfo, type BridgeRouteInfo, fmtNum, fmtRate } from '@/lib/mock-data'
 import { PanelHeader } from './BrokerOverview'
 import NameFilter, { nameMatches } from './NameFilter'
 import TruncateTip from './TruncateTip'
@@ -14,7 +14,7 @@ interface Props {
 }
 
 const COLS =
-  'grid-cols-[72px_88px_minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.9fr)_minmax(0,1.1fr)_72px_88px_88px]'
+  'grid-cols-[72px_88px_minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.9fr)_minmax(0,1.1fr)_96px_88px_88px]'
 
 export default function BridgeTable({ bridges, maxBodyHeight }: Props) {
   const { t, labelCase } = useI18n()
@@ -71,7 +71,7 @@ export default function BridgeTable({ bridges, maxBodyHeight }: Props) {
       />
 
       <div className="overflow-x-auto bus-scroll flex-1 min-h-0">
-        <div className="min-w-[1080px] h-full flex flex-col">
+        <div className="min-w-[1104px] h-full flex flex-col">
           <div className={`grid ${COLS} items-center px-3 h-8 border-b border-bus-border bg-bus-bg shrink-0`}>
             {headers.map((h, i) => (
               <span
@@ -114,13 +114,13 @@ function BridgeRow({ bridge, route }: { bridge: string; route: BridgeRouteInfo }
     ? active > 0 ? t('bridgeRunning') : statuses[route.lastStatus] || t('bridgePending')
     : route.idle ? t(route.lastRxMs > 0 ? 'bridgeStalled' : 'bridgeIdle')
       : route.lazy && !route.enabled ? t('bridgeLazy') : '—'
-  const alert = route.idle || errorCount > 0
+  const alert = route.idle || errorCount > 0 || route.conflict
   const rowClass = alert ? 'bg-bus-amber/5' : ''
 
   return (
     <div className={`border-b border-bus-border ${rowClass}`}>
       <div
-        className={`grid ${COLS} items-center px-3 h-9 transition-colors cursor-default hover:bg-[#1f2428]`}
+        className={`grid ${COLS} items-center px-3 h-11 transition-colors cursor-default hover:bg-[#1f2428]`}
       >
         <span className="font-mono text-[12px] text-bus-muted truncate">{route.kind}</span>
         <span className="font-mono text-[12px] text-bus-cyan truncate">{route.direction}</span>
@@ -134,8 +134,16 @@ function BridgeRow({ bridge, route }: { bridge: string; route: BridgeRouteInfo }
           text={`ros=${route.rosQos} bus=${route.busQos}`}
           className="font-mono text-[11px] text-bus-muted"
         />
-        <span title={rpc ? t('bridgeRpcTraffic') : undefined} className="font-mono text-[13px] text-bus-text tabular-nums text-right">
-          {fmtNum(rpc ? route.calls : route.rx)}/{fmtNum(route.tx)}
+        <span
+          title={rpc ? t('bridgeRpcTraffic') : t('bridgeRxTxHint')}
+          className="font-mono text-[13px] text-bus-text tabular-nums text-right leading-tight"
+        >
+          <span className="block">{fmtNum(rpc ? route.calls : route.rx)}/{fmtNum(route.tx)}</span>
+          {!rpc && (
+            <span className="block text-[10px] text-bus-muted">
+              {fmtRate(route.rxPerSec)}/{fmtRate(route.txPerSec)}
+            </span>
+          )}
         </span>
         <span
           className={`font-mono text-[13px] tabular-nums text-right ${errorCount > 0 ? 'text-bus-amber' : 'text-bus-muted'}`}

@@ -30,14 +30,20 @@ from .config import (
     TOPIC_DEMAND_SNAPSHOT,
     BRIDGES,
     EVENTS,
-    IDLE_GRACE_S,
     SNAPSHOT_INTERVAL_S,
     mapper_type_name,
     direction_label,
 )
 from .client_pool import ClientPool
 from .constants import RPC_ERROR_PREFIX
-from .drop_stats import RouteHealth, forward_bus_to_ros, forward_ros_to_bus, sum_drops, unix_ms
+from .drop_stats import (
+    RouteHealth,
+    forward_bus_to_ros,
+    forward_ros_to_bus,
+    idle_duration_label,
+    sum_drops,
+    unix_ms,
+)
 
 
 def _wait_ros_future(
@@ -310,11 +316,6 @@ class Ros2Bridge:
             return True
         return self.has_ros_subscription(row["bus_name"])
 
-    def _grace_elapsed(self) -> bool:
-        if self._first_spin_at is None:
-            return False
-        return time.monotonic() - self._first_spin_at >= IDLE_GRACE_S
-
     def _publish_observe(self) -> None:
         now = time.monotonic()
         if self._last_snapshot_at is not None and now - self._last_snapshot_at < SNAPSHOT_INTERVAL_S:
@@ -329,14 +330,14 @@ class Ros2Bridge:
             )
         except ImportError:
             return
-        grace = self._grace_elapsed()
         snap = BridgeSnapshot()
         snap.bridge_id = self._bridge_id
         snap.bridge_name = self._bridge_name
         for row in self._console_routes:
             enabled = self._route_enabled(row)
             health: RouteHealth = row["health"]
-            idle = bool(row["watch_idle"] and health.is_idle(enabled, grace))
+            health.set_enabled(enabled)
+            idle = bool(row["watch_idle"] and health.is_idle(enabled))
             proto = snap.routes.add()
             proto.kind = row["kind"]
             proto.direction = row["direction"]
@@ -366,11 +367,13 @@ class Ros2Bridge:
                 continue
             health = row["health"]
             enabled = self._route_enabled(row)
-            if not health.take_idle_event(enabled, grace):
+            health.set_enabled(enabled)
+            if not health.take_idle_event(enabled):
                 continue
             msg = (
                 f"no traffic on {row['direction']} {row['ros_name']} for "
-                f"{int(IDLE_GRACE_S)}s; check source traffic, connection, direction and ROS QoS"
+                f"{idle_duration_label(int(health.idle_after_ms))}; "
+                "check source traffic, connection, direction and ROS QoS"
             )
             log.warning("ros2_bridge/%s: %s", self._bridge_name, msg)
             if self._events_pub is None:
@@ -499,6 +502,13 @@ class Ros2Bridge:
         lazy = route["lazy"]
         health = RouteHealth()
         health.watch_stale = not route["ros_qos"].is_transient_local
+        watch_idle = bool(route.get("watch_idle", True))
+        idle_after_s = route.get("idle_after_s")
+        if watch_idle and idle_after_s is not None:
+            health.set_idle_after_ms(int(float(idle_after_s) * 1000))
+        else:
+            watch_idle = False
+            health.set_idle_after_ms(None)
         self._console_routes.append(
             {
                 "kind": "topic",
@@ -509,7 +519,7 @@ class Ros2Bridge:
                 "ros_qos": route["ros_qos"].console_label(),
                 "bus_qos": route["bus_qos"].console_label(),
                 "lazy": lazy,
-                "watch_idle": True,
+                "watch_idle": watch_idle,
                 "health": health,
             }
         )
@@ -573,6 +583,7 @@ class Ros2Bridge:
     def _wire_service(self, route: dict[str, Any]) -> None:
         mapper = route["mapper"]
         health = RouteHealth()
+        health.set_idle_after_ms(None)
         self._console_routes.append(
             {
                 "kind": "service",
@@ -704,6 +715,7 @@ class Ros2Bridge:
     def _wire_action(self, route: dict[str, Any]) -> None:
         mapper = route["mapper"]
         health = RouteHealth()
+        health.set_idle_after_ms(None)
         self._console_routes.append(
             {
                 "kind": "action",

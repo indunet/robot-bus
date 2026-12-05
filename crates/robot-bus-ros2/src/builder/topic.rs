@@ -1,5 +1,7 @@
 use std::sync::Arc;
+use std::time::Duration;
 
+use crate::constants::IDLE_GRACE;
 use crate::mapper::{BusQos, Direction, TopicMapper};
 
 use super::config::Ros2BridgeBuilder;
@@ -31,6 +33,7 @@ pub struct Ros2ToBusReady {
     mapper: Arc<dyn TopicMapper>,
     type_name: String,
     lazy: bool,
+    idle_after: Option<Duration>,
 }
 
 /// After [`Ros2BridgeBuilder::from_bus`]: only [`FromBus::to_ros`].
@@ -58,6 +61,7 @@ pub struct BusToRos2Ready {
     bus_qos: BusQos,
     mapper: Arc<dyn TopicMapper>,
     type_name: String,
+    idle_after: Option<Duration>,
 }
 
 /// After [`Ros2BridgeBuilder::topic`]: only [`Topic::from_ros`] / [`Topic::from_bus`].
@@ -126,6 +130,7 @@ impl FromRosToBus {
             mapper,
             type_name,
             lazy: false,
+            idle_after: Some(IDLE_GRACE),
         }
     }
 }
@@ -137,6 +142,18 @@ impl Ros2ToBusReady {
         self
     }
 
+    /// Silence threshold for this route. Also the grace after the route becomes enabled.
+    pub fn idle_after(mut self, after: Duration) -> Self {
+        self.idle_after = Some(after);
+        self
+    }
+
+    /// Do not warn when this route is quiet. For command topics and bus→ros routes with no publisher.
+    pub fn no_idle_watch(mut self) -> Self {
+        self.idle_after = None;
+        self
+    }
+
     pub fn add(self) -> Ros2BridgeBuilder {
         self.parent.push_route(
             self.ros_topic,
@@ -145,6 +162,7 @@ impl Ros2ToBusReady {
             self.type_name,
             Direction::Ros2ToBus,
             self.lazy,
+            self.idle_after,
             self.ros_qos,
             self.bus_qos,
         )
@@ -176,11 +194,24 @@ impl FromBusToRos {
             bus_qos: self.bus_qos,
             mapper,
             type_name,
+            idle_after: Some(IDLE_GRACE),
         }
     }
 }
 
 impl BusToRos2Ready {
+    /// Silence threshold for this route. Also the grace after the route becomes enabled.
+    pub fn idle_after(mut self, after: Duration) -> Self {
+        self.idle_after = Some(after);
+        self
+    }
+
+    /// Do not warn when this route is quiet. For command topics and routes with no publisher.
+    pub fn no_idle_watch(mut self) -> Self {
+        self.idle_after = None;
+        self
+    }
+
     pub fn add(self) -> Ros2BridgeBuilder {
         self.parent.push_route(
             self.ros_topic,
@@ -189,6 +220,7 @@ impl BusToRos2Ready {
             self.type_name,
             Direction::BusToRos2,
             false,
+            self.idle_after,
             self.ros_qos,
             self.bus_qos,
         )

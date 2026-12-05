@@ -402,6 +402,8 @@ def test_drop_stats_are_summed_from_route_health():
     forward_ros_to_bus("/cam", boom_convert, published.append, object(), health)
     assert sum_drops([health, other])["convert_fail"] == 1
     assert published == []
+    assert health.rx == 1
+    assert health.tx == 0
 
     def boom_publish(_payload: bytes) -> None:
         raise RuntimeError("bus down")
@@ -414,6 +416,8 @@ def test_drop_stats_are_summed_from_route_health():
 
     forward_bus_to_ros("/cam", boom_decode, lambda _m: None, b"xx", other)
     assert sum_drops([health, other]) == {"convert_fail": 1, "decode_fail": 1, "publish_fail": 1}
+    assert other.rx == 2
+    assert other.tx == 0
 
     def boom_bus_convert(_payload: bytes):
         raise TypeError("mapper")
@@ -423,19 +427,87 @@ def test_drop_stats_are_summed_from_route_health():
 
 
 def test_route_health_idle_and_warn_rate_limit():
-    from robot_bus.ros2_bridge.builder.drop_stats import RouteHealth
+    from robot_bus.ros2_bridge.builder.drop_stats import RouteHealth, idle_duration_label
 
     health = RouteHealth()
-    assert health.take_idle_event(True, False) is False
-    assert health.take_idle_event(True, True) is True
-    assert health.take_idle_event(True, True) is False
+    grace = health.idle_after_ms
+    assert health.take_idle_event(False) is False
+    health._now_override_ms = 2_000
+    health.set_enabled(True)
+    health._now_override_ms = 2_000 + grace
+    assert health.take_idle_event(True) is True
+    assert health.take_idle_event(True) is False
     health.record_rx()
     health.record_tx()
-    assert health.is_idle(True, True) is False
+    assert health.is_idle(True) is False
     assert health.should_log_warn() is True
     assert health.should_log_warn() is False
     assert health.rx == 1
     assert health.tx == 1
+    assert health.last_rx_ms > 0
+    assert idle_duration_label(15_000) == "15s"
+
+
+def test_idle_grace_follows_enable_and_ignores_wall_clock():
+    from robot_bus.ros2_bridge.builder.drop_stats import RouteHealth
+
+    health = RouteHealth()
+    grace = health.idle_after_ms
+    health._now_override_ms = 10_000
+    health.set_enabled(True)
+    health.record_rx()
+    health.set_enabled(False)
+    health.last_rx_ms = 1
+    health._now_override_ms = 80_000
+    health.set_enabled(True)
+    assert health.is_idle(True) is False
+    health._now_override_ms = 80_000 + grace
+    assert health.is_idle(True) is True
+    health.record_rx()
+    health.last_rx_ms = 1
+    health._now_override_ms = 80_000 + grace + 1
+    assert health.is_idle(True) is False
+
+    health.set_idle_after_ms(5_000)
+    health.set_enabled(False)
+    health._now_override_ms = 100_000
+    health.set_enabled(True)
+    health._now_override_ms = 104_999
+    assert health.is_idle(True) is False
+    health._now_override_ms = 105_000
+    assert health.is_idle(True) is True
+    health.set_idle_after_ms(None)
+    assert health.is_idle(True) is False
+
+
+def test_idle_after_and_no_idle_watch_on_routes():
+    from robot_bus.ros2_bridge import Ros2Bridge
+
+    watched = (
+        Ros2Bridge.new("t")
+        .from_ros("/cam", _qos_ros())
+        .to_bus("/cam", _qos_bus())
+        .mapper(Dummy())
+        .idle_after(30)
+        .add()
+    )
+    assert watched._routes[0]["watch_idle"] is True
+    assert watched._routes[0]["idle_after_s"] == 30
+    quiet = (
+        Ros2Bridge.new("t")
+        .from_bus("/cmd", _qos_bus())
+        .to_ros("/cmd", _qos_ros())
+        .mapper(Dummy())
+        .no_idle_watch()
+        .add()
+    )
+    assert quiet._routes[0]["watch_idle"] is False
+    assert quiet._routes[0]["idle_after_s"] is None
+    try:
+        Ros2Bridge.new("t").from_ros("/a", _qos_ros()).to_bus("/a", _qos_bus()).mapper(Dummy()).idle_after(0)
+        raise AssertionError("idle_after(0) should fail")
+    except ValueError as err:
+        assert "no_idle_watch" in str(err)
 
 
 def test_forward_with_health_counts_route_and_bridge():
@@ -759,6 +831,8 @@ if __name__ == "__main__":
     test_action_stores_ros_qos()
     test_drop_stats_are_summed_from_route_health()
     test_route_health_idle_and_warn_rate_limit()
+    test_idle_grace_follows_enable_and_ignores_wall_clock()
+    test_idle_after_and_no_idle_watch_on_routes()
     test_forward_with_health_counts_route_and_bridge()
     test_bridge_snapshot_proto_roundtrip()
     test_ros2_bridge_drop_stats_starts_zero()

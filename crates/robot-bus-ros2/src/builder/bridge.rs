@@ -11,7 +11,7 @@ use crate::lazy_subscribe::{
     DemandTracker, LAZY_UNSUBSCRIBE_DELAY, LazyHold, hold_lazy_subscription,
     should_enable_ros_subscription,
 };
-use crate::observe::{self, ConsoleRoute, IDLE_GRACE, SNAPSHOT_INTERVAL};
+use crate::observe::{self, ConsoleRoute, SNAPSHOT_INTERVAL};
 use robot_bus::errors::{BusError, Result};
 use robot_bus::runtime::{Node, TopicPublisherRaw};
 
@@ -178,11 +178,6 @@ impl Ros2Bridge {
         self.has_ros_subscription(&route.bus_name)
     }
 
-    fn grace_elapsed(&self) -> bool {
-        self.first_spin_at
-            .is_some_and(|t| t.elapsed() >= IDLE_GRACE)
-    }
-
     fn publish_observe(&mut self) {
         let now = Instant::now();
         if self
@@ -192,13 +187,11 @@ impl Ros2Bridge {
             return;
         }
         self.last_snapshot_at = Some(now);
-        let grace = self.grace_elapsed();
         let payload = observe::encode_snapshot(
             &self.bridge_id,
             &self.bridge_name,
             &self.console_routes,
             |r| self.route_enabled(r),
-            grace,
         );
         if let Err(err) = self.bridges_pub.publish(&payload) {
             log::warn!("ros2_bridge snapshot publish: {err}");
@@ -208,7 +201,7 @@ impl Ros2Bridge {
                 continue;
             }
             let enabled = self.route_enabled(route);
-            if route.health.take_idle_event(enabled, grace) {
+            if route.health.take_idle_event(enabled) {
                 self.event_seq += 1;
                 let msg = route.idle_message();
                 log::warn!("ros2_bridge/{}: {msg}", self.bridge_name);

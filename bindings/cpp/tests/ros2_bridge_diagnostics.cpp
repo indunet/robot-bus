@@ -3,22 +3,49 @@
 #include <iostream>
 #include <stdexcept>
 
+void enable_at(const std::shared_ptr<robot_bus::RouteHealth> &health, uint64_t enabled_at,
+               uint64_t now) {
+  health->now_override_ms = enabled_at;
+  health->set_enabled(false);
+  health->set_enabled(true);
+  health->now_override_ms = now;
+}
+
 int main() {
   using namespace robot_bus;
   auto health = std::make_shared<RouteHealth>();
-  assert(health->take_idle_event(true, true));
-  assert(!health->take_idle_event(true, true));
+  const uint64_t grace = health->idle_after_ms.load();
+  assert(grace == static_cast<uint64_t>(kIdleGraceSecs * 1000.0));
+  enable_at(health, 2000, 2000 + grace);
+  assert(health->take_idle_event(true));
+  assert(!health->take_idle_event(true));
   health->record_rx();
-  assert(!health->is_idle(true, true));
-  health->last_rx_ms = RouteHealth::unix_ms() - 16000;
-  assert(health->take_idle_event(true, true));
-  assert(!health->take_idle_event(true, true));
+  assert(!health->is_idle(true));
+  health->now_override_ms = 2000 + grace + grace;
+  assert(health->take_idle_event(true));
+  assert(!health->take_idle_event(true));
   health->record_rx();
-  health->last_rx_ms = RouteHealth::unix_ms() - 16000;
-  assert(health->take_idle_event(true, true));
-  assert(!health->is_idle(false, true));
+  health->last_rx_ms = 1;
+  health->now_override_ms = 2000 + grace + grace + 1;
+  assert(!health->is_idle(true));
+  assert(!health->is_idle(false));
   health->latched = true;
-  assert(!health->is_idle(true, true));
+  health->now_override_ms = 2000 + grace + grace + grace;
+  assert(!health->is_idle(true));
+
+  health->latched = false;
+  health->now_override_ms = 80000;
+  health->last_rx_mono_ms = 1;
+  health->last_rx_ms = 1;
+  health->set_enabled(false);
+  health->set_enabled(true);
+  assert(!health->is_idle(true));
+  health->now_override_ms = 80000 + grace;
+  assert(health->is_idle(true));
+  health->set_idle_after_ms(0);
+  assert(!health->is_idle(true));
+  assert(idle_duration_label(15000) == "15s");
+  assert(idle_duration_label(500) == "500ms");
 
   for (auto status : {"succeeded", "timeout", "rejected", "aborted", "cancelled"}) {
     RpcObservation call(health);
