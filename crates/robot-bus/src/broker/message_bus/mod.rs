@@ -35,8 +35,8 @@ pub struct BusConfig {
     pub bind_opts: BindAllOpts,
     /// Stable id for hop-path loop prevention. Empty → random UUID at start.
     pub broker_id: String,
-    /// Peers this broker joins (empty → plain `proxy_steerable` until another broker
-    /// joins this one).
+    /// Peers this broker joins. Empty is fine on a joinable broker: the forwarder
+    /// still runs so a later one-sided join sees subscriptions that already exist.
     pub peers: Vec<MessagePeer>,
 }
 
@@ -58,18 +58,17 @@ impl Default for BusConfig {
 
 /// Run a ZeroMQ XSUB/XPUB proxy until `shutdown` is set.
 ///
-/// Forwarding always uses libzmq [`zmq::proxy_steerable`] — the same data path as
-/// before monitoring. When `metrics` is set, a capture socket mirrors traffic to a
-/// **side thread** for counting; the forward path stays in C.
+/// A standalone broker (no peers and no federation port) uses libzmq
+/// [`zmq::proxy_steerable`]. When `metrics` is set on that path, a capture socket
+/// mirrors traffic to a side thread; the forward path stays in C. Metrics only see
+/// messages that actually flow. No internal blanket SUB is attached.
+
 ///
-/// Metrics only see messages that actually flow (real subscribers present). No
-/// internal blanket SUB is attached — that would force every publish through the
-/// bus and hurt communication efficiency.
-///
-/// When [`BusConfig::peers`] is non-empty, a custom federated forwarder is used
-/// instead (hop-path anti-loop + on-demand topic push). Without peers the libzmq
-/// proxy runs until another broker joins through [`BusConfig::fed_bind`]; from then on
-/// the forwarder takes over the same sockets.
+/// When this broker lists peers, or it can be joined ([`BusConfig::fed_bind`]),
+/// the federated forwarder runs from the start. It has to observe every local
+/// subscription itself. Starting in libzmq's proxy and switching after the first
+/// HELLO drops subscriptions the proxy already consumed, so the peer never learns
+/// that demand. With no federation port and no peers, the libzmq proxy runs.
 pub fn run_with_shutdown(
     config: BusConfig,
     shutdown: Arc<AtomicBool>,
@@ -193,7 +192,7 @@ pub(super) fn run_bound(
         } else {
             format_endpoints(&fed_endpoints)
         },
-        if federated {
+        if federated || router.is_some() {
             "federated forwarder (opaque multipart + hop-path peers)"
         } else if metrics.is_some() {
             "opaque multipart frames (libzmq proxy_steerable + side-thread capture metrics)"
@@ -202,7 +201,10 @@ pub(super) fn run_bound(
         },
     );
 
-    if federated {
+    // A joinable broker must not use the C proxy first. That proxy consumes XPUB
+    // subscription events, and the forwarder that replaces it after HELLO starts
+    // with an empty demand set, so topics subscribed during the handoff never cross.
+    if federated || router.is_some() {
         let join = bridge::JoinRouter {
             socket: router,
             instance,

@@ -6,6 +6,10 @@ Record changes under the applicable version. Explain what changed, why it change
 
 ## [Unreleased]
 
+### Fixed
+
+- A joinable broker now tracks topic subscriptions from startup. It previously used the plain proxy until the first peer connected, and that handoff dropped subscriptions already in place. User topics subscribed alongside `/robot_bus/*`, and `transient_local` state, then failed to cross a one-sided join.
+
 ## [3.4.2]
 
 ### Breaking
