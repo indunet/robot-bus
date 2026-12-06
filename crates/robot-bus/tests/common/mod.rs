@@ -64,11 +64,7 @@ fn broker_lock_path() -> PathBuf {
 /// so a later bind can still fail under contention. Prefer binding `…:0` and
 /// reading [`zmq::Socket::get_last_endpoint`] when the bind is under our control.
 pub fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .expect("bind ephemeral port")
-        .local_addr()
-        .expect("local addr")
-        .port()
+    free_ports(1)[0]
 }
 
 fn last_endpoint(sock: &Socket) -> String {
@@ -84,7 +80,46 @@ fn last_endpoint(sock: &Socket) -> String {
 /// (sequential [`free_port`] can return duplicates and flake on the second bind).
 /// Still subject to TOCTOU vs other processes after the listeners are dropped;
 /// broker tests serialize with [`lock_brokers`]. Prefer ZMQ `…:0` bind when possible.
+///
+/// Ports are taken from **below the OS ephemeral range** (see [`ephemeral_low`]).
+/// Probing `:0` hands out ports from the same pool the kernel uses for the source
+/// port of every outbound `connect()` — the broker's own internal/federation
+/// connections, the CI runner's agents, etc. — so between "probe released" and
+/// "broker binds" something else could grab the port (`Address already in use`,
+/// only reproducible on busy CI). Ports outside that pool are never auto-assigned
+/// to outbound sockets.
 pub fn free_ports(n: usize) -> Vec<u16> {
+    const POOL_START: u16 = 20_000;
+    // Monotonic cursor: never hand the same port to consecutive tests, so sockets
+    // still closing from a previous test cannot collide with the next batch.
+    static CURSOR: AtomicU64 = AtomicU64::new(0);
+
+    let pool_end = ephemeral_low().saturating_sub(1); // inclusive
+    if pool_end <= POOL_START + 1_000 {
+        return free_ports_ephemeral(n); // unusual OS config: fall back
+    }
+    let span = u64::from(pool_end - POOL_START) + 1;
+    // Per-process offset so concurrently running test binaries start apart.
+    let base = u64::from(std::process::id()) * 97;
+
+    let mut listeners: Vec<TcpListener> = Vec::with_capacity(n);
+    let mut ports: Vec<u16> = Vec::with_capacity(n);
+    let mut attempts = 0u64;
+    while ports.len() < n {
+        attempts += 1;
+        assert!(attempts <= span * 2, "no free port in {POOL_START}..={pool_end}");
+        let step = CURSOR.fetch_add(1, Ordering::Relaxed);
+        let port = POOL_START + ((base + step) % span) as u16;
+        if let Ok(l) = TcpListener::bind(("127.0.0.1", port)) {
+            ports.push(port);
+            listeners.push(l); // hold until the whole batch is chosen
+        }
+    }
+    ports
+    // listeners dropped here — ports free for the subsequent ZMQ/TCP binds
+}
+
+fn free_ports_ephemeral(n: usize) -> Vec<u16> {
     let listeners: Vec<TcpListener> = (0..n)
         .map(|_| TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port"))
         .collect();
@@ -92,7 +127,19 @@ pub fn free_ports(n: usize) -> Vec<u16> {
         .iter()
         .map(|l| l.local_addr().expect("local addr").port())
         .collect()
-    // listeners dropped here — ports free for the subsequent ZMQ/TCP binds
+}
+
+/// Lowest port of the OS ephemeral (outbound source port) range.
+fn ephemeral_low() -> u16 {
+    #[cfg(target_os = "linux")]
+    if let Some(low) = std::fs::read_to_string("/proc/sys/net/ipv4/ip_local_port_range")
+        .ok()
+        .and_then(|s| s.split_whitespace().next().and_then(|v| v.parse().ok()))
+    {
+        return low;
+    }
+    // IANA range used by macOS/BSD/Windows.
+    49_152
 }
 
 pub fn ephemeral_robot_bus_config() -> RobotBusConfig {
