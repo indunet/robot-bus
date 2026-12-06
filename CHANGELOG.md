@@ -6,6 +6,12 @@ Record changes under the applicable version. Explain what changed, why it change
 
 ## [Unreleased]
 
+## [3.4.2]
+
+### Breaking
+
+- Removed the unused C ABI `robot_bus_ros2_available()` (it always returned 0) and the `robot-bus-cpp` Cargo feature `ros2`. The C++ bridge stays native rclcpp; check `robot_bus::ros2_available()`.
+
 ## [3.4.1]
 
 ### Breaking

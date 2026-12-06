@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(robot_bus_cpp VERSION 3.4.1 LANGUAGES CXX)
+project(robot_bus_cpp VERSION 3.4.2 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -8,7 +8,7 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 option(ROBOT_BUS_BUILD_TESTS "Build C++ smoke tests" ON)
 option(ROBOT_BUS_BUILD_MSGS "Build librobot_bus_msgs from generated protobufs" ON)
-# Build native rclcpp Ros2Bridge library (does NOT enable cargo --features ros2).
+# Build native rclcpp Ros2Bridge library.
 option(ROBOT_BUS_ROS2 "Enable native C++ ROS 2 bridge (rclcpp)" OFF)
 option(ROBOT_BUS_ROS2_DEMO
   "With ROBOT_BUS_ROS2: also build the example_interfaces demo (Fibonacci mapper, examples, tests); needs ros-<distro>-example-interfaces"

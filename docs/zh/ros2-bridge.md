@@ -35,7 +35,7 @@ cargo run --bin robot_bus_broker    # 或 python -m robot_bus.broker
 | Python | `robot_bus` + 系统 **`rclpy`**（`just python-dev` / `python-dev-ros2`） |
 | C++ | `robot-bus-ros2-humble` 或 `…-jazzy`，或 `just cpp-dev-ros2`（`-DROBOT_BUS_ROS2=ON`） |
 
-`ros2_available()`：Python 看能否 `import rclpy`；C++ 看是否以 `ROBOT_BUS_HAS_ROS2` 链了 `robot_bus_ros2_bridge`；Rust FFI / 默认 C ABI 恒为 false（桥不在 FFI 里）。
+`ros2_available()`：Python 看能否 `import rclpy`；C++ 看是否以 `ROBOT_BUS_HAS_ROS2` 链了 `robot_bus_ros2_bridge`。
 
 两端都写 **名字 + QoS**：ROS 端用 `RosQos`，bus 端用 `BusQos`。`RosQos` 的命名预设：`default()`（C++ 为 `ros_default()`，因为 `default` 是关键字）、`sensor_data()`、`latched()`，自定义深度用 `RosQos.keep_last(n).reliable()` / `.best_effort()`。bus 端没有可靠性和持久性可选，`BusQos` 只有队列深度：`BusQos.stream()`（深度 8）或 `BusQos.depth(n)`；把 ROS 的 QoS 写到 bus 端会被直接拒绝（Rust / C++ 编译错误，Python 抛 `TypeError`）。`.add()` 不会失败，所有路由在 `build()` 时统一校验。`default()` 对应 ROS `qos_profile_default` / `ServicesQoS`，**不是** ROS `SystemDefaultsQoS`。
 

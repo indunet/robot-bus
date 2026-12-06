@@ -447,13 +447,6 @@ ROBOT_BUS_API char *robot_bus_broker_action_backend_bind(const RobotBusBroker *b
 ROBOT_BUS_API char *robot_bus_broker_api_listen(const RobotBusBroker *b);
 ROBOT_BUS_API char *robot_bus_broker_console_listen(const RobotBusBroker *b);
 
-/**
- * Deprecated: always returns 0. The C++ ROS 2 bridge is native rclcpp
- * (`robot_bus_ros2_bridge` / `ROBOT_BUS_HAS_ROS2`); use `robot_bus::ros2_available()`.
- */
-ROBOT_BUS_API int robot_bus_ros2_available(void);
-
-
 #ifdef __cplusplus
 }
 #endif

@@ -14,7 +14,7 @@ Distributed as GitHub Release **DEB / MSI / PKG** assets and **prebuilt SDK arch
 | Path | Role |
 |------|------|
 | `native/` | Rust cdylib `robot_bus_c` (installed as `librobot_bus`) — Node FFI only |
-| `include/robot_bus.h` | C API (`robot_bus_ros2_available` is deprecated / always 0) |
+| `include/robot_bus.h` | C API |
 | `include/robot_bus/` | C++ wrappers (`node.hpp`, `ros2_bridge.hpp`, …) |
 | `src/ros2_bridge.cpp` | Native **rclcpp** Ros2Bridge (`ROBOT_BUS_ROS2=ON`) |
 | `generated/robot_bus/` | `protoc --cpp_out` stubs (gitignored; `just gen-cpp`); built-in action at `robot_bus_interfaces/action/` |

@@ -38,14 +38,14 @@ CMake设置 `CMAKE_CXX_STANDARD 17`。自有应用用更高标准（如 `-DCMAKE
 
 ```bash
 # 核心 SDK（无 ROS bridge）
-sudo apt install ./robot-bus_3.4.1_linux_amd64.deb
+sudo apt install ./robot-bus_3.4.2_linux_amd64.deb
 
 # 或 ROS2 bridge变体（Humble示例）— 需已安装 Humble
-sudo apt install ./robot-bus-ros2-humble_3.4.1_linux_amd64.deb
+sudo apt install ./robot-bus-ros2-humble_3.4.2_linux_amd64.deb
 source /opt/ros/humble/setup.bash
 
 # macOS Apple Silicon（仅核心包）
-sudo installer -pkg robot-bus_3.4.1_macos_arm64.pkg -target /
+sudo installer -pkg robot-bus_3.4.2_macos_arm64.pkg -target /
 # 安装于 /usr/local（{bin,lib,include}）
 
 # 或从源码（开发）
@@ -75,7 +75,7 @@ just cpp-dev-ros2
 
 安装包（`.deb` / `.msi` / `.pkg`）和预编译 SDK 压缩包带上 Protobuf **35.1**（`scripts/protobuf-versions.env` 里的 `CPP_PROTOC`），包括头文件、库和 CMake 配置（Windows 的 DLL 在 `bin/`）。对着安装包或这份压缩包编译时用这一份。从本仓库源码构建时，如果找到的 protobuf 和预生成头文件不一致，会重新生成 C++ stubs（`ROBOT_BUS_GENERATE_MSGS=AUTO`）。编译器至少要 3.15，因为 proto 用了 proto3 `optional`。Ubuntu 22.04 的 3.12 不够；Ubuntu 24.04 的系统 protobuf 可以。typed msgs 链接 `robot_bus_msgs`。
 
-运行时检查：`robot_bus::ros2_available()` / `robot_bus_ros2_available()` — 默认包为 `0`，ros2-* 包为 `1`。
+运行时检查：`robot_bus::ros2_available()` — 默认包为 `false`，ros2-* 包为 `true`。
 
 ## 预编译 SDK 压缩包（CMake FetchContent）
 

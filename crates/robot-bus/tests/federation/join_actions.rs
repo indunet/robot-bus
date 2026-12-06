@@ -1,14 +1,14 @@
 //! One-sided action federation: only the joining broker lists `--peer`.
 
 use robot_bus::zmq_helpers as zmq;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::action_bus_federation::{
-    ActionBrokerPorts, alloc_action_broker_ports, connect_addr, demo_handler,
-    federated_action_config,
+    alloc_action_broker_ports, connect_addr, demo_handler, federated_action_config,
+    ActionBrokerPorts,
 };
 use crate::common::lock_brokers;
 use robot_bus::action_bus::{ActionClient, ActionKind, ActionMessage};
@@ -115,7 +115,9 @@ fn cancellable_worker(backend: &str, action: &'static str) -> thread::JoinHandle
         .expect("ready");
     thread::spawn(move || {
         let _ctx = ctx;
-        let end = Instant::now() + Duration::from_secs(20);
+        // Both directions share this lifetime. A slow route plus the cancel wait must
+        // not expire the worker that has not been cancelled yet.
+        let end = Instant::now() + Duration::from_secs(60);
         let mut last_hb = Instant::now();
         while Instant::now() < end {
             if last_hb.elapsed() > Duration::from_millis(100) {
@@ -146,6 +148,7 @@ fn cancellable_worker(backend: &str, action: &'static str) -> thread::JoinHandle
                 _ => {}
             }
         }
+        let _ = sock.send_multipart([b"DISCONNECT".as_slice(), action.as_bytes()], zmq::DONTWAIT);
     })
 }
 
@@ -189,11 +192,9 @@ fn cancel_crosses_a_join_link_in_both_directions() {
     let w_b = cancellable_worker(&connect_addr(&broker_b.action.backend_bind), "act.b");
     let w_a = cancellable_worker(&connect_addr(&broker_a.action.backend_bind), "act.a");
 
-    cancel_roundtrip(&broker_a, "act.b"); // A -> B
-    // The A-side worker ended after its cancel; start a fresh one for the B -> A direction.
-    w_a.join().ok();
-    let w_a = cancellable_worker(&connect_addr(&broker_a.action.backend_bind), "act.a");
-    cancel_roundtrip(&broker_b, "act.a"); // B -> A
+    // Cancel of act.b ends only that action's worker. act.a is still served by w_a.
+    cancel_roundtrip(&broker_a, "act.b");
+    cancel_roundtrip(&broker_b, "act.a");
 
     w_a.join().ok();
     w_b.join().ok();

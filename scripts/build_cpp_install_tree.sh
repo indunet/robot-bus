@@ -4,8 +4,7 @@
 #
 # Env:
 #   ROBOT_BUS_ROS2=1  — build native rclcpp Ros2Bridge (`robot_bus_ros2_bridge`)
-#                       (requires sourced ROS 2; does NOT copy /opt/ros into DEST;
-#                        cargo FFI stays without --features ros2)
+#                       (requires sourced ROS 2; does NOT copy /opt/ros into DEST)
 #   ROBOT_BUS_SYMBOLS_DIR — strip staged Linux/macOS binaries and save their
 #                           symbols in this directory outside the install tree
 set -euo pipefail

@@ -9,4 +9,3 @@ mod node_entities;
 mod node_params;
 mod executor;
 mod broker;
-mod ros2_bridge;

@@ -38,7 +38,7 @@ class App : Application() {
   }
 }
 
-// implementation("org.indunet:robot-bus-android:3.4.1")
+// implementation("org.indunet:robot-bus-android:3.4.2")
 ```
 
 ## Layout

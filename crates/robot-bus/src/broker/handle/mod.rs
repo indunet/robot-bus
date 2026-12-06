@@ -48,7 +48,7 @@ pub use config::RobotBusConfig;
 #[cfg(feature = "ws")]
 pub use config::WsConfig;
 
-use bus_handles::{STARTUP_SETTLE, join_broker_thread};
+use bus_handles::join_broker_thread;
 
 #[cfg(any(feature = "ws", feature = "console-api"))]
 fn bind_api_listener(requested: SocketAddr) -> Result<(TcpListener, SocketAddr)> {
@@ -148,7 +148,7 @@ impl WsServerHandle {
                 }
             })
         });
-        thread::sleep(STARTUP_SETTLE);
+        thread::sleep(Duration::from_millis(50));
         Ok(Self {
             listen,
             shutdown_tx: Some(shutdown_tx),
@@ -212,7 +212,7 @@ impl ConsoleHttpHandle {
                 serve_console_on_listener(listener, state, cors_origins, shutdown).await
             })
         });
-        thread::sleep(STARTUP_SETTLE);
+        thread::sleep(Duration::from_millis(50));
         Ok(Self {
             shutdown_tx: Some(shutdown_tx),
             handle: Some(handle),

@@ -47,7 +47,6 @@ cargo run --bin robot_bus_broker    # or python -m robot_bus.broker
 
 - **Python**: whether `import rclpy` succeeds
 - **C++**: whether `robot_bus_ros2_bridge` was linked with `ROBOT_BUS_HAS_ROS2`
-- **Rust FFI / default C ABI**: always false (bridge is not in FFI)
 
 ---
 

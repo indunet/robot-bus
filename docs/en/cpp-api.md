@@ -38,14 +38,14 @@ CMake sets `CMAKE_CXX_STANDARD 17`. Building with a newer standard (e.g. `-DCMAK
 
 ```bash
 # Core SDK (no ROS bridge)
-sudo apt install ./robot-bus_3.4.1_linux_amd64.deb
+sudo apt install ./robot-bus_3.4.2_linux_amd64.deb
 
 # Or ROS 2 bridge variant (Humble example) — needs Humble already installed
-sudo apt install ./robot-bus-ros2-humble_3.4.1_linux_amd64.deb
+sudo apt install ./robot-bus-ros2-humble_3.4.2_linux_amd64.deb
 source /opt/ros/humble/setup.bash
 
 # macOS Apple Silicon (core package only)
-sudo installer -pkg robot-bus_3.4.1_macos_arm64.pkg -target /
+sudo installer -pkg robot-bus_3.4.2_macos_arm64.pkg -target /
 # Installs under /usr/local ({bin,lib,include})
 
 # Or from source (dev)
@@ -75,7 +75,7 @@ After a system install you should be able to compile against the headers immedia
 
 Installer packages (`.deb` / `.msi` / `.pkg`) and the prebuilt SDK archive ship Protobuf **35.1** (`CPP_PROTOC` in `scripts/protobuf-versions.env`) beside the SDK, including headers, libraries, and CMake config (DLLs under `bin/` on Windows). Compiling against an installer or that archive uses this copy. A source build from this repository regenerates C++ stubs when the protobuf it finds does not match the pregenerated headers (`ROBOT_BUS_GENERATE_MSGS=AUTO`). The compiler must be 3.15 or newer, because the protos use proto3 `optional`. Ubuntu 22.04's 3.12 is not enough; Ubuntu 24.04's system protobuf is. Typed messages link `robot_bus_msgs`.
 
-Check at runtime: `robot_bus::ros2_available()` / `robot_bus_ros2_available()` — `0` on the default package, `1` on ros2-* packages.
+Check at runtime: `robot_bus::ros2_available()` — `false` on the default package, `true` on ros2-* packages.
 
 ## Prebuilt SDK archive (CMake FetchContent)
 

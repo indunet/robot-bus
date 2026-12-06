@@ -12,8 +12,6 @@ use super::super::action_bus::{self, ActionBusConfig, ActionMetrics};
 use super::super::message_bus::{self, BusConfig, MessageMetrics};
 use super::super::service_bus::{self, ServiceBusConfig, ServiceMetrics};
 
-pub(super) const STARTUP_SETTLE: Duration = Duration::from_millis(50);
-
 pub(super) fn join_broker_thread(name: &str, handle: JoinHandle<Result<()>>) -> Result<()> {
     handle
         .join()
@@ -23,8 +21,9 @@ pub(super) fn join_broker_thread(name: &str, handle: JoinHandle<Result<()>>) -> 
 
 /// Wait for a bus thread to publish its resolved TCP binds (`:0` → real ports).
 ///
-/// On disconnect, join the thread so a bind `EADDRINUSE` (or panic) is not
-/// flattened into a generic timeout error.
+/// The thread sends only after `bind` has returned, so the endpoints are
+/// already listening. On disconnect, join the thread so a bind `EADDRINUSE`
+/// (or panic) is not flattened into a generic timeout error.
 fn recv_bound_endpoints<T>(
     name: &str,
     bound_rx: Receiver<T>,
@@ -87,7 +86,6 @@ impl MessageBusBroker {
         });
         let ((xsub_bind, xpub_bind, fed_bind), handle) =
             recv_bound_endpoints("message bus", bound_rx, handle)?;
-        thread::sleep(STARTUP_SETTLE);
         Ok(Self {
             xsub_bind,
             xpub_bind,
@@ -150,7 +148,6 @@ impl ServiceBusBroker {
         });
         let ((frontend_bind, backend_bind), handle) =
             recv_bound_endpoints("service bus", bound_rx, handle)?;
-        thread::sleep(STARTUP_SETTLE);
         Ok(Self {
             frontend_bind,
             backend_bind,
@@ -212,7 +209,6 @@ impl ActionBusBroker {
         });
         let ((frontend_bind, backend_bind), handle) =
             recv_bound_endpoints("action bus", bound_rx, handle)?;
-        thread::sleep(STARTUP_SETTLE);
         Ok(Self {
             frontend_bind,
             backend_bind,

@@ -1,6 +1,6 @@
 {
   "name": "robot-bus-console",
-  "version": "3.4.1",
+  "version": "3.4.2",
   "private": true,
   "scripts": {
     "bundle-docs": "node ./scripts/bundle-docs.mjs",
@@ -15,7 +15,6 @@
   },
   "dependencies": {
     "@base-ui/react": "^1.5.0",
-    "@vercel/analytics": "1.6.1",
     "@xyflow/react": "^12.11.2",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
