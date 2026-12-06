@@ -17,10 +17,13 @@
 //! Topic / service / action names are used as given (pass full paths yourself).
 
 mod action_clients;
+mod backend;
 mod impls;
 mod options;
 mod publishers;
 mod service_clients;
+
+use backend::{NodeBackend, NodeTransport};
 
 pub use action_clients::{
     GoalHandle, NodeActionClient, NodeActionClientRaw, NodeActionServer, RawActionFeedbackCallback,
@@ -31,39 +34,31 @@ pub use publishers::{TopicPublisher, TopicPublisherRaw};
 pub use service_clients::{NodeService, NodeServiceClient, NodeServiceClientRaw};
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::Duration;
 
 use crate::errors::{BusError, Result};
-use crate::message_bus::{Publisher as BusPublisher, Subscriber as BusSubscriber};
 use crate::runtime::callback_group::{CallbackGroup, CallbackGroupType};
 use crate::runtime::console_ready;
 use crate::runtime::context::Context;
 use crate::runtime::control_plane::ControlPlaneLedger;
-use crate::runtime::executor::{Executor, ShutdownHandle};
-use crate::runtime::executors::{ExecutorHandle, SingleThreadedExecutor};
+use crate::runtime::executor::ShutdownHandle;
+use crate::runtime::executors::ExecutorHandle;
 use crate::runtime::parameters::{ListParametersResult, Parameter, ParameterStore, ParameterValue};
-use crate::runtime::registrations::MessageCallback;
 use crate::runtime::session::{BrokerSession, ConnectionState, SESSION_CREATE_WAIT};
 use crate::runtime::topic_type_register;
 use crate::runtime::topology_register::TopologyEndpointGuard;
-#[cfg(feature = "ws")]
-use crate::runtime::ws_runtime::WsRuntime;
-use crate::zmq_helpers::HighWaterMark;
-
-use options::ws_mode_unsupported;
 
 pub struct Node {
+    core: NodeCore,
+    backend: NodeTransport,
+}
+
+/// Broker session, parameters, and topology. Transport state lives on [`NodeTransport`].
+struct NodeCore {
     name: String,
     options: NodeOptions,
     context: Context,
-    executor: Option<ExecutorHandle>,
-    /// Keeps a lazily created [`SingleThreadedExecutor`] alive for the simple path.
-    owned_executor: Option<SingleThreadedExecutor>,
-    #[cfg(feature = "ws")]
-    ws_runtime: Option<WsRuntime>,
-    publisher: Option<Arc<BusPublisher>>,
-    subscriber_connected: bool,
     default_callback_group: CallbackGroup,
     parameters: ParameterStore,
     /// Subscription id → topology guard (dropped on destroy_subscription).
@@ -76,18 +71,90 @@ pub struct Node {
     control_plane: Arc<ControlPlaneLedger>,
 }
 
-#[cfg(feature = "ws")]
-fn start_ws_runtime(options: &NodeOptions, session: &BrokerSession) -> Option<WsRuntime> {
-    if !options.is_ws() {
-        return None;
+impl NodeCore {
+    fn pull_options(&mut self) {
+        self.options = self.session.options();
+        self.control_plane.update_endpoints(
+            self.options.service_frontend.as_deref(),
+            &self.options.host,
+            &self.options.transport,
+        );
     }
-    let url = options.resolved_ws_url().ok()?;
-    match WsRuntime::new(url, Some(session.handle())) {
-        Ok(rt) => Some(rt),
-        Err(err) => {
-            log::error!("failed to start ws runtime: {err}");
-            None
+
+    fn install_reconnect_hook(&self, executor: Option<ExecutorHandle>) {
+        let ledger = Arc::clone(&self.control_plane);
+        let session = self.session.handle();
+        self.session.set_reconnect_hook(Arc::new(move || {
+            let options = session.options();
+            ledger.update_endpoints(
+                options.service_frontend.as_deref(),
+                &options.host,
+                &options.transport,
+            );
+            ledger.restore();
+            if let Some(ref handle) = executor {
+                if let Ok(mut exec) = handle.lock() {
+                    exec.resend_worker_ready();
+                }
+            }
+        }));
+    }
+
+    fn not_connected_err(&self) -> BusError {
+        BusError::Protocol(format!(
+            "node not connected to broker (state={}); call wait_for_broker() or start a broker process",
+            self.session.state()
+        ))
+    }
+
+    /// Pull discovered endpoints; for TCP/WS wait briefly so `create_*` still
+    /// works when the broker is already up.
+    fn ensure_connected(&mut self, mut must_wait: impl FnMut(&NodeOptions) -> bool) -> Result<()> {
+        self.pull_options();
+        if self.session.state() == ConnectionState::Connected {
+            return Ok(());
         }
+        if !must_wait(&self.options) {
+            return Ok(());
+        }
+        let _ = self.session.wait_for_broker(Some(SESSION_CREATE_WAIT));
+        self.pull_options();
+        if self.session.state() == ConnectionState::Connected {
+            return Ok(());
+        }
+        if !must_wait(&self.options) {
+            return Ok(());
+        }
+        Err(self.not_connected_err())
+    }
+
+    fn callback_group(&self, group: Option<&CallbackGroup>) -> CallbackGroup {
+        group
+            .cloned()
+            .unwrap_or_else(|| self.default_callback_group.clone())
+    }
+
+    fn console_url_opt(&self, fallback: Option<String>) -> Option<String> {
+        self.options
+            .console_url
+            .as_ref()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .or(fallback)
+    }
+
+    fn start_topology_guard(&self, kind: &str, name: &str) -> Arc<TopologyEndpointGuard> {
+        let guard = TopologyEndpointGuard::start(
+            self.context.zmq(),
+            self.options.service_frontend.as_deref(),
+            &self.options.host,
+            &self.options.transport,
+            &self.name,
+            kind,
+            name,
+        );
+        self.control_plane.remember_topology(&guard);
+        guard
     }
 }
 
@@ -210,8 +277,7 @@ impl Node {
     ) -> Self {
         options.settle_explicit_transport();
         let session = BrokerSession::start_in(options.clone(), Some(context.clone_zmq()));
-        #[cfg(feature = "ws")]
-        let ws_runtime = start_ws_runtime(&options, &session);
+        let backend = NodeTransport::start(&options, &session);
         let control_plane = ControlPlaneLedger::new(context.clone_zmq());
         control_plane.update_endpoints(
             options.service_frontend.as_deref(),
@@ -219,110 +285,35 @@ impl Node {
             &options.transport,
         );
         let node = Self {
-            name: name.into(),
-            options,
-            context: context.clone(),
-            executor: None,
-            owned_executor: None,
-            #[cfg(feature = "ws")]
-            ws_runtime,
-            publisher: None,
-            subscriber_connected: false,
-            default_callback_group: CallbackGroup::mutually_exclusive(),
-            parameters: ParameterStore::new(),
-            topology_subscriptions: HashMap::new(),
-            topology_services: HashMap::new(),
-            topology_actions: HashMap::new(),
-            session,
-            control_plane,
+            core: NodeCore {
+                name: name.into(),
+                options,
+                context: context.clone(),
+                default_callback_group: CallbackGroup::mutually_exclusive(),
+                parameters: ParameterStore::new(),
+                topology_subscriptions: HashMap::new(),
+                topology_services: HashMap::new(),
+                topology_actions: HashMap::new(),
+                session,
+                control_plane,
+            },
+            backend,
         };
-        node.install_reconnect_hook();
+        node.core
+            .install_reconnect_hook(node.backend.executor_handle().cloned());
         node
     }
 
     /// Shared runtime context used for ZMQ sockets.
     pub fn context(&self) -> &Context {
-        &self.context
+        &self.core.context
     }
 
     pub(crate) fn attach_executor(&mut self, handle: ExecutorHandle) -> Result<()> {
-        if self.options.is_ws() {
-            return Err(BusError::Protocol(
-                "WebSocket RPC node cannot attach to a ZMQ executor".into(),
-            ));
-        }
-        if self.executor.is_some() {
-            return Err(BusError::Protocol(
-                "node is already added to an executor".into(),
-            ));
-        }
-        self.executor = Some(handle);
-        self.install_reconnect_hook();
+        self.backend.attach_executor(handle)?;
+        self.core
+            .install_reconnect_hook(self.backend.executor_handle().cloned());
         Ok(())
-    }
-
-    /// Return the attached executor, lazily creating a [`SingleThreadedExecutor`]
-    /// when none was provided via [`add_node`](crate::runtime::SingleThreadedExecutor::add_node).
-    fn ensure_executor(&mut self) -> Result<&ExecutorHandle> {
-        if self.options.is_ws() {
-            return Err(BusError::Protocol(
-                "WebSocket RPC node does not use a ZMQ executor; use spin() on the node directly"
-                    .into(),
-            ));
-        }
-        if self.executor.is_none() {
-            let exec = SingleThreadedExecutor::with_context(self.context.clone());
-            self.attach_executor(exec.handle().clone())?;
-            self.owned_executor = Some(exec);
-        }
-        Ok(self.executor.as_ref().expect("executor attached above"))
-    }
-
-    fn lock_executor(&mut self) -> Result<MutexGuard<'_, Executor>> {
-        self.ensure_executor()?.lock()
-    }
-
-    #[cfg(feature = "ws")]
-    fn ensure_ws(&mut self) -> Result<&WsRuntime> {
-        if !self.options.is_ws() {
-            return Err(BusError::Protocol(
-                "internal: ensure_ws called on non-gRPC node".into(),
-            ));
-        }
-        if self.ws_runtime.is_none() {
-            let url = self.options.resolved_ws_url()?;
-            self.ws_runtime = Some(WsRuntime::new(url, Some(self.session.handle()))?);
-        }
-        Ok(self.ws_runtime.as_ref().expect("ws runtime just created"))
-    }
-
-    fn pull_options(&mut self) {
-        self.options = self.session.options();
-        self.control_plane.update_endpoints(
-            self.options.service_frontend.as_deref(),
-            &self.options.host,
-            &self.options.transport,
-        );
-    }
-
-    fn install_reconnect_hook(&self) {
-        let ledger = Arc::clone(&self.control_plane);
-        let executor = self.executor.clone();
-        let session = self.session.handle();
-        self.session.set_reconnect_hook(Arc::new(move || {
-            let options = session.options();
-            ledger.update_endpoints(
-                options.service_frontend.as_deref(),
-                &options.host,
-                &options.transport,
-            );
-            ledger.restore();
-            if let Some(ref handle) = executor {
-                if let Ok(mut exec) = handle.lock() {
-                    exec.resend_worker_ready();
-                }
-            }
-        }));
     }
 
     /// Best-effort console registration of `topic → type_name`.
@@ -340,12 +331,14 @@ impl Node {
     }
 
     fn remember_topic_type(&self, topic: &str, type_name: &str) {
-        self.control_plane.remember_topic_type(topic, type_name);
+        self.core
+            .control_plane
+            .remember_topic_type(topic, type_name);
         topic_type_register::register_topic_type(
-            self.context.zmq(),
-            self.options.service_frontend.as_deref(),
-            &self.options.host,
-            &self.options.transport,
+            self.core.context.zmq(),
+            self.core.options.service_frontend.as_deref(),
+            &self.core.options.host,
+            &self.core.options.transport,
             topic,
             type_name,
         );
@@ -357,12 +350,12 @@ impl Node {
     /// fast should call this after `Node::new`. `None` waits until Connected
     /// or [`shutdown`](Self::shutdown).
     pub fn wait_for_broker(&self, timeout: Option<Duration>) -> bool {
-        self.session.wait_for_broker(timeout)
+        self.core.session.wait_for_broker(timeout)
     }
 
     /// Current broker link state (see [`ConnectionState`]).
     pub fn connection_state(&self) -> ConnectionState {
-        self.session.state()
+        self.core.session.state()
     }
 
     /// Callback `(old, new, reason)` on every state change. Invoked from the
@@ -371,48 +364,28 @@ impl Node {
     where
         F: Fn(ConnectionState, ConnectionState, &str) + Send + Sync + 'static,
     {
-        self.session.add_on_connection_event(Arc::new(callback));
-    }
-
-    fn not_connected_err(&self) -> BusError {
-        BusError::Protocol(format!(
-            "node not connected to broker (state={}); call wait_for_broker() or start a broker process",
-            self.session.state()
-        ))
+        self.core
+            .session
+            .add_on_connection_event(Arc::new(callback));
     }
 
     /// Pull discovered endpoints; for TCP/WS wait briefly so `create_*` still
     /// works when the broker is already up.
     fn ensure_connected(&mut self) -> Result<()> {
-        self.pull_options();
-        if self.session.state() == ConnectionState::Connected {
-            return Ok(());
-        }
-        if !self.options.needs_endpoint_discover() && !self.options.is_ws() {
-            return Ok(());
-        }
-        let _ = self.session.wait_for_broker(Some(SESSION_CREATE_WAIT));
-        self.pull_options();
-        if self.session.state() == ConnectionState::Connected {
-            return Ok(());
-        }
-        if !self.options.needs_endpoint_discover() && !self.options.is_ws() {
-            return Ok(());
-        }
-        Err(self.not_connected_err())
+        self.backend.ensure_session(&mut self.core)
     }
 
     pub fn name(&self) -> &str {
-        &self.name
+        &self.core.name
     }
 
     pub fn options(&self) -> NodeOptions {
-        self.session.options()
+        self.core.session.options()
     }
 
     /// Default mutually exclusive group (ROS 2 node default callback group).
     pub fn default_callback_group(&self) -> &CallbackGroup {
-        &self.default_callback_group
+        &self.core.default_callback_group
     }
 
     /// Create a callback group (ROS 2 `create_callback_group`).
@@ -422,7 +395,7 @@ impl Node {
 
     /// Shared executor handle after [`add_node`](crate::runtime::SingleThreadedExecutor::add_node).
     pub fn executor_handle(&self) -> Option<&ExecutorHandle> {
-        self.executor.as_ref()
+        self.backend.executor_handle()
     }
 
     /// Declare a local parameter with a default value (must not already exist).
@@ -433,22 +406,22 @@ impl Node {
         name: impl Into<String>,
         value: impl Into<ParameterValue>,
     ) -> Result<Parameter> {
-        self.parameters.declare(name, value.into())
+        self.core.parameters.declare(name, value.into())
     }
 
     /// Read a previously declared parameter (ROS 2 `get_parameter` → [`Parameter`]).
     pub fn get_parameter(&self, name: &str) -> Result<Parameter> {
-        self.parameters.get(name)
+        self.core.parameters.get(name)
     }
 
     /// Read several parameters by name (ROS 2 `get_parameters`).
     pub fn get_parameters(&self, names: &[&str]) -> Result<Vec<Parameter>> {
-        self.parameters.get_many(names)
+        self.core.parameters.get_many(names)
     }
 
     /// Update a declared parameter (ROS 2 `set_parameter(rclcpp::Parameter(...))`).
     pub fn set_parameter(&mut self, parameter: Parameter) -> Result<()> {
-        self.parameters.set_parameter(parameter)
+        self.core.parameters.set_parameter(parameter)
     }
 
     /// Update several declared parameters (ROS 2 `set_parameters`).
@@ -456,17 +429,17 @@ impl Node {
         &mut self,
         parameters: impl IntoIterator<Item = Parameter>,
     ) -> Result<()> {
-        self.parameters.set_many(parameters)
+        self.core.parameters.set_many(parameters)
     }
 
     /// Remove a declared parameter (ROS 2 `undeclare_parameter`).
     pub fn undeclare_parameter(&mut self, name: &str) -> Result<()> {
-        self.parameters.undeclare(name)
+        self.core.parameters.undeclare(name)
     }
 
     /// Whether `name` has been declared.
     pub fn has_parameter(&self, name: &str) -> bool {
-        self.parameters.has(name)
+        self.core.parameters.has(name)
     }
 
     /// List parameter names by prefix / depth (ROS 2 `list_parameters`).
@@ -474,7 +447,7 @@ impl Node {
     /// Empty `prefixes` lists the whole tree. `depth == 0` means recursive
     /// ([`crate::PARAMETER_DEPTH_RECURSIVE`]). Hierarchy separator is `.`.
     pub fn list_parameters(&self, prefixes: &[&str], depth: u64) -> ListParametersResult {
-        self.parameters.list_parameters(prefixes, depth)
+        self.core.parameters.list_parameters(prefixes, depth)
     }
 
     /// All declared parameters with values (convenience; not a ROS 2 API name).
@@ -482,7 +455,7 @@ impl Node {
     /// Prefer [`get_parameter`](Self::get_parameter) / [`get_parameters`](Self::get_parameters)
     /// when you already know the names.
     pub fn list_all_parameters(&self) -> Vec<Parameter> {
-        self.parameters.list_all()
+        self.core.parameters.list_all()
     }
 
     /// Load parameters from a YAML string (declare missing, set existing).
@@ -490,7 +463,7 @@ impl Node {
     /// Accepts a flat scalar map, or ROS 2–style `ros__parameters` /
     /// `"/**": { ros__parameters: … }`.
     pub fn load_parameters_from_yaml_str(&mut self, yaml: &str) -> Result<()> {
-        self.parameters.load_from_yaml_str(yaml)
+        self.core.parameters.load_from_yaml_str(yaml)
     }
 
     /// Load parameters from a YAML file.
@@ -498,30 +471,16 @@ impl Node {
         &mut self,
         path: impl AsRef<std::path::Path>,
     ) -> Result<()> {
-        self.parameters.load_from_yaml_file(path)
+        self.core.parameters.load_from_yaml_file(path)
     }
 
     pub fn shutdown_handle(&mut self) -> Result<ShutdownHandle> {
-        #[cfg(feature = "ws")]
-        if self.options.is_ws() {
-            return Ok(self.ensure_ws()?.shutdown_handle());
-        }
-        self.ensure_executor()?.shutdown_handle()
+        self.backend.shutdown_handle(&mut self.core)
     }
 
     fn console_url_opt(&self) -> Option<String> {
-        self.options
-            .console_url
-            .as_ref()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .or_else(|| {
-                #[cfg(feature = "ws")]
-                if self.options.is_ws() {
-                    return self.options.ws_url.clone().filter(|s| !s.trim().is_empty());
-                }
-                None
-            })
+        self.core
+            .console_url_opt(self.backend.console_url_fallback(&self.core.options))
     }
 
     /// Console / API base used for readiness probes (`wait_for_service`, etc.).
@@ -538,81 +497,13 @@ impl Node {
         topic: &str,
         timeout: Option<Duration>,
     ) -> Result<Option<Vec<u8>>> {
-        #[cfg(feature = "ws")]
-        if self.options.is_ws() {
-            return self.wait_for_message_ws(topic, timeout);
-        }
-        self.ensure_connected()?;
-        let endpoint = self.options.message_xpub_endpoint()?;
-        let sub = BusSubscriber::with_context_hwm(
-            self.context.zmq(),
-            Some(&endpoint),
-            HighWaterMark::STREAM,
-        )?;
-        sub.subscribe(topic)?;
-        match sub.receive(timeout) {
-            Ok((_topic, payload)) => Ok(Some(payload)),
-            Err(BusError::Timeout(_)) => Ok(None),
-            Err(err) => Err(err),
-        }
-    }
-
-    #[cfg(feature = "ws")]
-    fn wait_for_message_ws(
-        &mut self,
-        topic: &str,
-        timeout: Option<Duration>,
-    ) -> Result<Option<Vec<u8>>> {
-        let slot: Arc<Mutex<Option<Vec<u8>>>> = Arc::new(Mutex::new(None));
-        let slot_cb = Arc::clone(&slot);
-        let cb: MessageCallback = Arc::new(move |payload| {
-            if let Ok(mut guard) = slot_cb.lock() {
-                if guard.is_none() {
-                    *guard = Some(payload.to_vec());
-                }
-            }
-        });
-        let handle = self.create_subscription_raw(topic, cb, None)?;
-        let deadline = timeout.map(|d| Instant::now() + d);
-        loop {
-            if let Ok(guard) = slot.lock() {
-                if guard.is_some() {
-                    break;
-                }
-            }
-            if let Some(deadline) = deadline {
-                let now = Instant::now();
-                if now >= deadline {
-                    break;
-                }
-                let remaining = deadline.saturating_duration_since(now);
-                let slice = remaining.min(Duration::from_millis(50));
-                let _ = self.spin_once(Some(slice))?;
-            } else {
-                let _ = self.spin_once(Some(Duration::from_millis(50)))?;
-            }
-        }
-        let _ = self.destroy_subscription(handle);
-        let payload = slot
-            .lock()
-            .map_err(|_| BusError::Protocol("wait_for_message mutex poisoned".into()))?
-            .take();
-        Ok(payload)
+        self.backend
+            .wait_for_message(&mut self.core, topic, timeout)
     }
 
     pub fn shutdown(&mut self) -> Result<()> {
-        self.session.shutdown();
-        #[cfg(feature = "ws")]
-        if self.options.is_ws() {
-            if let Some(ws) = self.ws_runtime.as_ref() {
-                ws.shutdown();
-            }
-            return Ok(());
-        }
-        if self.executor.is_some() {
-            return self.ensure_executor()?.shutdown();
-        }
-        Ok(())
+        self.core.session.shutdown();
+        self.backend.shutdown_transport(&mut self.core)
     }
 
     /// Spin until [`shutdown`](Self::shutdown) (ROS 2–style `spin(node)`).
@@ -622,58 +513,33 @@ impl Node {
     ///
     /// In WebSocket RPC mode, drives subscription callbacks and timers over the server.
     pub fn spin_once(&mut self, timeout: Option<Duration>) -> Result<bool> {
-        #[cfg(feature = "ws")]
-        if self.options.is_ws() {
-            return self.ensure_ws()?.spin_once(timeout);
-        }
-        self.ensure_executor()?.spin_once(timeout)
+        self.backend.spin_once(&mut self.core, timeout)
     }
 
     pub fn spin_some(&mut self, timeout: Option<Duration>) -> Result<()> {
-        #[cfg(feature = "ws")]
-        if self.options.is_ws() {
-            return self.ensure_ws()?.spin_some(timeout);
-        }
-        self.ensure_executor()?.spin_some(timeout)
+        self.backend.spin_some(&mut self.core, timeout)
     }
 
     pub fn spin(&mut self) -> Result<()> {
-        #[cfg(feature = "ws")]
-        if self.options.is_ws() {
-            return self.ensure_ws()?.spin();
-        }
-        self.ensure_executor()?.spin()
+        self.backend.spin(&mut self.core)
     }
 
     pub fn start(&mut self) -> Result<()> {
-        if self.options.is_ws() {
-            return Err(ws_mode_unsupported("start (use spin / spin_once)"));
-        }
-        self.ensure_executor()?.start()
+        self.backend.start(&mut self.core)
     }
 
     pub fn stop(&mut self) -> Result<()> {
-        #[cfg(feature = "ws")]
-        if self.options.is_ws() {
-            if let Some(ws) = self.ws_runtime.as_ref() {
-                ws.shutdown();
-            }
-            return Ok(());
-        }
-        self.ensure_executor()?.stop()
+        self.backend.stop(&mut self.core)
     }
 
     pub fn wait(&mut self) -> Result<()> {
-        if self.options.is_ws() {
-            return Ok(());
-        }
-        self.ensure_executor()?.wait()
+        self.backend.wait(&mut self.core)
     }
 }
 
 impl Drop for Node {
     fn drop(&mut self) {
-        self.session.shutdown();
+        self.core.session.shutdown();
     }
 }
 
@@ -922,7 +788,7 @@ ros__parameters:
         node.create_subscription_raw("/imu", Arc::new(|_| {}), None)
             .unwrap();
         assert!(node.executor_handle().is_some());
-        assert!(node.owned_executor.is_some());
+        assert!(node.backend.has_owned_executor());
     }
 
     #[test]
@@ -931,7 +797,50 @@ ros__parameters:
         // shutdown_handle / spin ensure the same lazy SingleThreadedExecutor.
         let _handle = node.shutdown_handle().unwrap();
         assert!(node.executor_handle().is_some());
-        assert!(node.owned_executor.is_some());
+        assert!(node.backend.has_owned_executor());
+    }
+
+    #[cfg(feature = "ws")]
+    #[test]
+    fn ws_node_rejects_server_and_hwm_setters() {
+        use crate::zmq_helpers::HighWaterMark;
+
+        let mut node = Node::ws("ws-client");
+        assert_eq!(node.stream_hwm().unwrap(), HighWaterMark::STREAM);
+        assert_eq!(node.rpc_hwm().unwrap(), HighWaterMark::RPC);
+        assert_eq!(node.action_hwm().unwrap(), HighWaterMark::ACTION);
+        assert!(
+            node.set_stream_hwm(HighWaterMark::STREAM)
+                .unwrap_err()
+                .to_string()
+                .contains("set_stream_hwm is not available in WebSocket RPC node mode")
+        );
+        assert!(
+            node.set_rpc_hwm(HighWaterMark::RPC)
+                .unwrap_err()
+                .to_string()
+                .contains("set_rpc_hwm is not available in WebSocket RPC node mode")
+        );
+        assert!(
+            node.set_action_hwm(HighWaterMark::ACTION)
+                .unwrap_err()
+                .to_string()
+                .contains("set_action_hwm is not available in WebSocket RPC node mode")
+        );
+        let err = node
+            .create_service_raw("svc", Arc::new(|_: &[u8]| Vec::new()), None)
+            .unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("create_service is not supported in WebSocket RPC node mode")
+        );
+        let err = node.start().unwrap_err();
+        assert!(
+            err.to_string().contains(
+                "start (use spin / spin_once) is not supported in WebSocket RPC node mode"
+            )
+        );
+        assert!(node.wait().is_ok());
     }
 
     #[test]

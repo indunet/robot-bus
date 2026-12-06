@@ -1,5 +1,5 @@
 use std::marker::PhantomData;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use crate::errors::Result;
 use crate::runtime::callback_group::CallbackGroup;
@@ -10,10 +10,8 @@ use crate::typed::{Action, ActionOutcome, WireMessage};
 use crate::zmq_helpers::HighWaterMark;
 
 use super::super::Node;
-use super::super::action_clients::{
-    ActionClientInner, NodeActionClient, NodeActionClientRaw, NodeActionServer,
-};
-use super::super::options::ws_mode_unsupported;
+use super::super::action_clients::{NodeActionClient, NodeActionClientRaw, NodeActionServer};
+use super::super::backend::NodeBackend;
 
 impl Node {
     /// Register a typed action server (ROS 2–style `create_action_server`).
@@ -108,14 +106,8 @@ impl Node {
         callback_group: Option<&CallbackGroup>,
         hwm: Option<HighWaterMark>,
     ) -> Result<NodeActionServer> {
-        self.finish_action_server(
-            action_name,
-            callback_group,
-            hwm,
-            |exec, group, endpoint, hwm| {
-                exec.register_action(action_name, handler, group, Some(endpoint), None, hwm)
-            },
-        )
+        self.backend
+            .create_action_server(&mut self.core, action_name, handler, callback_group, hwm)
     }
 
     /// Register a live action server: handler may publish FEEDBACK and poll CANCEL.
@@ -156,53 +148,19 @@ impl Node {
         callback_group: Option<&CallbackGroup>,
         hwm: Option<HighWaterMark>,
     ) -> Result<NodeActionServer> {
-        self.finish_action_server(
+        self.backend.create_action_server_live(
+            &mut self.core,
             action_name,
+            handler,
             callback_group,
             hwm,
-            |exec, group, endpoint, hwm| {
-                exec.register_action_live(action_name, handler, group, Some(endpoint), None, hwm)
-            },
         )
-    }
-
-    fn finish_action_server(
-        &mut self,
-        action_name: &str,
-        callback_group: Option<&CallbackGroup>,
-        hwm: Option<HighWaterMark>,
-        register: impl FnOnce(
-            &mut crate::runtime::Executor,
-            CallbackGroup,
-            &str,
-            Option<HighWaterMark>,
-        ) -> Result<u64>,
-    ) -> Result<NodeActionServer> {
-        if self.options.is_ws() {
-            return Err(ws_mode_unsupported("create_action_server"));
-        }
-        self.ensure_connected()?;
-        let endpoint = self.options.action_backend_endpoint()?;
-        let group = callback_group
-            .cloned()
-            .unwrap_or_else(|| self.default_callback_group.clone());
-        let id = register(&mut *self.lock_executor()?, group, &endpoint, hwm)?;
-        let topology = self.start_topology_guard("action_server", action_name);
-        self.topology_actions.insert(id, topology);
-        Ok(NodeActionServer {
-            id,
-            action_name: action_name.to_string(),
-        })
     }
 
     /// Destroy an action server created by [`create_action_server`](Self::create_action_server).
     /// Same `start()` constraint as [`cancel_timer`](Self::cancel_timer).
     pub fn destroy_action_server(&mut self, handle: &NodeActionServer) -> Result<()> {
-        if self.options.is_ws() {
-            return Err(ws_mode_unsupported("destroy_action_server"));
-        }
-        self.topology_actions.remove(&handle.id);
-        self.lock_executor()?.destroy_action_server(handle.id)
+        self.backend.destroy_action_server(&mut self.core, handle)
     }
 
     /// Create a typed action client (ROS 2–style `create_action_client`).
@@ -252,50 +210,17 @@ impl Node {
         hwm: HighWaterMark,
     ) -> Result<NodeActionClientRaw> {
         let action_name = action_name.into();
-        self.ensure_connected()?;
-        let topology = Some(self.start_topology_guard("action_client", &action_name));
-        #[cfg(feature = "ws")]
-        if self.options.is_ws() {
-            let ctx = self.ensure_ws()?.client_context();
-            return Ok(NodeActionClientRaw {
-                inner: ActionClientInner::Ws(ctx),
-                action_name,
-                console_url: self.console_url_opt(),
-                _topology: topology,
-            });
-        }
-        let endpoint = self.options.action_frontend_endpoint()?;
-        Ok(NodeActionClientRaw {
-            inner: ActionClientInner::Zmq {
-                context: self.context.clone_zmq(),
-                endpoint,
-                hwm: Mutex::new(hwm),
-            },
-            action_name,
-            console_url: self.console_url_opt(),
-            _topology: topology,
-        })
+        self.backend
+            .open_action_client(&mut self.core, &action_name, hwm)
     }
 
     fn client_action_hwm(&self) -> HighWaterMark {
-        match &self.executor {
-            Some(exec) => exec
-                .lock()
-                .map(|e| e.action_hwm())
-                .unwrap_or(HighWaterMark::ACTION),
-            None => HighWaterMark::ACTION,
-        }
+        self.backend.client_action_hwm()
     }
 
     /// Connect the executor-owned action client used by callback-style [`send_goal`](Self::send_goal).
     pub fn connect_action_client(&mut self) -> Result<()> {
-        if self.options.is_ws() {
-            return Err(ws_mode_unsupported(
-                "connect_action_client (use create_action_client)",
-            ));
-        }
-        let endpoint = self.options.action_frontend_endpoint()?;
-        self.lock_executor()?.connect_action_client(Some(&endpoint))
+        self.backend.connect_action_client(&mut self.core)
     }
 
     /// Submit a goal via the executor (callback receives FEEDBACK / RESULT). Prefer
@@ -307,20 +232,12 @@ impl Node {
         callback: ActionMessageCallback,
         goal_id: Option<&str>,
     ) -> Result<String> {
-        if self.options.is_ws() {
-            return Err(ws_mode_unsupported("send_goal (use create_action_client)"));
-        }
-        self.lock_executor()?
-            .send_goal(action_name, body, callback, goal_id)
+        self.backend
+            .send_goal(&mut self.core, action_name, body, callback, goal_id)
     }
 
     pub fn cancel_goal(&mut self, action_name: &str, goal_id: &str, body: &[u8]) -> Result<()> {
-        if self.options.is_ws() {
-            return Err(ws_mode_unsupported(
-                "cancel_goal (use create_action_client)",
-            ));
-        }
-        self.lock_executor()?
-            .cancel_goal(action_name, goal_id, body)
+        self.backend
+            .cancel_goal(&mut self.core, action_name, goal_id, body)
     }
 }

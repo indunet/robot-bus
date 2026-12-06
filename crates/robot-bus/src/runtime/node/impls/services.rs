@@ -5,15 +5,12 @@ use crate::errors::Result;
 use crate::runtime::callback_group::CallbackGroup;
 use crate::runtime::qos::QosProfile;
 use crate::runtime::registrations::ServiceHandler;
-use crate::service_bus::ServiceClient as BusServiceClient;
 use crate::typed::{Service, WireMessage};
 use crate::zmq_helpers::HighWaterMark;
 
 use super::super::Node;
-use super::super::options::ws_mode_unsupported;
-use super::super::service_clients::{
-    NodeService, NodeServiceClient, NodeServiceClientRaw, ServiceClientInner,
-};
+use super::super::backend::NodeBackend;
+use super::super::service_clients::{NodeService, NodeServiceClient, NodeServiceClientRaw};
 
 impl Node {
     /// Register a typed service server (ROS 2 / rclrs `create_service`).
@@ -89,38 +86,14 @@ impl Node {
         callback_group: Option<&CallbackGroup>,
         hwm: Option<HighWaterMark>,
     ) -> Result<NodeService> {
-        if self.options.is_ws() {
-            return Err(ws_mode_unsupported("create_service"));
-        }
-        self.ensure_connected()?;
-        let endpoint = self.options.service_backend_endpoint()?;
-        let group = callback_group
-            .cloned()
-            .unwrap_or_else(|| self.default_callback_group.clone());
-        let id = self.lock_executor()?.register_service(
-            service_name,
-            handler,
-            group,
-            Some(&endpoint),
-            None,
-            hwm,
-        )?;
-        let topology = self.start_topology_guard("service_server", service_name);
-        self.topology_services.insert(id, topology);
-        Ok(NodeService {
-            id,
-            service_name: service_name.to_string(),
-        })
+        self.backend
+            .create_service(&mut self.core, service_name, handler, callback_group, hwm)
     }
 
     /// Destroy a service server created by [`create_service`](Self::create_service).
     /// Same `start()` constraint as [`cancel_timer`](Self::cancel_timer).
     pub fn destroy_service(&mut self, handle: &NodeService) -> Result<()> {
-        if self.options.is_ws() {
-            return Err(ws_mode_unsupported("destroy_service"));
-        }
-        self.topology_services.remove(&handle.id);
-        self.lock_executor()?.destroy_service(handle.id)
+        self.backend.destroy_service(&mut self.core, handle)
     }
 
     /// Create a typed service client (ROS 2 / rclrs `create_client`).
@@ -170,38 +143,11 @@ impl Node {
         hwm: HighWaterMark,
     ) -> Result<NodeServiceClientRaw> {
         let service_name = service_name.into();
-        self.ensure_connected()?;
-        let topology = Some(self.start_topology_guard("service_client", &service_name));
-        #[cfg(feature = "ws")]
-        if self.options.is_ws() {
-            let ctx = self.ensure_ws()?.client_context();
-            return Ok(NodeServiceClientRaw {
-                inner: ServiceClientInner::Ws(ctx),
-                service_name,
-                console_url: self.console_url_opt(),
-                _topology: topology,
-            });
-        }
-        let endpoint = self.options.service_frontend_endpoint()?;
-        Ok(NodeServiceClientRaw {
-            inner: ServiceClientInner::Zmq(BusServiceClient::with_context_hwm(
-                self.context.zmq(),
-                Some(&endpoint),
-                hwm,
-            )?),
-            service_name,
-            console_url: self.console_url_opt(),
-            _topology: topology,
-        })
+        self.backend
+            .open_service_client(&mut self.core, &service_name, hwm)
     }
 
     fn client_rpc_hwm(&self) -> HighWaterMark {
-        match &self.executor {
-            Some(exec) => exec
-                .lock()
-                .map(|e| e.rpc_hwm())
-                .unwrap_or(HighWaterMark::RPC),
-            None => HighWaterMark::RPC,
-        }
+        self.backend.client_rpc_hwm()
     }
 }

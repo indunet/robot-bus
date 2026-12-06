@@ -3,17 +3,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::errors::{BusError, Result};
-use crate::message_bus::Publisher as BusPublisher;
 use crate::runtime::callback_group::CallbackGroup;
 use crate::runtime::qos::QosProfile;
 use crate::runtime::registrations::MessageCallback;
-use crate::runtime::retained_topic::{RetainedPublisher, is_internal_topic};
+use crate::runtime::retained_topic::is_internal_topic;
 use crate::runtime::timers::{SubscriptionHandle, TimerCallback, TimerHandle};
 use crate::typed::WireMessage;
 use crate::zmq_helpers::HighWaterMark;
 
 use super::super::Node;
-use super::super::publishers::{TopicPublisher, TopicPublisherBackend, TopicPublisherRaw};
+use super::super::backend::NodeBackend;
+use super::super::publishers::{TopicPublisher, TopicPublisherRaw};
 
 impl Node {
     /// Create a typed topic publisher (ROS 2 `create_publisher`).
@@ -65,22 +65,9 @@ impl Node {
         qos: QosProfile,
     ) -> Result<TopicPublisherRaw> {
         if qos.is_transient_local() {
-            let topic = topic.into();
-            if self.options.is_ws() {
-                return Err(BusError::Protocol(
-                    "transient_local requires a native topic publisher".into(),
-                ));
-            }
-            self.ensure_connected()?;
-            let endpoint = self.options.message_xsub_endpoint()?;
-            let backend =
-                RetainedPublisher::new(self.context.zmq(), &endpoint, &topic, qos.to_hwm())?;
-            let topology = self.start_topology_guard("publisher", &topic);
-            return Ok(TopicPublisherRaw {
-                backend: TopicPublisherBackend::Retained(Arc::new(backend)),
-                topic,
-                _topology: Some(topology),
-            });
+            return self
+                .backend
+                .open_retained_publisher(&mut self.core, topic.into(), qos);
         }
         self.create_publisher_raw_with_hwm(topic, Some(qos.to_hwm()))
     }
@@ -97,22 +84,10 @@ impl Node {
             return Err(BusError::Protocol("reserved topic name".into()));
         }
         self.ensure_connected()?;
-        let topology = Some(self.start_topology_guard("publisher", &topic));
-        #[cfg(feature = "ws")]
-        if self.options.is_ws() {
-            let _ = hwm; // shared server PUB; KeepLast is not per-client on WS publish
-            let grpc = self.ensure_ws()?;
-            return Ok(TopicPublisherRaw {
-                backend: TopicPublisherBackend::Ws(grpc.client_context()),
-                topic,
-                _topology: topology,
-            });
-        }
-        self.ensure_bus_publisher(hwm)?;
+        let topology = Some(self.core.start_topology_guard("publisher", &topic));
+        let backend = self.backend.open_publisher(&mut self.core, hwm)?;
         Ok(TopicPublisherRaw {
-            backend: TopicPublisherBackend::Zmq(Arc::clone(
-                self.publisher.as_ref().expect("publisher just ensured"),
-            )),
+            backend,
             topic,
             _topology: topology,
         })
@@ -140,94 +115,38 @@ impl Node {
         }
     }
 
-    fn ensure_bus_publisher(&mut self, hwm: Option<HighWaterMark>) -> Result<()> {
-        if let Some(pub_) = &self.publisher {
-            if let Some(hwm) = hwm {
-                pub_.set_high_water_mark(hwm)?;
-            }
-            return Ok(());
-        }
-        self.ensure_connected()?;
-        let hwm = match hwm {
-            Some(h) => h,
-            None => match &self.executor {
-                Some(exec) => exec.lock()?.stream_hwm(),
-                None => HighWaterMark::STREAM,
-            },
-        };
-        let endpoint = self.options.message_xsub_endpoint()?;
-        self.publisher = Some(Arc::new(BusPublisher::with_context_hwm(
-            self.context.zmq(),
-            Some(&endpoint),
-            hwm,
-        )?));
-        Ok(())
-    }
-
     /// Current shared publisher HWM, if any publisher was created.
     pub fn publisher_hwm(&self) -> Result<Option<HighWaterMark>> {
-        match &self.publisher {
-            Some(pub_) => Ok(Some(pub_.high_water_mark()?)),
-            None => Ok(None),
-        }
+        self.backend.publisher_hwm()
     }
 
     /// Update shared publisher HWM (error if no publisher created yet).
     pub fn set_publisher_hwm(&self, hwm: HighWaterMark) -> Result<()> {
-        let Some(pub_) = self.publisher.as_ref() else {
-            return Err(BusError::Protocol(
-                "create_publisher() before set_publisher_hwm()".into(),
-            ));
-        };
-        pub_.set_high_water_mark(hwm)
+        self.backend.set_publisher_hwm(hwm)
     }
 
     pub fn stream_hwm(&mut self) -> Result<HighWaterMark> {
-        if self.options.is_ws() {
-            return Ok(HighWaterMark::STREAM);
-        }
-        Ok(self.lock_executor()?.stream_hwm())
+        self.backend.stream_hwm(&mut self.core)
     }
 
     pub fn set_stream_hwm(&mut self, hwm: HighWaterMark) -> Result<()> {
-        if self.options.is_ws() {
-            return Err(BusError::Protocol(
-                "set_stream_hwm is not available in WebSocket RPC node mode".into(),
-            ));
-        }
-        self.lock_executor()?.set_stream_hwm(hwm)
+        self.backend.set_stream_hwm(&mut self.core, hwm)
     }
 
     pub fn rpc_hwm(&mut self) -> Result<HighWaterMark> {
-        if self.options.is_ws() {
-            return Ok(HighWaterMark::RPC);
-        }
-        Ok(self.lock_executor()?.rpc_hwm())
+        self.backend.rpc_hwm(&mut self.core)
     }
 
     pub fn set_rpc_hwm(&mut self, hwm: HighWaterMark) -> Result<()> {
-        if self.options.is_ws() {
-            return Err(BusError::Protocol(
-                "set_rpc_hwm is not available in WebSocket RPC node mode".into(),
-            ));
-        }
-        self.lock_executor()?.set_rpc_hwm(hwm)
+        self.backend.set_rpc_hwm(&mut self.core, hwm)
     }
 
     pub fn action_hwm(&mut self) -> Result<HighWaterMark> {
-        if self.options.is_ws() {
-            return Ok(HighWaterMark::ACTION);
-        }
-        Ok(self.lock_executor()?.action_hwm())
+        self.backend.action_hwm(&mut self.core)
     }
 
     pub fn set_action_hwm(&mut self, hwm: HighWaterMark) -> Result<()> {
-        if self.options.is_ws() {
-            return Err(BusError::Protocol(
-                "set_action_hwm is not available in WebSocket RPC node mode".into(),
-            ));
-        }
-        self.lock_executor()?.set_action_hwm(hwm)
+        self.backend.set_action_hwm(&mut self.core, hwm)
     }
 
     /// Subscribe with a protobuf-typed callback (ROS 2 `create_subscription`).
@@ -251,7 +170,7 @@ impl Node {
     {
         let group = callback_group
             .cloned()
-            .unwrap_or_else(|| self.default_callback_group.clone());
+            .unwrap_or_else(|| self.core.default_callback_group.clone());
         let topic_name = topic.to_string();
         let cb: MessageCallback = Arc::new(move |payload| match M::from_wire(payload) {
             Ok(msg) => callback(msg),
@@ -279,7 +198,7 @@ impl Node {
     {
         let group = callback_group
             .cloned()
-            .unwrap_or_else(|| self.default_callback_group.clone());
+            .unwrap_or_else(|| self.core.default_callback_group.clone());
         let topic_name = topic.to_string();
         let cb: MessageCallback = Arc::new(move |payload| match M::from_wire(payload) {
             Ok(msg) => callback(msg),
@@ -322,55 +241,26 @@ impl Node {
     ) -> Result<SubscriptionHandle> {
         let group = callback_group
             .cloned()
-            .unwrap_or_else(|| self.default_callback_group.clone());
+            .unwrap_or_else(|| self.core.default_callback_group.clone());
         self.ensure_connected()?;
         if is_internal_topic(topic) {
             return Err(BusError::Protocol("reserved topic name".into()));
         }
-        let topology = self.start_topology_guard("subscriber", topic);
-        #[cfg(feature = "ws")]
-        if self.options.is_ws() {
-            if qos.is_some_and(QosProfile::is_transient_local) {
-                return Err(BusError::Protocol(
-                    "transient_local requires a native topic subscription".into(),
-                ));
-            }
-            let handle = self.ensure_ws()?.subscribe(topic, callback, group, qos)?;
-            self.topology_subscriptions.insert(handle.id(), topology);
-            return Ok(handle);
-        }
-        self.ensure_subscriber()?;
+        let topology = self.core.start_topology_guard("subscriber", topic);
         let handle = self
-            .lock_executor()?
-            .subscribe_with_qos(topic, callback, group, qos)?;
-        self.topology_subscriptions.insert(handle.id(), topology);
+            .backend
+            .subscribe(&mut self.core, topic, qos, callback, group)?;
+        self.core
+            .topology_subscriptions
+            .insert(handle.id(), topology);
         Ok(handle)
     }
 
     /// Destroy a subscription created by [`create_subscription`](Self::create_subscription)
     /// / raw variants. Same `start()` constraint as [`cancel_timer`](Self::cancel_timer).
     pub fn destroy_subscription(&mut self, handle: SubscriptionHandle) -> Result<()> {
-        self.topology_subscriptions.remove(&handle.id());
-        #[cfg(feature = "ws")]
-        if self.options.is_ws() {
-            return self.ensure_ws()?.destroy_subscription(handle);
-        }
-        self.lock_executor()?.destroy_subscription(handle)
-    }
-
-    fn ensure_subscriber(&mut self) -> Result<()> {
-        if self.options.is_ws() {
-            return Err(BusError::Protocol(
-                "internal: ensure_subscriber on gRPC node".into(),
-            ));
-        }
-        self.ensure_connected()?;
-        if !self.subscriber_connected {
-            let endpoint = self.options.message_xpub_endpoint()?;
-            self.lock_executor()?.connect_subscriber(Some(&endpoint))?;
-            self.subscriber_connected = true;
-        }
-        Ok(())
+        self.core.topology_subscriptions.remove(&handle.id());
+        self.backend.destroy_subscription(&mut self.core, handle)
     }
 
     /// Periodic timer (ROS 2 `create_timer`).
@@ -384,12 +274,9 @@ impl Node {
     ) -> Result<TimerHandle> {
         let group = callback_group
             .cloned()
-            .unwrap_or_else(|| self.default_callback_group.clone());
-        #[cfg(feature = "ws")]
-        if self.options.is_ws() {
-            return self.ensure_ws()?.create_timer(period, callback, group);
-        }
-        self.lock_executor()?.create_timer(period, callback, group)
+            .unwrap_or_else(|| self.core.default_callback_group.clone());
+        self.backend
+            .create_timer(&mut self.core, period, callback, group)
     }
 
     /// Alias for [`create_timer`](Self::create_timer) (ROS 2 `create_wall_timer`).
@@ -403,10 +290,6 @@ impl Node {
     }
 
     pub fn cancel_timer(&mut self, handle: TimerHandle) -> Result<()> {
-        #[cfg(feature = "ws")]
-        if self.options.is_ws() {
-            return self.ensure_ws()?.cancel_timer(handle);
-        }
-        self.lock_executor()?.cancel_timer(handle)
+        self.backend.cancel_timer(&mut self.core, handle)
     }
 }
