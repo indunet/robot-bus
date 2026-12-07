@@ -9,7 +9,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use super::state::ConsoleState;
+use super::state::GraphState;
 use super::topic_registry::RegisterOutcome;
 use super::topology_registry::EndpointKind;
 
@@ -38,7 +38,7 @@ pub fn topic_status(publishers: u64, subscribers: u64, idle: bool) -> &'static s
 }
 
 /// Apply a type registration using the publishers currently in the topology.
-pub fn claim_topic_type(state: &ConsoleState, topic: &str, type_name: &str) -> RegisterOutcome {
+pub fn claim_topic_type(state: &GraphState, topic: &str, type_name: &str) -> RegisterOutcome {
     let now = unix_ms();
     let live = publisher_ids(state, topic);
     let outcome = state
@@ -46,7 +46,7 @@ pub fn claim_topic_type(state: &ConsoleState, topic: &str, type_name: &str) -> R
         .register_claim(topic, type_name, now, &live);
     match &outcome {
         RegisterOutcome::Created => {
-            state.events.emit(
+            state.emit(
                 "INFO",
                 "topic-registry",
                 format!("registered {topic} -> {type_name}"),
@@ -54,7 +54,7 @@ pub fn claim_topic_type(state: &ConsoleState, topic: &str, type_name: &str) -> R
         }
         RegisterOutcome::Unchanged => {}
         RegisterOutcome::Conflict { kept } => {
-            state.events.emit(
+            state.emit(
                 "WARN",
                 "topic-registry",
                 format!("topic type conflict on {topic}: keeping {kept}, ignoring {type_name}"),
@@ -62,7 +62,7 @@ pub fn claim_topic_type(state: &ConsoleState, topic: &str, type_name: &str) -> R
         }
         RegisterOutcome::Replaced { previous } => {
             log::info!("topic {topic} type replaced: {previous} -> {type_name}");
-            state.events.emit(
+            state.emit(
                 "INFO",
                 "topic-registry",
                 format!("topic {topic} type replaced: {previous} -> {type_name}"),
@@ -72,19 +72,19 @@ pub fn claim_topic_type(state: &ConsoleState, topic: &str, type_name: &str) -> R
     outcome
 }
 
-pub fn note_publisher(state: &ConsoleState, topic: &str, endpoint_id: &str) {
+pub fn note_publisher(state: &GraphState, topic: &str, endpoint_id: &str) {
     state
         .topic_types
         .note_publisher(topic, endpoint_id, unix_ms());
 }
 
-pub fn clear_publisher(state: &ConsoleState, topic: &str, endpoint_id: &str) {
+pub fn clear_publisher(state: &GraphState, topic: &str, endpoint_id: &str) {
     state.topic_types.clear_publisher(topic, endpoint_id);
     let now = unix_ms();
     let live = publisher_ids(state, topic);
     if let Some((previous, new)) = state.topic_types.promote_unowned(topic, now, &live) {
         log::info!("topic {topic} type replaced: {previous} -> {new}");
-        state.events.emit(
+        state.emit(
             "INFO",
             "topic-registry",
             format!("topic {topic} type replaced: {previous} -> {new}"),
@@ -94,7 +94,7 @@ pub fn clear_publisher(state: &ConsoleState, topic: &str, endpoint_id: &str) {
 
 /// Drop abandoned topics and let a pending type take over once its predecessor
 /// has no publisher left.
-pub fn reap_stale_topics(state: &ConsoleState) {
+pub fn reap_stale_topics(state: &GraphState) {
     let now = unix_ms();
     let endpoints = state.topology.snapshot();
     let mut pubs: HashMap<String, HashSet<String>> = HashMap::new();
@@ -111,7 +111,11 @@ pub fn reap_stale_topics(state: &ConsoleState) {
         }
     }
 
-    let last_seen = state.metrics.last_seen_by_topic();
+    let last_seen = state
+        .metrics
+        .as_ref()
+        .map(|metrics| metrics.last_seen_by_topic())
+        .unwrap_or_default();
     let metas = state.topic_types.lifecycle_snapshot();
     let mut dropped_types = Vec::new();
     let mut replaced = Vec::new();
@@ -154,21 +158,25 @@ pub fn reap_stale_topics(state: &ConsoleState) {
 
     for topic in &dropped_types {
         state.topic_types.forget(topic);
-        state.metrics.forget(topic);
+        if let Some(metrics) = &state.metrics {
+            metrics.forget(topic);
+        }
         log::info!("dropped stale topic {topic}");
-        state.events.emit(
+        state.emit(
             "INFO",
             "topic-registry",
             format!("dropped stale topic {topic}"),
         );
     }
     for topic in &dropped_metrics {
-        state.metrics.forget(topic);
+        if let Some(metrics) = &state.metrics {
+            metrics.forget(topic);
+        }
         log::info!("dropped stale topic {topic}");
     }
     for (topic, previous, new) in replaced {
         log::info!("topic {topic} type replaced: {previous} -> {new}");
-        state.events.emit(
+        state.emit(
             "INFO",
             "topic-registry",
             format!("topic {topic} type replaced: {previous} -> {new}"),
@@ -176,7 +184,7 @@ pub fn reap_stale_topics(state: &ConsoleState) {
     }
 }
 
-fn publisher_ids(state: &ConsoleState, topic: &str) -> HashSet<String> {
+fn publisher_ids(state: &GraphState, topic: &str) -> HashSet<String> {
     state
         .topology
         .snapshot()
@@ -194,59 +202,37 @@ fn unix_ms() -> u64 {
         .unwrap_or(0)
 }
 
+pub(crate) fn encode_type_result(outcome: &RegisterOutcome) -> Vec<u8> {
+    use prost::Message;
+    let (label, kept, previous) = match outcome {
+        RegisterOutcome::Created => ("created", String::new(), String::new()),
+        RegisterOutcome::Unchanged => ("unchanged", String::new(), String::new()),
+        RegisterOutcome::Conflict { kept } => ("conflict", kept.clone(), String::new()),
+        RegisterOutcome::Replaced { previous } => ("replaced", String::new(), previous.clone()),
+    };
+    crate::robot_bus_interfaces::msg::v1::TopicTypeRegisterResult {
+        outcome: label.to_string(),
+        kept,
+        previous,
+    }
+    .encode_to_vec()
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
-    use std::sync::Arc;
 
     use super::{
         EndpointKind, RegisterOutcome, TOPIC_ACTIVE, TOPIC_IDLE, TOPIC_NO_PUBLISHER, TOPIC_ORPHAN,
         TOPIC_STALE_AFTER_MS, claim_topic_type, reap_stale_topics, topic_status, unix_ms,
     };
-    use crate::broker::action_bus::ActionMetrics;
+    use crate::broker::graph::gauge::WorkerGauge;
+    use crate::broker::graph::state::GraphState;
     use crate::broker::message_bus::MessageMetrics;
-    use crate::broker::service_bus::ServiceMetrics;
-    use crate::console::state::{BrokerEndpoints, ConsoleState};
-    use crate::console::topic_registry::TYPE_CLAIM_GRACE_MS;
-    use crate::discovery::DiscoverResponse;
+    use crate::broker::graph::topic_registry::TYPE_CLAIM_GRACE_MS;
 
-    fn test_state() -> Arc<ConsoleState> {
-        let discover: DiscoverResponse = serde_json::from_value(serde_json::json!({
-            "brokerId": "test",
-            "messageXsubPort": 1,
-            "messageXpubPort": 2,
-            "serviceFrontendPort": 3,
-            "serviceBackendPort": 4,
-            "actionFrontendPort": 5,
-            "actionBackendPort": 6
-        }))
-        .expect("discover");
-        ConsoleState::new(
-            BrokerEndpoints {
-                msg_xsub: "tcp://127.0.0.1:1".into(),
-                msg_xpub: "tcp://127.0.0.1:2".into(),
-                svc_fe: "tcp://127.0.0.1:3".into(),
-                svc_be: "tcp://127.0.0.1:4".into(),
-                act_fe: "tcp://127.0.0.1:5".into(),
-                act_be: "tcp://127.0.0.1:6".into(),
-                ws: "127.0.0.1:7".into(),
-                web: "127.0.0.1:7".into(),
-                discover,
-            },
-            MessageMetrics::new(),
-            ServiceMetrics::new(),
-            ActionMetrics::new(),
-            #[cfg(feature = "demo-tank")]
-            crate::tank::TankManager::new(crate::tank::TankEndpoints {
-                message_xsub: "tcp://127.0.0.1:1".into(),
-                message_xpub: "tcp://127.0.0.1:2".into(),
-                service_frontend: "tcp://127.0.0.1:3".into(),
-                service_backend: "tcp://127.0.0.1:4".into(),
-                action_backend: "tcp://127.0.0.1:6".into(),
-            }),
-            false,
-            true,
-        )
+    fn test_state() -> std::sync::Arc<GraphState> {
+        GraphState::new(Some(MessageMetrics::new()), WorkerGauge::detached())
     }
 
     #[test]
@@ -262,8 +248,9 @@ mod tests {
         let state = test_state();
         let now = unix_ms();
         let stale = now.saturating_sub(TOPIC_STALE_AFTER_MS + 1);
-        state.metrics.set_last_seen_for_test("/gone", stale);
-        state.metrics.set_last_seen_for_test("/stay", stale);
+        let metrics = state.metrics.as_ref().expect("metrics");
+        metrics.set_last_seen_for_test("/gone", stale);
+        metrics.set_last_seen_for_test("/stay", stale);
         state
             .topology
             .register("sub-1", "listener", EndpointKind::Subscriber, "/stay");
@@ -273,7 +260,7 @@ mod tests {
 
         reap_stale_topics(&state);
 
-        let left: Vec<_> = state.metrics.last_seen_by_topic().into_keys().collect();
+        let left: Vec<_> = metrics.last_seen_by_topic().into_keys().collect();
         assert!(!left.iter().any(|name| name == "/gone"));
         assert!(left.iter().any(|name| name == "/stay"));
         assert!(state.topic_types.get("/typed").is_none());

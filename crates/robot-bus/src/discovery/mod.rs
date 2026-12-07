@@ -75,9 +75,9 @@ impl BrokerAnnouncement {
                 )));
             }
         }
-        if opts.console_url.is_none() {
-            if let Some(url) = self.console_url.clone() {
-                opts.console_url = Some(url);
+        if opts.api_url.is_none() {
+            if let Some(url) = self.api_url.clone() {
+                opts.api_url = Some(url);
             }
         }
         Ok(opts)

@@ -134,9 +134,9 @@ impl NodeCore {
             .unwrap_or_else(|| self.default_callback_group.clone())
     }
 
-    fn console_url_opt(&self, fallback: Option<String>) -> Option<String> {
+    fn api_url_opt(&self, fallback: Option<String>) -> Option<String> {
         self.options
-            .console_url
+            .api_url
             .as_ref()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
@@ -478,14 +478,14 @@ impl Node {
         self.backend.shutdown_handle(&mut self.core)
     }
 
-    fn console_url_opt(&self) -> Option<String> {
+    fn api_url_opt(&self) -> Option<String> {
         self.core
-            .console_url_opt(self.backend.console_url_fallback(&self.core.options))
+            .api_url_opt(self.backend.api_url_fallback(&self.core.options))
     }
 
-    /// Console / API base used for readiness probes (`wait_for_service`, etc.).
-    pub fn console_url(&self) -> String {
-        console_ready::resolve_console_url(self.console_url_opt().as_deref())
+    /// Broker HTTP API base. Discovery fills this; readiness does not use it.
+    pub fn api_url(&self) -> String {
+        console_ready::resolve_api_base(self.api_url_opt().as_deref())
     }
 
     /// Block until one message arrives on `topic`, or `timeout` elapses.

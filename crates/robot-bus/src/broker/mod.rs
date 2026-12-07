@@ -2,6 +2,7 @@
 
 pub mod action_bus;
 pub mod federation;
+pub mod graph;
 pub mod handle;
 pub mod message_bus;
 pub mod parse_config;

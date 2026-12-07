@@ -46,6 +46,7 @@ use super::broker::{
     hop_contains,
 };
 use super::{ActionBusConfig, ActionMetrics};
+use crate::broker::graph::{WorkerGauge, WorkerKind};
 
 /// How often a joining link announces itself.
 const JOIN_INTERVAL: Duration = Duration::from_secs(1);
@@ -63,6 +64,7 @@ struct State {
     /// appear and never removed, so indices stay valid).
     peers: Vec<PeerLink>,
     timeout: Duration,
+    workers: Arc<WorkerGauge>,
 }
 
 /// Run the federated action broker until `shutdown` is set.
@@ -73,6 +75,7 @@ pub fn run_federated(
     config: &ActionBusConfig,
     shutdown: &AtomicBool,
     metrics: Option<&Arc<ActionMetrics>>,
+    workers: Arc<WorkerGauge>,
     instance: Option<Uuid>,
 ) -> Result<()> {
     let broker_id = if config.broker_id.is_empty() {
@@ -110,6 +113,7 @@ pub fn run_federated(
         remote_rr: HashMap::new(),
         peers,
         timeout: Duration::from_millis(config.heartbeat_timeout_ms),
+        workers,
     };
     let pending_timeout = Duration::from_millis(config.pending_timeout_ms);
     let join_interval = JOIN_INTERVAL.min(Duration::from_millis(config.heartbeat_interval_ms));
@@ -171,6 +175,14 @@ pub fn run_federated(
 }
 
 impl State {
+    fn note_workers(&self, metrics: Option<&Arc<ActionMetrics>>, name: &str) {
+        let count = self.registry.worker_count(name) as u64;
+        if let Some(m) = metrics {
+            m.set_workers(name, count);
+        }
+        self.workers.set(WorkerKind::Action, name, count);
+    }
+
     /// Announce ourselves on every joining link.
     fn send_joins(&mut self, backend: &Socket, now: Instant, interval: Duration) {
         for link in &mut self.peers {
@@ -537,9 +549,7 @@ impl State {
                 {
                     let act = String::from_utf8_lossy(action).into_owned();
                     self.registry.register(worker_id.to_vec(), act.clone(), now);
-                    if let Some(m) = metrics {
-                        m.set_workers(&act, self.registry.worker_count(&act) as u64);
-                    }
+                    self.note_workers(metrics, &act);
                     self.sync(backend)?;
                 } else if cmd == CMD_HEARTBEAT {
                     self.registry.heartbeat(worker_id, now);
@@ -549,8 +559,8 @@ impl State {
                         .goals
                         .drain_if(|e| e.worker_identity.as_slice() == worker_id);
                     send_died_results(frontend, backend, &self.peers, dropped, metrics)?;
-                    if let (Some(m), Some(act)) = (metrics, act) {
-                        m.set_workers(&act, self.registry.worker_count(&act) as u64);
+                    if let Some(act) = act {
+                        self.note_workers(metrics, &act);
                     }
                     self.sync(backend)?;
                 }
@@ -767,9 +777,7 @@ impl State {
     ) -> Result<()> {
         let dead = self.registry.sweep_dead(now, self.timeout);
         for (wid, act) in &dead {
-            if let Some(m) = metrics {
-                m.set_workers(act, self.registry.worker_count(act) as u64);
-            }
+            self.note_workers(metrics, act);
             let dropped = self
                 .goals
                 .drain_if(|e| e.worker_identity.as_slice() == wid.as_slice());

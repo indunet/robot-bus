@@ -32,7 +32,8 @@ impl NodeService {
 pub struct NodeServiceClientRaw {
     pub(super) inner: ServiceClientInner,
     pub(super) service_name: String,
-    pub(super) console_url: Option<String>,
+    /// Message XPUB, used to hear worker-count changes. Empty for WebSocket clients.
+    pub(super) message_xpub: Option<String>,
     pub(super) _topology: Option<Arc<TopologyEndpointGuard>>,
 }
 
@@ -47,23 +48,35 @@ impl NodeServiceClientRaw {
         &self.service_name
     }
 
-    /// Best-effort: console reports `workers > 0` for this service.
+    /// True when the broker graph reports `workers > 0` for this service.
     pub fn service_is_ready(&self) -> bool {
-        console_ready::is_ready(
-            self.console_url.as_deref(),
-            ReadyKind::Service,
-            &self.service_name,
-        )
+        match &self.inner {
+            ServiceClientInner::Zmq(client) => {
+                console_ready::lookup_with_client(client, ReadyKind::Service, &self.service_name)
+            }
+            #[cfg(feature = "ws")]
+            ServiceClientInner::Ws(ws) => {
+                console_ready::lookup_with_ws(ws, ReadyKind::Service, &self.service_name)
+            }
+        }
     }
 
-    /// Poll until [`service_is_ready`](Self::service_is_ready) or `timeout`.
+    /// Wait until [`service_is_ready`](Self::service_is_ready) or `timeout`.
     pub fn wait_for_service(&self, timeout: Option<Duration>) -> bool {
-        console_ready::wait_until_ready(
-            self.console_url.as_deref(),
-            ReadyKind::Service,
-            &self.service_name,
-            timeout,
-        )
+        match &self.inner {
+            ServiceClientInner::Zmq(client) => console_ready::wait_with_client(
+                client,
+                client.context(),
+                self.message_xpub.as_deref(),
+                ReadyKind::Service,
+                &self.service_name,
+                timeout,
+            ),
+            #[cfg(feature = "ws")]
+            ServiceClientInner::Ws(ws) => {
+                console_ready::wait_with_ws(ws, ReadyKind::Service, &self.service_name, timeout)
+            }
+        }
     }
 
     pub fn call(&self, body: &[u8], timeout: Option<Duration>) -> Result<Vec<u8>> {

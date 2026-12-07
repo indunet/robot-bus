@@ -329,7 +329,9 @@ impl<A: Action> GoalHandle<A> {
 pub struct NodeActionClientRaw {
     pub(super) inner: ActionClientInner,
     pub(super) action_name: String,
-    pub(super) console_url: Option<String>,
+    /// Service frontend used to query the graph plane. Empty for WebSocket clients.
+    pub(super) service_frontend: Option<String>,
+    pub(super) message_xpub: Option<String>,
     pub(super) _topology: Option<Arc<TopologyEndpointGuard>>,
 }
 
@@ -348,23 +350,52 @@ impl NodeActionClientRaw {
         &self.action_name
     }
 
-    /// Best-effort: console reports `workers > 0` for this action.
+    /// True when the broker graph reports `workers > 0` for this action.
     pub fn action_server_is_ready(&self) -> bool {
-        console_ready::is_ready(
-            self.console_url.as_deref(),
-            ReadyKind::Action,
-            &self.action_name,
-        )
+        match &self.inner {
+            ActionClientInner::Zmq { context, .. } => self
+                .service_client(context)
+                .is_some_and(|client| {
+                    console_ready::lookup_with_client(&client, ReadyKind::Action, &self.action_name)
+                }),
+            #[cfg(feature = "ws")]
+            ActionClientInner::Ws(ws) => {
+                console_ready::lookup_with_ws(ws, ReadyKind::Action, &self.action_name)
+            }
+        }
     }
 
-    /// Poll until [`action_server_is_ready`](Self::action_server_is_ready) or `timeout`.
+    /// Wait until [`action_server_is_ready`](Self::action_server_is_ready) or `timeout`.
     pub fn wait_for_action_server(&self, timeout: Option<Duration>) -> bool {
-        console_ready::wait_until_ready(
-            self.console_url.as_deref(),
-            ReadyKind::Action,
-            &self.action_name,
-            timeout,
+        match &self.inner {
+            ActionClientInner::Zmq { context, .. } => {
+                let Some(client) = self.service_client(context) else {
+                    return false;
+                };
+                console_ready::wait_with_client(
+                    &client,
+                    context,
+                    self.message_xpub.as_deref(),
+                    ReadyKind::Action,
+                    &self.action_name,
+                    timeout,
+                )
+            }
+            #[cfg(feature = "ws")]
+            ActionClientInner::Ws(ws) => {
+                console_ready::wait_with_ws(ws, ReadyKind::Action, &self.action_name, timeout)
+            }
+        }
+    }
+
+    fn service_client(&self, context: &zmq::Context) -> Option<crate::service_bus::ServiceClient> {
+        let endpoint = self.service_frontend.as_deref()?;
+        crate::service_bus::ServiceClient::with_context_hwm(
+            context,
+            Some(endpoint),
+            crate::zmq_helpers::HighWaterMark::RPC,
         )
+        .ok()
     }
 
     pub fn send_goal(

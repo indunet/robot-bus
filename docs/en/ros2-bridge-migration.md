@@ -67,7 +67,7 @@ The Rust and C++ equivalents are in [`examples/ros2_bridge`](../../examples/ros2
 
 - The main loop sleeps instead of spinning when the bus has nothing registered, and C++ `spin_once` has an upper bound on its timeout.
 - Rust and C++ gained `run()`: it blocks until shutdown and propagates executor failures.
-- A lazy bridge falls back to eager subscriptions when no console is running (`--no-console`).
+- A lazy bridge falls back to eager subscriptions when the demand topics stay silent. `--no-console` still publishes them, so lazy routes stay lazy.
 - Rust bus errors are typed (`BusError::NothingRegistered`, `Timeout`, `Protocol`) instead of being classified by message text. Python and C++ still match the message text.
 - Blocking waits in the Rust bridge no longer poll with a no-op waker.
 

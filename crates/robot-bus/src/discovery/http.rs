@@ -76,7 +76,7 @@ impl DiscoverResponse {
             ipc_dir: self.ipc_dir.clone(),
             inproc_prefix: self.inproc_prefix.clone(),
             ws_url: Some(base.clone()),
-            console_url: Some(base),
+            api_url: Some(base),
         })
     }
 
@@ -198,7 +198,7 @@ mod tests {
             let announcement = disc.to_announcement(base).unwrap();
             assert_eq!(announcement.advertise_host, wanted);
             assert_eq!(announcement.ws_url.as_deref(), Some(base));
-            assert_eq!(announcement.console_url.as_deref(), Some(base));
+            assert_eq!(announcement.api_url.as_deref(), Some(base));
         }
     }
 

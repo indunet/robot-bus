@@ -9,6 +9,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use super::super::action_bus::{self, ActionBusConfig, ActionMetrics};
+use super::super::graph::WorkerGauge;
 use super::super::message_bus::{self, BusConfig, MessageMetrics};
 use super::super::service_bus::{self, ServiceBusConfig, ServiceMetrics};
 
@@ -130,6 +131,7 @@ impl ServiceBusBroker {
         zmq: ZmqContext,
         config: ServiceBusConfig,
         metrics: Option<Arc<ServiceMetrics>>,
+        workers: Arc<WorkerGauge>,
         instance: uuid::Uuid,
     ) -> Result<Self> {
         let stored = metrics.clone().unwrap_or_else(ServiceMetrics::new);
@@ -142,6 +144,7 @@ impl ServiceBusBroker {
                 config,
                 shutdown_flag,
                 metrics,
+                workers,
                 Some(bound_tx),
                 Some(instance),
             )
@@ -191,6 +194,7 @@ impl ActionBusBroker {
         zmq: ZmqContext,
         config: ActionBusConfig,
         metrics: Option<Arc<ActionMetrics>>,
+        workers: Arc<WorkerGauge>,
         instance: uuid::Uuid,
     ) -> Result<Self> {
         let stored = metrics.clone().unwrap_or_else(ActionMetrics::new);
@@ -203,6 +207,7 @@ impl ActionBusBroker {
                 config,
                 shutdown_flag,
                 metrics,
+                workers,
                 Some(bound_tx),
                 Some(instance),
             )

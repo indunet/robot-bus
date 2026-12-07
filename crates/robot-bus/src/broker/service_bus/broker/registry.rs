@@ -154,18 +154,22 @@ impl WorkerRegistry {
     }
 
     /// Evict workers whose last heartbeat is older than `timeout`.
-    /// Returns the removed identities.
-    pub fn sweep_dead(&mut self, now: Instant, timeout: Duration) -> Vec<Vec<u8>> {
+    ///
+    /// Each entry is the removed identity and the service names it served.
+    pub fn sweep_dead(&mut self, now: Instant, timeout: Duration) -> Vec<(Vec<u8>, Vec<String>)> {
         let dead: Vec<Vec<u8>> = self
             .identity_heartbeat
             .iter()
             .filter(|(_, hb)| now.duration_since(**hb) > timeout)
             .map(|(id, _)| id.clone())
             .collect();
-        for identity in &dead {
-            self.remove(identity);
+        let mut out = Vec::with_capacity(dead.len());
+        for identity in dead {
+            let services = self.services_of(&identity);
+            self.remove(&identity);
+            out.push((identity, services));
         }
-        dead
+        out
     }
 
     /// Pick the next worker for a service (round-robin) and bump its in-flight count.

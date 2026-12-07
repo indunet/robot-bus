@@ -94,7 +94,7 @@ fn check_discover_tcp_pubsub(advertise_host: Option<&str>) {
 
     let disc = &broker.discover;
     assert_eq!(disc.broker_id, "disco-test-broker");
-    assert_eq!(node_opts.console_url.as_deref(), Some(api_url.as_str()));
+    assert_eq!(node_opts.api_url.as_deref(), Some(api_url.as_str()));
     assert_ne!(disc.message_xsub_port, disc.message_xpub_port);
 
     let _node = Node::with_options("disco_node", node_opts);
@@ -118,7 +118,7 @@ fn apply_ipc_fails_when_tcp_only_announce() {
         ipc_dir: None,
         inproc_prefix: None,
         ws_url: None,
-        console_url: None,
+        api_url: None,
     };
     let err = ann.apply(NodeOptions::ipc()).unwrap_err();
     let msg = format!("{err}");

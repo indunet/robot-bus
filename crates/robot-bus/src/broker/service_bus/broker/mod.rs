@@ -85,8 +85,13 @@ pub fn run_loop(
         if Instant::now() >= next_sweep {
             let now = Instant::now();
             let dead = registry.sweep_dead(now, Duration::from_millis(config.heartbeat_timeout_ms));
-            for wid in dead {
+            for (wid, svcs) in dead {
                 reclaim_worker_requests(frontend, &mut in_flight, &wid, metrics)?;
+                if let Some(m) = metrics {
+                    for svc in svcs {
+                        m.set_workers(&svc, registry.worker_count(&svc) as u64);
+                    }
+                }
             }
             retry_pending(
                 frontend,

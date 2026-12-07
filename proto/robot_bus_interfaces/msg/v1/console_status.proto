@@ -129,6 +129,32 @@ message TopicTypeRegister {
   string type_name = 2;
 }
 
+// Reply from `/robot_bus/topic_type/register`.
+// outcome: "created" | "unchanged" | "conflict" | "replaced".
+// `kept` is the type that remains. `previous` is set when outcome is "replaced".
+message TopicTypeRegisterResult {
+  string outcome = 1;
+  string kept = 2;
+  string previous = 3;
+}
+
+// Request for `/robot_bus/graph/lookup`. kind is "service" or "action".
+message GraphLookup {
+  string kind = 1;
+  string name = 2;
+}
+
+message GraphLookupResult {
+  uint64 workers = 1;
+}
+
+// Published on `/robot_bus/graph/availability` when a worker count changes.
+message GraphAvailability {
+  string kind = 1;
+  string name = 2;
+  uint64 workers = 3;
+}
+
 // Immediate subscriber-count event for lazy ROS2→bus topic routes.
 // `subscribers` is the live topology count of kind=subscriber on `topic`.
 // `revision` is the topology subscriber-set revision. A bridge ignores a

@@ -507,7 +507,7 @@ mod tests {
 
     use super::super::bus_publish::{encode_services, encode_status, encode_topics};
     use super::super::state::{BrokerEndpoints, ConsoleState};
-    use super::super::topology_registry::EndpointKind;
+    use crate::broker::graph::EndpointKind;
     use super::merge_topics;
     use crate::broker::action_bus::ActionMetrics;
     use crate::broker::message_bus::MessageMetrics;

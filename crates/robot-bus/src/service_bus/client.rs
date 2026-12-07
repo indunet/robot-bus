@@ -22,6 +22,10 @@ pub struct ServiceClient {
 }
 
 impl ServiceClient {
+    pub(crate) fn context(&self) -> &Context {
+        &self.context
+    }
+
     pub fn new(endpoint: Option<&str>) -> Result<Self> {
         Self::with_hwm(endpoint, HighWaterMark::RPC)
     }

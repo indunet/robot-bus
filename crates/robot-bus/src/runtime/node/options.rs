@@ -25,10 +25,10 @@ pub struct NodeOptions {
     pub transport: String,
     /// WebSocket RPC server base URL when `transport == "ws"` (e.g. `http://127.0.0.1:15560`).
     pub ws_url: Option<String>,
-    /// Embedded console HTTP base URL (same origin as the API listen when co-located).
-    /// Filled by discovery when the broker announces it. Used by `rbus` / introspection
-    /// clients; topology registration goes over the message bus.
-    pub console_url: Option<String>,
+    /// Broker HTTP API base URL (same origin as the WebSocket listen when co-located).
+    /// Filled by discovery when the broker announces it. Used by discovery and
+    /// introspection clients. Topology registration and readiness go over the bus.
+    pub api_url: Option<String>,
     pub message_xsub: Option<String>,
     pub message_xpub: Option<String>,
     pub service_frontend: Option<String>,
@@ -49,7 +49,7 @@ impl NodeOptions {
             host: host.into(),
             transport: transport.into(),
             ws_url: None,
-            console_url: None,
+            api_url: None,
             message_xsub: None,
             message_xpub: None,
             service_frontend: None,
@@ -102,7 +102,7 @@ impl NodeOptions {
             host: "localhost".into(),
             transport: "ipc".into(),
             ws_url: None,
-            console_url: None,
+            api_url: None,
             message_xsub: Some(ipc_endpoint_in(dir, XSUB_CHANNEL)),
             message_xpub: Some(ipc_endpoint_in(dir, XPUB_CHANNEL)),
             service_frontend: Some(ipc_endpoint_in(dir, SERVICE_FRONTEND_CHANNEL)),
@@ -126,7 +126,7 @@ impl NodeOptions {
             host: "localhost".into(),
             transport: "inproc".into(),
             ws_url: None,
-            console_url: None,
+            api_url: None,
             message_xsub: Some(inproc_endpoint_with_prefix(prefix, XSUB_CHANNEL)),
             message_xpub: Some(inproc_endpoint_with_prefix(prefix, XPUB_CHANNEL)),
             service_frontend: Some(inproc_endpoint_with_prefix(
@@ -153,7 +153,7 @@ impl NodeOptions {
             host: "127.0.0.1".into(),
             transport: "ws".into(),
             ws_url: Some(url),
-            console_url: None,
+            api_url: None,
             message_xsub: None,
             message_xpub: None,
             service_frontend: None,

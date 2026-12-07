@@ -2,17 +2,11 @@
 
 mod api;
 mod bus_publish;
-mod control_plane;
 mod state;
-mod topic_lifecycle;
-mod topic_registry;
-mod topology_registry;
 
 pub use bus_publish::StatusPublisherHandle;
-pub use control_plane::ControlPlaneHandle;
 pub use state::{BrokerEndpoints, ConsoleState};
-pub use topic_registry::TopicTypeRegistry;
-pub use topology_registry::TopologyRegistry;
+pub use crate::broker::graph::{TopicTypeRegistry, TopologyRegistry};
 
 use std::future::Future;
 use std::net::SocketAddr;

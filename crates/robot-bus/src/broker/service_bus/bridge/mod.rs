@@ -42,6 +42,7 @@ use super::broker::{
     ERR_NO_WORKER, InFlightTable, WorkerRegistry, build_error_body, extend_hops, hop_contains,
 };
 use super::{ServiceBusConfig, ServiceMetrics};
+use crate::broker::graph::{WorkerGauge, WorkerKind};
 
 /// How often a joining link announces itself.
 const JOIN_INTERVAL: Duration = Duration::from_secs(1);
@@ -60,6 +61,7 @@ struct State {
     peers: Vec<PeerLink>,
     max_pending: usize,
     timeout: Duration,
+    workers: Arc<WorkerGauge>,
 }
 
 /// Run the federated service broker until `shutdown` is set.
@@ -70,6 +72,7 @@ pub fn run_federated(
     config: &ServiceBusConfig,
     shutdown: &AtomicBool,
     metrics: Option<&Arc<ServiceMetrics>>,
+    workers: Arc<WorkerGauge>,
     instance: Option<Uuid>,
 ) -> Result<()> {
     let broker_id = if config.broker_id.is_empty() {
@@ -108,6 +111,7 @@ pub fn run_federated(
         peers,
         max_pending: config.max_pending,
         timeout: Duration::from_millis(config.heartbeat_timeout_ms),
+        workers,
     };
     let pending_timeout = Duration::from_millis(config.pending_timeout_ms);
     let join_interval = JOIN_INTERVAL.min(Duration::from_millis(config.heartbeat_interval_ms));
@@ -170,6 +174,14 @@ pub fn run_federated(
 }
 
 impl State {
+    fn note_workers(&self, metrics: Option<&Arc<ServiceMetrics>>, name: &str) {
+        let count = self.registry.worker_count(name) as u64;
+        if let Some(m) = metrics {
+            m.set_workers(name, count);
+        }
+        self.workers.set(WorkerKind::Service, name, count);
+    }
+
     /// Announce ourselves on every joining link.
     fn send_joins(&mut self, backend: &Socket, now: Instant, interval: Duration) {
         for link in &mut self.peers {
@@ -499,7 +511,8 @@ impl State {
             self.registry.heartbeat(link_id, now);
         } else {
             self.registry
-                .register_federated(link_id.to_vec(), svc, now, via, origin, hop);
+                .register_federated(link_id.to_vec(), svc.clone(), now, via, origin, hop);
+            self.note_workers(None, &svc);
             self.sync(backend)?;
         }
         Ok(())
@@ -546,21 +559,20 @@ impl State {
                             learn_peer_broker_id(&mut self.peers, &via);
                             self.registry.register_federated(
                                 worker_id.to_vec(),
-                                svc_str,
+                                svc_str.clone(),
                                 now,
                                 via.clone(),
                                 via.clone(),
                                 via,
                             );
+                            self.note_workers(metrics, &svc_str);
                             self.sync(backend)?;
                         }
                     } else {
                         let svc_str = String::from_utf8_lossy(svc).into_owned();
                         self.registry
                             .register(worker_id.to_vec(), svc_str.clone(), now);
-                        if let Some(m) = metrics {
-                            m.set_workers(&svc_str, self.registry.worker_count(&svc_str) as u64);
-                        }
+                        self.note_workers(metrics, &svc_str);
                         self.sync(backend)?;
                     }
                 } else if cmd == CMD_HEARTBEAT {
@@ -569,6 +581,7 @@ impl State {
                     let svc_str = String::from_utf8_lossy(svc).into_owned();
                     if is_fed_identity(worker_id) {
                         self.registry.remove_service_binding(worker_id, &svc_str);
+                        self.note_workers(metrics, &svc_str);
                         // Only reclaim when the identity is fully gone.
                         if !self.registry.is_alive(worker_id) {
                             reclaim_worker_inflight(
@@ -593,10 +606,8 @@ impl State {
                             worker_id,
                             metrics,
                         )?;
-                        if let Some(m) = metrics {
-                            for s in svcs {
-                                m.set_workers(&s, self.registry.worker_count(&s) as u64);
-                            }
+                        for s in svcs {
+                            self.note_workers(metrics, &s);
                         }
                     }
                     self.sync(backend)?;
@@ -621,12 +632,13 @@ impl State {
                 } else {
                     self.registry.register_federated(
                         worker_id.to_vec(),
-                        svc,
+                        svc.clone(),
                         now,
                         via,
                         origin,
                         hop,
                     );
+                    self.note_workers(metrics, &svc);
                     self.sync(backend)?;
                 }
                 Ok(())
@@ -762,7 +774,7 @@ impl State {
         metrics: Option<&Arc<ServiceMetrics>>,
     ) -> Result<()> {
         let dead = self.registry.sweep_dead(now, self.timeout);
-        for wid in dead {
+        for (wid, svcs) in dead {
             reclaim_worker_inflight(
                 frontend,
                 backend,
@@ -772,6 +784,9 @@ impl State {
                 &wid,
                 metrics,
             )?;
+            for svc in svcs {
+                self.note_workers(metrics, &svc);
+            }
         }
 
         // Links whose peer went quiet.

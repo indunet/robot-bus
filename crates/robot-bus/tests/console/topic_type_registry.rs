@@ -287,7 +287,7 @@ fn typed_publisher_restores_metadata_after_broker_restart() {
     thread::sleep(Duration::from_millis(200));
 
     let mut opts = NodeOptions::tcp();
-    opts.console_url = Some(console_url.clone());
+    opts.api_url = Some(console_url.clone());
     opts.message_xsub = Some(broker.message.xsub_bind.clone());
     opts.message_xpub = Some(broker.message.xpub_bind.clone());
     opts.service_frontend = Some(broker.service.frontend_bind.clone());
@@ -335,7 +335,7 @@ fn typed_publisher_restores_metadata_after_broker_restart() {
 
 fn tcp_node_on_broker(name: &str, broker: &RobotBusBroker, console_url: &str) -> Node {
     let mut opts = NodeOptions::tcp();
-    opts.console_url = Some(console_url.to_string());
+    opts.api_url = Some(console_url.to_string());
     opts.message_xsub = Some(broker.message.xsub_bind.clone());
     opts.message_xpub = Some(broker.message.xpub_bind.clone());
     opts.service_frontend = Some(broker.service.frontend_bind.clone());

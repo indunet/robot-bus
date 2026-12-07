@@ -187,7 +187,7 @@ fn echo_server(
     on_request: robot_bus::runtime::ServiceHandler,
 ) -> (Node, MultiThreadedExecutor) {
     let opts = NodeOptions {
-        console_url: Some(url.into()),
+        api_url: Some(url.into()),
         ..NodeOptions::tcp()
     };
     let mut node = Node::with_options("reliability-backend", opts);

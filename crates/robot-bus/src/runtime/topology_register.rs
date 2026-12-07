@@ -1,9 +1,8 @@
 //! Best-effort topology endpoint registration on the broker control plane.
 //!
-//! The first register and the final unregister run on helper threads. Callers
-//! such as `create_publisher` must not wait out the RPC: with the console
-//! disabled there is no worker, and the client would otherwise block until its
-//! own timeout (the broker holds a worker-less request until `pending_timeout`).
+//! The first register and the final unregister run on helper threads so
+//! `create_publisher` does not wait on the control-plane RPC. The broker graph
+//! plane always serves these services.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

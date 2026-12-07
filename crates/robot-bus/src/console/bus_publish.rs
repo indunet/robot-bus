@@ -10,14 +10,14 @@ use crate::console_topics;
 use crate::message_bus::Publisher;
 use crate::robot_bus_interfaces::msg::v1::{
     ActionStats, ActionStatsList, BrokerStatus, ConsoleEvent, ServiceStats, ServiceStatsList,
-    TopicDemandSnapshot, TopicStats, TopicStatsList, TopicSubscriberCount, TopologyEdge,
-    TopologyNode, TopologySnapshot,
+    TopicStats, TopicStatsList, TopologyEdge, TopologyNode, TopologySnapshot,
 };
+
+use crate::broker::graph::topology_registry::{self, TopologyGraph};
 
 use super::state::{
     ConsoleState, EventPoll, EventWait, LogEntryDto, TopicRate, broker_error_total, quantize_hz,
 };
-use super::topology_registry::{self, TopologyGraph};
 
 pub fn encode_status(state: &ConsoleState) -> Vec<u8> {
     let rates = state.rates();
@@ -51,20 +51,6 @@ pub fn encode_topics(state: &ConsoleState) -> Vec<u8> {
         topics: merged_topics(state)
             .into_iter()
             .map(TopicStats::from)
-            .collect(),
-    }
-    .encode_to_vec()
-}
-
-/// Slim 1 Hz view for lazy bridges: topic name, subscriber count, and the
-/// demand revision. Skips rates, types, and the rest of [`TopicStats`].
-fn encode_topic_demand_snapshot(state: &ConsoleState) -> Vec<u8> {
-    let (revision, topics) = state.topology.subscriber_demand_snapshot();
-    TopicDemandSnapshot {
-        revision,
-        topics: topics
-            .into_iter()
-            .map(|(topic, subscribers)| TopicSubscriberCount { topic, subscribers })
             .collect(),
     }
     .encode_to_vec()
@@ -182,7 +168,7 @@ fn unix_ms() -> u64 {
 
 /// Union of rate, type-registry, and topology rows, sorted by topic name.
 pub(super) fn merged_topics(state: &ConsoleState) -> Vec<MergedTopic> {
-    super::topic_lifecycle::reap_stale_topics(state);
+    crate::broker::graph::reap_stale_topics(&state.graph);
     let now_ms = unix_ms();
     let rates = state.rates();
     let type_map: HashMap<String, String> = state.topic_types.snapshot().into_iter().collect();
@@ -232,7 +218,7 @@ pub(super) fn merged_topics(state: &ConsoleState) -> Vec<MergedTopic> {
 /// live publisher/subscriber counts. `rates()` still clones the cached view;
 /// this only skips assembling every other row.
 pub(super) fn merged_topic(state: &ConsoleState, name: &str) -> Option<MergedTopic> {
-    super::topic_lifecycle::reap_stale_topics(state);
+    crate::broker::graph::reap_stale_topics(&state.graph);
     let now_ms = unix_ms();
     let rates = state.rates();
     let rate = rates
@@ -281,7 +267,7 @@ fn merged_row(
         last_seen: t.last_seen_unix_ms,
         age_ms: topic_age_ms(t.last_seen_unix_ms, now_ms),
         idle,
-        status: super::topic_lifecycle::topic_status(publishers, subscribers, idle),
+        status: crate::broker::graph::topic_status(publishers, subscribers, idle),
         total_msgs: t.total_msgs,
         subscribers,
         publishers,
@@ -411,13 +397,6 @@ impl StatusPublisherHandle {
                         break;
                     }
                     let _ = publisher.publish(console_topics::TOPICS, &encode_topics(&state));
-                    if stop_flag.load(std::sync::atomic::Ordering::Relaxed) {
-                        break;
-                    }
-                    let _ = publisher.publish(
-                        console_topics::TOPIC_DEMAND_SNAPSHOT,
-                        &encode_topic_demand_snapshot(&state),
-                    );
                     if stop_flag.load(std::sync::atomic::Ordering::Relaxed) {
                         break;
                     }

@@ -200,14 +200,14 @@ fn lazy_and_eager_routes_independent_at_runtime() {
 }
 
 #[test]
-fn no_console_lazy_falls_back_eager() {
+fn no_console_lazy_stays_off_until_a_subscriber() {
     let _guard = lock_brokers();
     let broker = RobotBusBroker::start(ephemeral_robot_bus_config()).expect("broker");
     let opts = node_options_from_broker(&broker);
     let topic = format!("/lazy_noconsole_{}", std::process::id());
 
     let mut bridge = Ros2Bridge::new(format!("noconsole_bridge_{}", std::process::id()))
-        .bus_options(opts)
+        .bus_options(opts.clone())
         .from_ros(&topic, ros_qos())
         .to_bus(&topic, bus_qos())
         .mapper(StdMsgsStringMapper)
@@ -217,11 +217,24 @@ fn no_console_lazy_falls_back_eager() {
         .expect("build");
 
     assert!(!bridge.has_ros_subscription(&topic));
-    wait_until(
-        &mut bridge,
-        CONSOLE_DETECT_TIMEOUT + Duration::from_secs(1),
-        |b| b.has_ros_subscription(&topic),
-    );
+    // The graph plane still publishes demand when the console HTTP server is off,
+    // so the route must not fall back to an eager ROS subscription.
+    let deadline = Instant::now() + CONSOLE_DETECT_TIMEOUT + Duration::from_secs(1);
+    while Instant::now() < deadline {
+        let _ = bridge.spin_once(Duration::from_millis(20));
+        assert!(
+            !bridge.has_ros_subscription(&topic),
+            "lazy route subscribed with no bus subscriber"
+        );
+    }
+
+    let mut listener = Node::with_options("noconsole_listener", opts);
+    let _sub = listener
+        .create_subscription_raw(&topic, Arc::new(|_| {}), None)
+        .expect("bus sub");
+    wait_until(&mut bridge, Duration::from_secs(3), |b| {
+        b.has_ros_subscription(&topic)
+    });
 
     broker.stop().expect("stop");
 }

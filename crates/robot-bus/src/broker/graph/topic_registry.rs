@@ -3,7 +3,7 @@
 //! The first name is kept while a publisher that claimed it is still connected.
 //! A later different name is recorded as a conflict. It replaces the kept name
 //! once those publishers are gone and the original claim is older than
-//! [`TYPE_CLAIM_GRACE_MS`]. [`super::topic_lifecycle`] drops topics that have
+//! [`TYPE_CLAIM_GRACE_MS`]. [`crate::broker::graph::topic_lifecycle`] drops topics that have
 //! no endpoints and no traffic.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};

@@ -54,6 +54,10 @@ pub(super) enum StreamKind {
         event_tx: Sender<Result<ActionMessage>>,
         feedback_callback: Option<RawActionFeedbackCallback>,
     },
+    /// One subscription stream whose payloads are the raw topic messages.
+    Watch {
+        tx: Sender<Vec<u8>>,
+    },
 }
 
 struct StreamState {
@@ -98,6 +102,26 @@ pub(crate) struct WsGoalSession {
     pub(crate) goal_id: String,
     pub(crate) events: std::sync::mpsc::Receiver<Result<ActionMessage>>,
     pub(crate) abort: WsCancelHandle,
+}
+
+pub(crate) struct TopicWatch {
+    rx: std::sync::mpsc::Receiver<Vec<u8>>,
+    cancel: WsCancelHandle,
+}
+
+impl TopicWatch {
+    pub(crate) fn recv_timeout(
+        &self,
+        timeout: Duration,
+    ) -> std::result::Result<Vec<u8>, std::sync::mpsc::RecvTimeoutError> {
+        self.rx.recv_timeout(timeout)
+    }
+}
+
+impl Drop for TopicWatch {
+    fn drop(&mut self) {
+        self.cancel.abort();
+    }
 }
 
 impl WsConnection {
@@ -171,6 +195,29 @@ impl WsClientContext {
             goal_id,
             events: event_rx,
             abort: WsCancelHandle {
+                conn: Arc::clone(&self.conn),
+                stream_id,
+                cancelled: Arc::new(AtomicBool::new(false)),
+            },
+        })
+    }
+
+    /// Subscribe until the returned handle is dropped. Payloads are topic bodies.
+    pub(crate) fn watch_topic(&self, topic: &str) -> Result<TopicWatch> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let stream_id = self.conn.alloc_stream_id();
+        self.conn.handle.block_on(self.start_stream(
+            stream_id,
+            RequestHeader::Subscribe {
+                topic: topic.to_string(),
+                qos_depth: 0,
+            },
+            Vec::new(),
+            StreamKind::Watch { tx },
+        ))?;
+        Ok(TopicWatch {
+            rx,
+            cancel: WsCancelHandle {
                 conn: Arc::clone(&self.conn),
                 stream_id,
                 cancelled: Arc::new(AtomicBool::new(false)),
@@ -453,6 +500,11 @@ fn handle_inbound_frame(streams: &mut HashMap<u32, StreamState>, frame: Frame) {
                         inbox.push(*id, payload);
                     }
                 }
+                StreamKind::Watch { tx } => {
+                    if let Ok((_, payload)) = decode_subscribe_data(&payload) {
+                        let _ = tx.send(payload);
+                    }
+                }
                 StreamKind::Unary { data, .. } => {
                     *data = Some(payload);
                 }
@@ -519,6 +571,7 @@ fn handle_inbound_frame(streams: &mut HashMap<u32, StreamState>, frame: Frame) {
                         let _ = done.send(());
                     }
                 }
+                StreamKind::Watch { .. } => {}
                 StreamKind::Action { event_tx, .. } => {
                     let _ = event_tx;
                 }
@@ -541,6 +594,9 @@ fn fail_stream(kind: StreamKind, err: BusError) {
             if let Some(done) = done {
                 let _ = done.send(());
             }
+        }
+        StreamKind::Watch { .. } => {
+            let _ = err;
         }
     }
 }

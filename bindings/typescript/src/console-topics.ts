@@ -14,6 +14,8 @@ export const BRIDGES = "/robot_bus/bridges";
 export const TOPOLOGY_REGISTER = "/robot_bus/topology/register";
 export const TOPOLOGY_UNREGISTER = "/robot_bus/topology/unregister";
 export const TOPIC_TYPE_REGISTER = "/robot_bus/topic_type/register";
+export const GRAPH_LOOKUP = "/robot_bus/graph/lookup";
+export const GRAPH_AVAILABILITY = "/robot_bus/graph/availability";
 
 export const SNAPSHOT_PUBLISH = [STATUS, TOPICS, SERVICES, ACTIONS, TOPOLOGY, EVENTS] as const;
 

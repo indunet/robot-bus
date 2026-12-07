@@ -15,6 +15,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use super::action_bus::ActionMetrics;
+use super::graph::{GraphHandle, GraphState, WorkerGauge};
 use super::message_bus::MessageMetrics;
 use super::service_bus::ServiceMetrics;
 use crate::discovery::{
@@ -31,7 +32,7 @@ use crate::transports::{
 #[cfg(all(feature = "console-api", not(feature = "ws")))]
 use crate::console::serve_on_listener as serve_console_on_listener;
 #[cfg(feature = "console-api")]
-use crate::console::{BrokerEndpoints, ConsoleState, ControlPlaneHandle, StatusPublisherHandle};
+use crate::console::{BrokerEndpoints, ConsoleState, StatusPublisherHandle};
 #[cfg(all(feature = "console-api", feature = "demo-tank"))]
 use crate::tank::{TankEndpoints, TankManager};
 #[cfg(feature = "ws")]
@@ -266,8 +267,7 @@ pub struct RobotBusBroker {
     console: Option<ConsoleHttpHandle>,
     #[cfg(feature = "console-api")]
     status_pub: Option<StatusPublisherHandle>,
-    #[cfg(feature = "console-api")]
-    control_plane: Option<ControlPlaneHandle>,
+    graph: GraphHandle,
     #[cfg(feature = "console-api")]
     console_listen: Option<SocketAddr>,
     #[cfg(all(feature = "console-api", feature = "demo-tank"))]
@@ -398,8 +398,10 @@ impl RobotBusBroker {
         config.action.bind_opts = bind_opts.clone();
 
         let advertise_host = explicit_advertise_host(&config.discovery).map(str::to_owned);
+        let (workers, availability) = WorkerGauge::pair();
         // Capture metrics only when the console will read them — otherwise keep
         // the message bus on a plain proxy_steerable with zero monitoring overhead.
+        // Worker counts live on `workers` either way.
         #[cfg(feature = "console-api")]
         let message_metrics = if config.console.enabled {
             Some(MessageMetrics::new())
@@ -408,6 +410,7 @@ impl RobotBusBroker {
         };
         #[cfg(not(feature = "console-api"))]
         let message_metrics = None;
+        let graph = GraphState::new(message_metrics.clone(), Arc::clone(&workers));
 
         let message = MessageBusBroker::start_with_zmq(
             zmq.clone(),
@@ -427,14 +430,24 @@ impl RobotBusBroker {
             zmq.clone(),
             config.service.clone(),
             service_metrics,
+            Arc::clone(&workers),
             inproc.instance,
         )?;
         let action = ActionBusBroker::start_with_zmq(
             zmq,
             config.action.clone(),
             action_metrics,
+            workers,
             inproc.instance,
         )?;
+        let graph_plane = GraphHandle::start(
+            Arc::clone(&graph),
+            bind_to_connect(&message.xpub_bind),
+            bind_to_connect(&message.xsub_bind),
+            bind_to_connect(&service.backend_bind),
+            availability,
+        )
+        .context("start broker graph plane")?;
 
         let tcp_binds = [
             message.xsub_bind.as_str(),
@@ -559,8 +572,9 @@ impl RobotBusBroker {
                 service_backend: bind_to_connect(&service.backend_bind),
                 action_backend: bind_to_connect(&action.backend_bind),
             });
-            Some(ConsoleState::new(
+            Some(ConsoleState::from_graph(
                 endpoints,
+                Arc::clone(&graph),
                 message.metrics.clone(),
                 service.metrics.clone(),
                 action.metrics.clone(),
@@ -615,26 +629,15 @@ impl RobotBusBroker {
             None => None,
         };
 
-        // Control-plane subscriber + 1 Hz status publisher (feature `console`),
-        // regardless of whether the console shares the gRPC port or has its own.
+        // 1 Hz status snapshots stay with the console. Topology, types, and
+        // topic demand are published by the graph plane started above.
         #[cfg(feature = "console-api")]
-        let (status_pub, control_plane) = match &console_state {
-            Some(state) => {
-                let control_plane = ControlPlaneHandle::start(
-                    state.clone(),
-                    bind_to_connect(&message.xpub_bind),
-                    bind_to_connect(&message.xsub_bind),
-                    bind_to_connect(&service.backend_bind),
-                )
-                .context("start console control plane")?;
-                let status_pub = StatusPublisherHandle::start(
-                    state.clone(),
-                    bind_to_connect(&message.xsub_bind),
-                )
-                .context("start console status publisher")?;
-                (Some(status_pub), Some(control_plane))
-            }
-            None => (None, None),
+        let status_pub = match &console_state {
+            Some(state) => Some(
+                StatusPublisherHandle::start(state.clone(), bind_to_connect(&message.xsub_bind))
+                    .context("start console status publisher")?,
+            ),
+            None => None,
         };
 
         #[cfg(feature = "console-api")]
@@ -673,8 +676,7 @@ impl RobotBusBroker {
             console,
             #[cfg(feature = "console-api")]
             status_pub,
-            #[cfg(feature = "console-api")]
-            control_plane,
+            graph: graph_plane,
             #[cfg(feature = "console-api")]
             console_listen,
             #[cfg(all(feature = "console-api", feature = "demo-tank"))]
@@ -721,10 +723,7 @@ impl RobotBusBroker {
         if let Some(status_pub) = self.status_pub.as_ref() {
             status_pub.request_stop();
         }
-        #[cfg(feature = "console-api")]
-        if let Some(control_plane) = self.control_plane.as_ref() {
-            control_plane.request_stop();
-        }
+        self.graph.request_stop();
         #[cfg(feature = "console-api")]
         thread::sleep(Duration::from_millis(50));
 
@@ -740,10 +739,7 @@ impl RobotBusBroker {
         if let Some(status_pub) = self.status_pub {
             status_pub.stop();
         }
-        #[cfg(feature = "console-api")]
-        if let Some(control_plane) = self.control_plane {
-            control_plane.stop();
-        }
+        self.graph.stop();
 
         let action = self.action.stop();
         let service = self.service.stop();

@@ -29,7 +29,7 @@ fn broker_config(local_transports: bool) -> RobotBusConfig {
 
 fn auto_options(broker: &RobotBusBroker) -> NodeOptions {
     NodeOptions {
-        console_url: Some(broker.api_url()),
+        api_url: Some(broker.api_url()),
         ..NodeOptions::auto()
     }
 }
@@ -155,7 +155,7 @@ fn explicit_transports_are_not_overridden() {
     let ctx = Context::new();
     let broker = RobotBusBroker::start_with_context(&ctx, broker_config(true)).unwrap();
     let tcp = NodeOptions {
-        console_url: Some(broker.api_url()),
+        api_url: Some(broker.api_url()),
         ..NodeOptions::tcp()
     };
     let node = connect(Some(&ctx), "explicit-tcp", tcp);

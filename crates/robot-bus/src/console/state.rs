@@ -14,8 +14,8 @@ use crate::broker::service_bus::{ServiceMetrics, ServiceMetricsSnapshot};
 #[cfg(feature = "demo-tank")]
 use crate::tank::TankManager;
 
-use super::topic_registry::TopicTypeRegistry;
-use super::topology_registry::TopologyRegistry;
+use crate::broker::graph::GraphLog;
+use crate::broker::graph::{GraphState, TopicTypeRegistry, TopologyRegistry, WorkerGauge};
 
 const EVENT_RING_CAP: usize = 500;
 const EVENT_BROADCAST_CAP: usize = 64;
@@ -178,9 +178,10 @@ pub struct ConsoleState {
     pub metrics: Arc<MessageMetrics>,
     pub service_metrics: Arc<ServiceMetrics>,
     pub action_metrics: Arc<ActionMetrics>,
+    pub graph: Arc<GraphState>,
     pub topic_types: Arc<TopicTypeRegistry>,
     pub topology: Arc<TopologyRegistry>,
-    pub events: EventLog,
+    pub events: Arc<EventLog>,
     /// Lazy tank singleton (started on first console TANK session).
     #[cfg(feature = "demo-tank")]
     pub tank: Arc<TankManager>,
@@ -193,6 +194,14 @@ pub struct ConsoleState {
     act_rate: Mutex<Option<ActRateSample>>,
 }
 
+struct EventLogSink(Arc<EventLog>);
+
+impl GraphLog for EventLogSink {
+    fn emit(&self, level: &str, source: &str, message: String) {
+        self.0.emit(level, source, message);
+    }
+}
+
 impl ConsoleState {
     pub fn new(
         endpoints: BrokerEndpoints,
@@ -203,6 +212,33 @@ impl ConsoleState {
         tank_enabled: bool,
         docs_enabled: bool,
     ) -> Arc<Self> {
+        let graph = GraphState::new(Some(Arc::clone(&metrics)), WorkerGauge::detached());
+        Self::from_graph(
+            endpoints,
+            graph,
+            metrics,
+            service_metrics,
+            action_metrics,
+            #[cfg(feature = "demo-tank")]
+            tank,
+            tank_enabled,
+            docs_enabled,
+        )
+    }
+
+    /// Share the broker graph plane. Topic types and topology are that plane's registries.
+    pub fn from_graph(
+        endpoints: BrokerEndpoints,
+        graph: Arc<GraphState>,
+        metrics: Arc<MessageMetrics>,
+        service_metrics: Arc<ServiceMetrics>,
+        action_metrics: Arc<ActionMetrics>,
+        #[cfg(feature = "demo-tank")] tank: Arc<TankManager>,
+        tank_enabled: bool,
+        docs_enabled: bool,
+    ) -> Arc<Self> {
+        let events = Arc::new(EventLog::new());
+        graph.set_log(Arc::new(EventLogSink(Arc::clone(&events))));
         let state = Arc::new(Self {
             started_at: Instant::now(),
             version: env!("CARGO_PKG_VERSION"),
@@ -211,9 +247,10 @@ impl ConsoleState {
             metrics,
             service_metrics,
             action_metrics,
-            topic_types: TopicTypeRegistry::new(),
-            topology: TopologyRegistry::new(),
-            events: EventLog::new(),
+            topic_types: Arc::clone(&graph.topic_types),
+            topology: Arc::clone(&graph.topology),
+            graph,
+            events,
             #[cfg(feature = "demo-tank")]
             tank,
             tank_enabled: tank_enabled && cfg!(feature = "demo-tank"),

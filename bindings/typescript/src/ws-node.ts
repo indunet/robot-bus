@@ -8,11 +8,16 @@
 
 import { decode, type MessageType } from "./typed.js";
 import {
+  GRAPH_AVAILABILITY,
+  GRAPH_LOOKUP,
   TOPIC_TYPE_REGISTER,
   TOPOLOGY_REGISTER,
   TOPOLOGY_UNREGISTER,
 } from "./console-topics.js";
 import {
+  GraphAvailability,
+  GraphLookup,
+  GraphLookupResult,
   TopologyRegister,
   TopologyUnregister,
   TopicTypeRegister,
@@ -72,10 +77,10 @@ const DEFAULT_TOPOLOGY_REFRESH_MS = 10_000;
 export interface WsNodeOptions {
   /**
    * When `null`, disables topology and topic-type registration.
-   * Otherwise registration uses the broker control-plane services via WebSocket
-   * RPC (same server host as this node). The option name is retained for API compat.
+   * Otherwise registration uses the broker graph services via WebSocket RPC.
+   * The value is not a URL; pass any string, or omit it, to keep registration on.
    */
-  consoleUrl?: string | null;
+  apiUrl?: string | null;
   /** Topology lease refresh interval. Defaults to 10 seconds. */
   topologyRefreshMs?: number;
 }
@@ -163,7 +168,7 @@ export class WsNode {
     this.name = name;
     this.url = url.replace(/\/$/, "");
     this.session = (sessionFactory ?? ((u) => new WsSession(u)))(this.url);
-    this.topologyEnabled = options.consoleUrl !== null;
+    this.topologyEnabled = options.apiUrl !== null;
     this.topologyRefreshMs = Math.max(100, options.topologyRefreshMs ?? DEFAULT_TOPOLOGY_REFRESH_MS);
     this.session.onConnection((event, reason) => {
       if (this.connection === "shutdown") return;
@@ -498,24 +503,23 @@ export class WsNode {
     this.start();
   }
 
-  /** Best-effort readiness via console metrics (`workers > 0`). */
+  /** Best-effort readiness via the broker graph (`workers > 0`). */
   async entityHasWorkers(
     kind: "services" | "actions",
     name: string,
   ): Promise<boolean> {
     try {
-      const res = await fetch(`${this.url}/api/v1/${kind}`);
-      if (!res.ok) return false;
-      const body = (await res.json()) as {
-        services?: Array<{ name: string; workers?: number }>;
-        actions?: Array<{ name: string; workers?: number }>;
-      };
-      const list = kind === "services" ? body.services ?? [] : body.actions ?? [];
-      const strip = (s: string) => (s.startsWith("/") ? s.slice(1) : s);
-      const entry = list.find(
-        (e) => e.name === name || strip(e.name) === strip(name),
+      const raw = await this.callService(
+        GRAPH_LOOKUP,
+        GraphLookup.toBinary(
+          GraphLookup.create({
+            kind: kind === "services" ? "service" : "action",
+            name,
+          }),
+        ),
+        0.2,
       );
-      return (entry?.workers ?? 0) > 0;
+      return Number(GraphLookupResult.fromBinary(raw).workers ?? 0) > 0;
     } catch {
       return false;
     }
@@ -526,14 +530,39 @@ export class WsNode {
     name: string,
     timeoutSeconds?: number,
   ): Promise<boolean> {
+    if (await this.entityHasWorkers(kind, name)) return true;
+    const want = kind === "services" ? "service" : "action";
+    const strip = (s: string) => (s.startsWith("/") ? s.slice(1) : s);
+    let wake: (() => void) | undefined;
+    const onAvailability = (payload: Uint8Array) => {
+      try {
+        const msg = GraphAvailability.fromBinary(payload);
+        if (
+          msg.kind === want &&
+          (msg.name === name || strip(msg.name) === strip(name)) &&
+          Number(msg.workers ?? 0) > 0
+        ) {
+          wake?.();
+        }
+      } catch {
+        // Ignore a malformed availability message.
+      }
+    };
+    this.createSubscription(GRAPH_AVAILABILITY, onAvailability);
+    if (await this.entityHasWorkers(kind, name)) return true;
     const deadline =
       timeoutSeconds === undefined
         ? undefined
         : Date.now() + timeoutSeconds * 1000;
     for (;;) {
+      const remaining = deadline === undefined ? 200 : deadline - Date.now();
+      if (deadline !== undefined && remaining <= 0) return false;
+      await new Promise<void>((resolve) => {
+        wake = resolve;
+        setTimeout(resolve, Math.min(200, Math.max(0, remaining)));
+      });
+      wake = undefined;
       if (await this.entityHasWorkers(kind, name)) return true;
-      if (deadline !== undefined && Date.now() >= deadline) return false;
-      await new Promise((r) => setTimeout(r, 50));
     }
   }
 

@@ -92,7 +92,15 @@ pub fn run_with_shutdown_ctx_bound(
     metrics: Option<Arc<ActionMetrics>>,
     bound_tx: Option<SyncSender<(String, String)>>,
 ) -> Result<()> {
-    run_bound(context, config, shutdown, metrics, bound_tx, None)
+    run_bound(
+        context,
+        config,
+        shutdown,
+        metrics,
+        crate::broker::graph::WorkerGauge::detached(),
+        bound_tx,
+        None,
+    )
 }
 
 pub(super) fn run_bound(
@@ -100,6 +108,7 @@ pub(super) fn run_bound(
     config: ActionBusConfig,
     shutdown: Arc<AtomicBool>,
     metrics: Option<Arc<ActionMetrics>>,
+    workers: Arc<crate::broker::graph::WorkerGauge>,
     bound_tx: Option<SyncSender<(String, String)>>,
     instance: Option<uuid::Uuid>,
 ) -> Result<()> {
@@ -172,6 +181,7 @@ pub(super) fn run_bound(
         &config,
         &shutdown,
         metrics.as_ref(),
+        workers,
         instance,
     )
     .context("action broker loop")?;

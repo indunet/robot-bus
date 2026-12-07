@@ -1,4 +1,4 @@
-//! Best-effort endpoint registry for console topology (control plane only).
+//! Best-effort endpoint registry for broker graph (control plane only).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -97,7 +97,7 @@ pub struct TopologyGraph {
     pub edges: Vec<TopologyGraphEdge>,
 }
 
-/// Build the console topology graph from live endpoints plus optional rates.
+/// Build the broker graph graph from live endpoints plus optional rates.
 ///
 /// `topic_ops` / `service_ops` / `action_ops` are ops-per-second keyed by name
 /// (topic `msg_per_sec`, service `calls_per_sec`, action `runs_per_sec`).

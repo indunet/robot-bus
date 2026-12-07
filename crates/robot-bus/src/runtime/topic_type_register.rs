@@ -3,6 +3,7 @@
 use prost::Message;
 
 use crate::console_topics;
+use crate::runtime::console_ready;
 use crate::robot_bus_interfaces::msg::v1::TopicTypeRegister;
 use crate::service_bus::ServiceClient;
 use crate::transports;
@@ -52,7 +53,7 @@ pub fn register_topic_type(
             )
         },
     ) {
-        Ok(_) => {}
+        Ok(body) => console_ready::log_type_register(topic, type_name, &body),
         Err(err) => {
             log::warn!("topic type register {topic} -> {type_name} failed ({endpoint}): {err}");
         }

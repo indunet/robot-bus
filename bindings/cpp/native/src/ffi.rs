@@ -104,7 +104,7 @@ pub(crate) fn node_options(
         host: host.into(),
         transport: transport.into(),
         ws_url: None,
-        console_url: None,
+        api_url: None,
         message_xsub,
         message_xpub,
         service_frontend,

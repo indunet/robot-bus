@@ -91,7 +91,7 @@ impl NodeBackend for WsBackend {
         true
     }
 
-    fn console_url_fallback(&self, options: &NodeOptions) -> Option<String> {
+    fn api_url_fallback(&self, options: &NodeOptions) -> Option<String> {
         #[cfg(feature = "ws")]
         {
             return options.ws_url.clone().filter(|s| !s.trim().is_empty());
@@ -377,20 +377,19 @@ impl NodeBackend for WsBackend {
         let _ = hwm;
         self.ensure_session(core)?;
         let topology = Some(core.start_topology_guard("service_client", service_name));
-        let console_url = core.console_url_opt(self.console_url_fallback(&core.options));
         #[cfg(feature = "ws")]
         {
             let ctx = self.runtime(core)?.client_context();
             return Ok(NodeServiceClientRaw {
                 inner: ServiceClientInner::Ws(ctx),
                 service_name: service_name.to_string(),
-                console_url,
+                message_xpub: None,
                 _topology: topology,
             });
         }
         #[cfg(not(feature = "ws"))]
         {
-            let _ = (topology, console_url);
+            let _ = topology;
             let _ = core.options.service_frontend_endpoint()?;
             Err(no_zmq_executor())
         }
@@ -435,20 +434,20 @@ impl NodeBackend for WsBackend {
         let _ = hwm;
         self.ensure_session(core)?;
         let topology = Some(core.start_topology_guard("action_client", action_name));
-        let console_url = core.console_url_opt(self.console_url_fallback(&core.options));
         #[cfg(feature = "ws")]
         {
             let ctx = self.runtime(core)?.client_context();
             return Ok(NodeActionClientRaw {
                 inner: ActionClientInner::Ws(ctx),
                 action_name: action_name.to_string(),
-                console_url,
+                service_frontend: None,
+                message_xpub: None,
                 _topology: topology,
             });
         }
         #[cfg(not(feature = "ws"))]
         {
-            let _ = (topology, console_url);
+            let _ = topology;
             let _ = core.options.action_frontend_endpoint()?;
             Err(no_zmq_executor())
         }

@@ -67,7 +67,7 @@ Rust 和 C++ 的对应写法见 [`examples/ros2_bridge`](../../examples/ros2_bri
 
 - bus 上没有任何注册项时，主循环休眠而不是空转；C++ `spin_once` 的超时有上限。
 - Rust 和 C++ 新增 `run()`：阻塞到关闭，并把执行器的失败传出来。
-- 没有控制台（`--no-console`）时，lazy 桥会退回 eager 订阅。
+- 需求主题一直沉默时，lazy 桥会退回 eager 订阅。`--no-console` 仍会发布这些主题，lazy 路由保持懒订阅。
 - Rust 的 bus 错误是类型化的（`BusError::NothingRegistered`、`Timeout`、`Protocol`），不再按消息文本分类；Python 和 C++ 仍按消息文本匹配。
 - Rust 桥里的阻塞等待不再用空 waker 轮询。
 

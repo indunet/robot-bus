@@ -137,7 +137,7 @@ impl NodeBackend for ZmqBackend {
         options.needs_endpoint_discover()
     }
 
-    fn console_url_fallback(&self, _options: &NodeOptions) -> Option<String> {
+    fn api_url_fallback(&self, _options: &NodeOptions) -> Option<String> {
         None
     }
 
@@ -386,7 +386,6 @@ impl NodeBackend for ZmqBackend {
         self.ensure_session(core)?;
         let topology = Some(core.start_topology_guard("service_client", service_name));
         let endpoint = core.options.service_frontend_endpoint()?;
-        let console_url = core.console_url_opt(self.console_url_fallback(&core.options));
         Ok(NodeServiceClientRaw {
             inner: ServiceClientInner::Zmq(BusServiceClient::with_context_hwm(
                 core.context.zmq(),
@@ -394,7 +393,7 @@ impl NodeBackend for ZmqBackend {
                 hwm,
             )?),
             service_name: service_name.to_string(),
-            console_url,
+            message_xpub: core.options.message_xpub.clone(),
             _topology: topology,
         })
     }
@@ -457,7 +456,6 @@ impl NodeBackend for ZmqBackend {
         self.ensure_session(core)?;
         let topology = Some(core.start_topology_guard("action_client", action_name));
         let endpoint = core.options.action_frontend_endpoint()?;
-        let console_url = core.console_url_opt(self.console_url_fallback(&core.options));
         Ok(NodeActionClientRaw {
             inner: ActionClientInner::Zmq {
                 context: core.context.clone_zmq(),
@@ -465,7 +463,8 @@ impl NodeBackend for ZmqBackend {
                 hwm: Mutex::new(hwm),
             },
             action_name: action_name.to_string(),
-            console_url,
+            service_frontend: core.options.service_frontend.clone(),
+            message_xpub: core.options.message_xpub.clone(),
             _topology: topology,
         })
     }

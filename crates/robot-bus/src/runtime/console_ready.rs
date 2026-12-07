@@ -1,17 +1,22 @@
-//! Best-effort readiness probes via broker console HTTP metrics.
-//!
-//! `service_is_ready` / `wait_for_action_server` poll `GET {console}/api/v1/services|actions`
-//! and treat `workers > 0` as ready. This is not DDS graph discovery.
+//! Readiness via the broker graph plane (`/robot_bus/graph/lookup` and
+//! `/robot_bus/graph/availability`). This does not use the console HTTP API.
 
 use std::thread;
 use std::time::{Duration, Instant};
 
-use serde::Deserialize;
+use prost::Message;
 
-use crate::discovery::normalize_api_base;
+use crate::console_topics;
+use crate::message_bus::Subscriber;
+use crate::robot_bus_interfaces::msg::v1::{GraphAvailability, GraphLookup, GraphLookupResult};
+use crate::service_bus::ServiceClient;
+use crate::zmq::Context as ZmqContext;
+use crate::zmq_helpers::HighWaterMark;
 
-/// Default console base when [`crate::NodeOptions::console_url`] is unset.
+/// Default API base kept for callers that still name the broker HTTP port.
 pub const DEFAULT_CONSOLE_URL: &str = "http://127.0.0.1:15560";
+
+const LOOKUP_TIMEOUT: Duration = Duration::from_millis(200);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadyKind {
@@ -20,47 +25,12 @@ pub enum ReadyKind {
 }
 
 impl ReadyKind {
-    fn path(self) -> &'static str {
+    fn as_str(self) -> &'static str {
         match self {
-            Self::Service => "/api/v1/services",
-            Self::Action => "/api/v1/actions",
+            Self::Service => "service",
+            Self::Action => "action",
         }
     }
-
-    fn list_key(self) -> &'static str {
-        match self {
-            Self::Service => "services",
-            Self::Action => "actions",
-        }
-    }
-}
-
-#[derive(Debug, Deserialize)]
-struct NamedWorkers {
-    name: String,
-    #[serde(default)]
-    workers: u64,
-}
-
-#[derive(Debug, Deserialize)]
-struct ServicesEnvelope {
-    #[serde(default)]
-    services: Vec<NamedWorkers>,
-}
-
-#[derive(Debug, Deserialize)]
-struct ActionsEnvelope {
-    #[serde(default)]
-    actions: Vec<NamedWorkers>,
-}
-
-/// Resolve console base URL (trim trailing `/`).
-pub fn resolve_console_url(console_url: Option<&str>) -> String {
-    let raw = console_url
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(DEFAULT_CONSOLE_URL);
-    normalize_api_base(raw)
 }
 
 fn names_match(a: &str, b: &str) -> bool {
@@ -72,58 +42,174 @@ fn names_match(a: &str, b: &str) -> bool {
     a == b
 }
 
-fn fetch_workers(console_url: &str, kind: ReadyKind, name: &str) -> Option<u64> {
-    let base = resolve_console_url(Some(console_url));
-    let url = format!("{}{}", base.trim_end_matches('/'), kind.path());
-    let body = ureq::get(&url).call().ok()?.into_string().ok()?;
-    let entries = match kind {
-        ReadyKind::Service => {
-            let env: ServicesEnvelope = serde_json::from_str(&body).ok()?;
-            env.services
-        }
-        ReadyKind::Action => {
-            let env: ActionsEnvelope = serde_json::from_str(&body).ok()?;
-            env.actions
-        }
+fn lookup_payload(kind: ReadyKind, name: &str) -> Vec<u8> {
+    GraphLookup {
+        kind: kind.as_str().to_string(),
+        name: name.to_string(),
+    }
+    .encode_to_vec()
+}
+
+fn decode_workers(body: &[u8]) -> Option<u64> {
+    GraphLookupResult::decode(body).ok().map(|msg| msg.workers)
+}
+
+fn availability_ready(body: &[u8], kind: ReadyKind, name: &str) -> bool {
+    let Ok(msg) = GraphAvailability::decode(body) else {
+        return false;
     };
-    let _ = kind.list_key();
-    entries
-        .into_iter()
-        .find(|e| names_match(&e.name, name))
-        .map(|e| e.workers)
+    msg.kind == kind.as_str() && names_match(&msg.name, name) && msg.workers > 0
 }
 
-/// True when console reports `workers > 0` for `name`.
-pub fn is_ready(console_url: Option<&str>, kind: ReadyKind, name: &str) -> bool {
-    let url = resolve_console_url(console_url);
-    fetch_workers(&url, kind, name).unwrap_or(0) > 0
+pub fn lookup_with_client(client: &ServiceClient, kind: ReadyKind, name: &str) -> bool {
+    match client.call(
+        console_topics::GRAPH_LOOKUP,
+        &lookup_payload(kind, name),
+        None,
+        Some(LOOKUP_TIMEOUT),
+    ) {
+        Ok(body) => decode_workers(&body).unwrap_or(0) > 0,
+        Err(_) => false,
+    }
 }
 
-/// Poll until ready or `timeout` elapses. `None` waits indefinitely.
-pub fn wait_until_ready(
-    console_url: Option<&str>,
+/// Query once, subscribe to availability, and query again so a worker that
+/// appears between the two calls is not missed.
+pub fn wait_with_client(
+    client: &ServiceClient,
+    zmq: &ZmqContext,
+    message_xpub: Option<&str>,
     kind: ReadyKind,
     name: &str,
     timeout: Option<Duration>,
 ) -> bool {
-    let url = resolve_console_url(console_url);
+    if lookup_with_client(client, kind, name) {
+        return true;
+    }
     let deadline = timeout.map(|d| Instant::now() + d);
-    let poll = Duration::from_millis(50);
+    let sub = message_xpub.and_then(|xpub| {
+        let sub = Subscriber::with_context_hwm(zmq, Some(xpub), HighWaterMark::STREAM).ok()?;
+        sub.subscribe(console_topics::GRAPH_AVAILABILITY).ok()?;
+        Some(sub)
+    });
+    if lookup_with_client(client, kind, name) {
+        return true;
+    }
     loop {
-        if is_ready(Some(&url), kind, name) {
-            return true;
-        }
+        let now = Instant::now();
         if let Some(deadline) = deadline {
-            let now = Instant::now();
             if now >= deadline {
                 return false;
             }
-            let remaining = deadline.saturating_duration_since(now);
-            thread::sleep(poll.min(remaining));
+        }
+        let slice = Duration::from_millis(200);
+        let wait = match deadline {
+            Some(deadline) => slice.min(deadline.saturating_duration_since(now)),
+            None => slice,
+        };
+        if let Some(sub) = &sub {
+            match sub.receive(Some(wait)) {
+                Ok((_, body)) if availability_ready(&body, kind, name) => return true,
+                Ok(_) => continue,
+                Err(crate::errors::BusError::Timeout(_)) => {}
+                Err(_) => thread::sleep(wait),
+            }
         } else {
-            thread::sleep(poll);
+            thread::sleep(wait);
+        }
+        if lookup_with_client(client, kind, name) {
+            return true;
         }
     }
+}
+
+#[cfg(feature = "ws")]
+pub fn lookup_with_ws(
+    ws: &crate::runtime::ws_runtime::WsClientContext,
+    kind: ReadyKind,
+    name: &str,
+) -> bool {
+    match ws.call_service(
+        console_topics::GRAPH_LOOKUP,
+        &lookup_payload(kind, name),
+        None,
+        Some(LOOKUP_TIMEOUT),
+    ) {
+        Ok(body) => decode_workers(&body).unwrap_or(0) > 0,
+        Err(_) => false,
+    }
+}
+
+#[cfg(feature = "ws")]
+pub fn wait_with_ws(
+    ws: &crate::runtime::ws_runtime::WsClientContext,
+    kind: ReadyKind,
+    name: &str,
+    timeout: Option<Duration>,
+) -> bool {
+    if lookup_with_ws(ws, kind, name) {
+        return true;
+    }
+    let watch = ws.watch_topic(console_topics::GRAPH_AVAILABILITY).ok();
+    if lookup_with_ws(ws, kind, name) {
+        return true;
+    }
+    let deadline = timeout.map(|d| Instant::now() + d);
+    loop {
+        let now = Instant::now();
+        let wait = match deadline {
+            Some(deadline) => {
+                if now >= deadline {
+                    return false;
+                }
+                Duration::from_millis(200).min(deadline.saturating_duration_since(now))
+            }
+            None => Duration::from_millis(200),
+        };
+        if let Some(watch) = &watch {
+            match watch.recv_timeout(wait) {
+                Ok(body) if availability_ready(&body, kind, name) => return true,
+                Ok(_) => continue,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => thread::sleep(wait),
+            }
+        } else {
+            thread::sleep(wait);
+        }
+        if lookup_with_ws(ws, kind, name) {
+            return true;
+        }
+    }
+}
+
+pub fn log_type_register(topic: &str, type_name: &str, body: &[u8]) {
+    let Ok(msg) = crate::robot_bus_interfaces::msg::v1::TopicTypeRegisterResult::decode(body)
+    else {
+        return;
+    };
+    match msg.outcome.as_str() {
+        "conflict" => log::warn!(
+            "topic type conflict on {topic}: keeping {}, ignoring {type_name}",
+            msg.kept
+        ),
+        "replaced" => {
+            log::info!(
+                "topic {topic} type replaced: {} -> {type_name}",
+                msg.previous
+            );
+        }
+        _ => {}
+    }
+}
+
+/// Unused by readiness; kept so existing imports of the module still compile.
+#[allow(dead_code)]
+pub fn resolve_api_base(url: Option<&str>) -> String {
+    let raw = url
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(DEFAULT_CONSOLE_URL);
+    crate::discovery::normalize_api_base(raw)
 }
 
 #[cfg(test)]
@@ -131,21 +217,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn resolve_falls_back_to_default() {
-        assert_eq!(
-            resolve_console_url(None),
-            normalize_api_base(DEFAULT_CONSOLE_URL)
-        );
-        assert_eq!(
-            resolve_console_url(Some("  ")),
-            normalize_api_base(DEFAULT_CONSOLE_URL)
-        );
-    }
-
-    #[test]
     fn names_match_strips_slash() {
         assert!(names_match("/echo", "echo"));
         assert!(names_match("echo", "/echo"));
         assert!(!names_match("a", "b"));
+    }
+
+    #[test]
+    fn availability_filters_kind_and_name() {
+        let body = GraphAvailability {
+            kind: "service".into(),
+            name: "/echo".into(),
+            workers: 1,
+        }
+        .encode_to_vec();
+        assert!(availability_ready(&body, ReadyKind::Service, "echo"));
+        assert!(!availability_ready(&body, ReadyKind::Action, "echo"));
+        assert!(!availability_ready(
+            &body,
+            ReadyKind::Service,
+            "/other"
+        ));
     }
 }

@@ -259,11 +259,11 @@ impl Drop for BrokerSession {
 fn requires_http_liveness(opts: &NodeOptions) -> bool {
     opts.is_ws()
         || opts.needs_endpoint_discover()
-        || opts.console_url.as_deref().is_some_and(|s| !s.is_empty())
+        || opts.api_url.as_deref().is_some_and(|s| !s.is_empty())
 }
 
 fn discover_api_url(opts: &NodeOptions) -> String {
-    if let Some(url) = opts.console_url.as_deref().filter(|s| !s.is_empty()) {
+    if let Some(url) = opts.api_url.as_deref().filter(|s| !s.is_empty()) {
         return url.to_string();
     }
     if let Some(url) = opts.ws_url.as_deref().filter(|s| !s.is_empty()) {
@@ -499,7 +499,7 @@ mod tests {
     #[test]
     fn wait_for_broker_times_out_without_broker() {
         let mut opts = NodeOptions::tcp();
-        opts.console_url = Some("http://127.0.0.1:1".into());
+        opts.api_url = Some("http://127.0.0.1:1".into());
         let mut session = BrokerSession::start(opts);
         assert!(!session.wait_for_broker(Some(Duration::from_millis(200))));
         let state = session.state();

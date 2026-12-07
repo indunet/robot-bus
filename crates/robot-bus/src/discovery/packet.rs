@@ -17,7 +17,7 @@ pub struct BrokerAnnouncement {
     pub ipc_dir: Option<String>,
     pub inproc_prefix: Option<String>,
     pub ws_url: Option<String>,
-    pub console_url: Option<String>,
+    pub api_url: Option<String>,
 }
 
 impl From<&BrokerAnnouncement> for BrokerAnnounce {
@@ -32,7 +32,7 @@ impl From<&BrokerAnnouncement> for BrokerAnnounce {
             ipc_dir: a.ipc_dir.clone(),
             inproc_prefix: a.inproc_prefix.clone(),
             ws_url: a.ws_url.clone(),
-            console_url: a.console_url.clone(),
+            api_url: a.api_url.clone(),
         }
     }
 }
@@ -105,7 +105,7 @@ fn validate_message(msg: BrokerAnnounce) -> Result<BrokerAnnouncement> {
         ipc_dir: nonempty(msg.ipc_dir),
         inproc_prefix: nonempty(msg.inproc_prefix),
         ws_url: nonempty(msg.ws_url),
-        console_url: nonempty(msg.console_url),
+        api_url: nonempty(msg.api_url),
     })
 }
 
@@ -134,7 +134,7 @@ mod tests {
             ipc_dir: Some("/tmp/robot_bus".into()),
             inproc_prefix: Some("robot_bus".into()),
             ws_url: Some("http://127.0.0.1:15560".into()),
-            console_url: Some("http://127.0.0.1:15560".into()),
+            api_url: Some("http://127.0.0.1:15560".into()),
         }
     }
 

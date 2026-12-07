@@ -82,7 +82,15 @@ pub fn run_with_shutdown_ctx(
     shutdown: Arc<AtomicBool>,
     metrics: Option<Arc<ServiceMetrics>>,
 ) -> Result<()> {
-    run_with_shutdown_ctx_bound(context, config, shutdown, metrics, None)
+    run_bound(
+        context,
+        config,
+        shutdown,
+        metrics,
+        crate::broker::graph::WorkerGauge::detached(),
+        None,
+        None,
+    )
 }
 
 /// Like [`run_with_shutdown_ctx`], optionally reporting resolved TCP binds.
@@ -93,7 +101,15 @@ pub fn run_with_shutdown_ctx_bound(
     metrics: Option<Arc<ServiceMetrics>>,
     bound_tx: Option<SyncSender<(String, String)>>,
 ) -> Result<()> {
-    run_bound(context, config, shutdown, metrics, bound_tx, None)
+    run_bound(
+        context,
+        config,
+        shutdown,
+        metrics,
+        crate::broker::graph::WorkerGauge::detached(),
+        bound_tx,
+        None,
+    )
 }
 
 pub(super) fn run_bound(
@@ -101,6 +117,7 @@ pub(super) fn run_bound(
     config: ServiceBusConfig,
     shutdown: Arc<AtomicBool>,
     metrics: Option<Arc<ServiceMetrics>>,
+    workers: Arc<crate::broker::graph::WorkerGauge>,
     bound_tx: Option<SyncSender<(String, String)>>,
     instance: Option<uuid::Uuid>,
 ) -> Result<()> {
@@ -173,6 +190,7 @@ pub(super) fn run_bound(
         &config,
         &shutdown,
         metrics.as_ref(),
+        workers,
         instance,
     )
     .context("service broker loop")?;

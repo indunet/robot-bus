@@ -29,6 +29,10 @@ pub const TOPOLOGY_REGISTER: &str = "/robot_bus/topology/register";
 pub const TOPOLOGY_UNREGISTER: &str = "/robot_bus/topology/unregister";
 /// Client → broker: [`crate::robot_bus_interfaces::msg::v1::TopicTypeRegister`].
 pub const TOPIC_TYPE_REGISTER: &str = "/robot_bus/topic_type/register";
+/// Client → broker: worker count for one service or action.
+pub const GRAPH_LOOKUP: &str = "/robot_bus/graph/lookup";
+/// Broker → clients: worker count changed for one service or action.
+pub const GRAPH_AVAILABILITY: &str = "/robot_bus/graph/availability";
 
 /// All control-plane topics the broker control subscriber must join.
 pub const CONTROL_SUBSCRIBE: &[&str] =

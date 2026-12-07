@@ -6,9 +6,9 @@ use std::time::{Duration, Instant};
 /// Whether a ROS 2 subscription should exist for a bridged topic.
 ///
 /// * Eager routes (`lazy == false`) are always on.
-/// * Lazy routes wait until the broker console is known: live console honors
-///   `subscribers > 0`; no console degrades to eager so traffic still flows.
-/// * `console_live == None` means we have not seen a console snapshot yet —
+/// * Lazy routes wait until the broker demand plane is known: a live plane honors
+///   `subscribers > 0`; silence degrades to eager so traffic still flows.
+/// * `console_live == None` means we have not seen a demand snapshot yet —
 ///   keep the ROS subscription off so the graph does not flash at startup.
 pub fn should_enable_ros_subscription(
     lazy: bool,
@@ -25,9 +25,9 @@ pub fn should_enable_ros_subscription(
     }
 }
 
-/// How long a lazy bridge waits for a demand signal before treating the broker
-/// as `--no-console` (longer than the console's 1 Hz snapshot so a live console
-/// is not mistaken for it during startup).
+/// How long a lazy bridge waits for a demand signal before treating the plane
+/// as absent (longer than the 1 Hz snapshot so a live plane is not mistaken
+/// for silence during startup).
 pub use crate::constants::{CONSOLE_DETECT_TIMEOUT, CONSOLE_LOSS_TIMEOUT, LAZY_UNSUBSCRIBE_DELAY};
 
 /// What to do with one lazy route's ROS subscription after a demand tick.

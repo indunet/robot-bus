@@ -169,9 +169,9 @@ Rust 另有 `lookup_topic_mapper` / `registered_topic_types`（仅核心集）�
 .add()
 ```
 
-Rust / C++ 同样是无参 `.lazy()`。`from_bus → to_ros`、服务、action 都没有 `.lazy()`。`--no-console` 的 broker 没有 demand 信号，lazy 路由会降级成 eager。需求只数 `kind == subscriber`；裸 `Subscriber`（不经 `Node`）以及关掉 topology 的 WebSocket 打不开 lazy。C++ 只 override `attach` 的自定义 mapper 不支持 `.lazy()`，请用 `TypedTopicMapper`。
+Rust / C++ 同样是无参 `.lazy()`。`from_bus → to_ros`、服务、action 都没有 `.lazy()`。`--no-console` 仍发布 demand，lazy 路由保持懒订阅。只有 `/robot_bus/topic_demand` 和快照一直沉默时，才会降级成 eager。需求只数 `kind == subscriber`；裸 `Subscriber`（不经 `Node`）以及关掉 topology 的 WebSocket 打不开 lazy。C++ 只 override `attach` 的自定义 mapper 不支持 `.lazy()`，请用 `TypedTopicMapper`。
 
-broker 在 subscriber register/unregister 时立刻往 `/robot_bus/topic_demand` 发 [`TopicDemand`](../../proto/robot_bus_interfaces/msg/v1/console_status.proto)，并以 1 Hz 往 `/robot_bus/topic_demand_snapshot` 发 [`TopicDemandSnapshot`](../../proto/robot_bus_interfaces/msg/v1/console_status.proto)，里面只有话题名和订阅数。两条消息都带拓扑 revision。桥丢掉比已应用版本更旧的消息；快照整表替换，快照里没有的话题回到 0。订阅数大于 0 时立刻建立 ROS subscription，连续 5 秒为 0 才拆掉。控制台曾经在线、但 5 秒没有需求信号（broker 重启或控制台循环退出）时，lazy 路由退回 eager，直到信号恢复。后启动的桥从快照得知已经存在的订阅者。
+broker 在 subscriber register/unregister 时立刻往 `/robot_bus/topic_demand` 发 [`TopicDemand`](../../proto/robot_bus_interfaces/msg/v1/console_status.proto)，并以 1 Hz 往 `/robot_bus/topic_demand_snapshot` 发 [`TopicDemandSnapshot`](../../proto/robot_bus_interfaces/msg/v1/console_status.proto)，里面只有话题名和订阅数。两条消息都带拓扑 revision。桥丢掉比已应用版本更旧的消息；快照整表替换，快照里没有的话题回到 0。订阅数大于 0 时立刻建立 ROS subscription，连续 5 秒为 0 才拆掉。需求平面曾经在线、但 5 秒没有需求信号（broker 重启或发布循环退出）时，lazy 路由退回 eager，直到信号恢复。后启动的桥从快照得知已经存在的订阅者。
 
 ### 空闲监测
 

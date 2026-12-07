@@ -6,6 +6,14 @@ Record changes under the applicable version. Explain what changed, why it change
 
 ## [Unreleased]
 
+### Breaking
+
+- `NodeOptions::console_url`, `Node::console_url()`, and the discovery announce field `console_url` are now `api_url`. The protobuf field number is still 10. TypeScript `WsNodeOptions.consoleUrl` is `apiUrl`; passing `null` still turns off topology registration. Readiness (`wait_for_service`, `wait_for_action_server`, and the TypeScript equivalents) no longer polls `GET /api/v1/services|actions`. It calls `/robot_bus/graph/lookup` and listens on `/robot_bus/graph/availability`. Topic-type registration replies with `TopicTypeRegisterResult` (`created`, `unchanged`, `conflict`, `replaced`).
+
+### Changed
+
+- Topology, topic types, topic demand, and worker readiness start with the broker. They no longer require `console.enabled` or the `console-api` feature. `--no-console` still publishes `/robot_bus/topic_demand`, so a lazy ROS 2 route stays lazy. It falls back to eager only when those topics stay silent. The console still serves `/api/v1/*` and the web UI from that same graph.
+
 ### Fixed
 
 - A joinable broker now tracks topic subscriptions from startup. It previously used the plain proxy until the first peer connected, and that handoff dropped subscriptions already in place. User topics subscribed alongside `/robot_bus/*`, and `transient_local` state, then failed to cross a one-sided join.

@@ -36,7 +36,7 @@ pub(in crate::runtime::node) trait NodeBackend {
         core.ensure_connected(|opts| self.must_wait_for_session(opts))
     }
 
-    fn console_url_fallback(&self, options: &NodeOptions) -> Option<String>;
+    fn api_url_fallback(&self, options: &NodeOptions) -> Option<String>;
 
     fn executor_handle(&self) -> Option<&ExecutorHandle>;
 
@@ -205,8 +205,8 @@ impl NodeBackend for NodeTransport {
         forward!(self, must_wait_for_session(options))
     }
 
-    fn console_url_fallback(&self, options: &NodeOptions) -> Option<String> {
-        forward!(self, console_url_fallback(options))
+    fn api_url_fallback(&self, options: &NodeOptions) -> Option<String> {
+        forward!(self, api_url_fallback(options))
     }
 
     fn executor_handle(&self) -> Option<&ExecutorHandle> {

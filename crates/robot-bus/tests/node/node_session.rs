@@ -13,7 +13,7 @@ use robot_bus::RobotBusBroker;
 #[test]
 fn tcp_node_constructs_without_broker() {
     let mut opts = NodeOptions::tcp();
-    opts.console_url = Some("http://127.0.0.1:1".into());
+    opts.api_url = Some("http://127.0.0.1:1".into());
     let mut node = Node::with_options("session-offline", opts);
     assert_ne!(node.connection_state(), ConnectionState::Connected);
     assert_ne!(node.connection_state(), ConnectionState::Shutdown);
@@ -54,7 +54,7 @@ fn wait_for_broker_after_late_start() {
     let _guard = lock_brokers();
     let api_port = crate::common::free_port();
     let mut opts = NodeOptions::tcp();
-    opts.console_url = Some(format!("http://127.0.0.1:{api_port}"));
+    opts.api_url = Some(format!("http://127.0.0.1:{api_port}"));
     let node = Node::with_options("session-late", opts);
     assert!(!node.wait_for_broker(Some(Duration::from_millis(250))));
 

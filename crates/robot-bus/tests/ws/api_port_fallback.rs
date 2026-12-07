@@ -100,7 +100,7 @@ fn ws_discovery_keeps_the_requested_api_origin() {
         .discover(DiscoverOpts::at(&api_url))
         .unwrap();
     assert_eq!(opts.ws_url.as_deref(), Some(api_url.as_str()));
-    assert_eq!(opts.console_url.as_deref(), Some(api_url.as_str()));
+    assert_eq!(opts.api_url.as_deref(), Some(api_url.as_str()));
     let node = Node::with_options("ws_discover_origin", opts);
     assert!(node.wait_for_broker(Some(Duration::from_secs(5))));
     drop(node);
