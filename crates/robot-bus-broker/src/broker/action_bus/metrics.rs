@@ -101,7 +101,7 @@ impl ActionMetrics {
         let c = self.counters(name);
         let _ = c
             .active
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
                 Some(v.saturating_sub(1))
             });
         Self::touch(&c);
@@ -134,7 +134,7 @@ impl ActionMetrics {
             if had {
                 let _ = c
                     .active
-                    .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
+                    .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
                         Some(v.saturating_sub(1))
                     });
             }
