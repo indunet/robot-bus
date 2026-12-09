@@ -410,7 +410,7 @@ jobs:
         shell: bash
         run: |
           set -eux
-          cargo test -p robot-bus --no-default-features --lib zmq::tests
+          cargo test -p robot-bus-core --lib zmq::tests
           cargo build --locked --release -p robot-bus --bin robot_bus_broker
           cargo build --release --manifest-path bindings/cpp/native/Cargo.toml
 
@@ -579,7 +579,7 @@ jobs:
           export CMAKE_PREFIX_PATH="/usr/local;/opt/homebrew"
           export LIBRARY_PATH="/usr/local/lib:/opt/homebrew/lib:${LIBRARY_PATH:-}"
           export DYLD_LIBRARY_PATH="/usr/local/lib:/opt/homebrew/lib:${DYLD_LIBRARY_PATH:-}"
-          cargo test -p robot-bus --no-default-features --lib zmq::tests
+          cargo test -p robot-bus-core --lib zmq::tests
           ./scripts/build_cpp_install_tree.sh /tmp/robot-bus-stage "${{ steps.meta.outputs.version }}"
           # Bundle protobuf / abseil dylibs into the package
           mkdir -p /tmp/robot-bus-stage/usr/lib

@@ -5,11 +5,11 @@
 `Cargo.toml`：
 
 ```toml
-robot-bus = "3.4.2"
+robot-bus = "3.5.0"
 # 本地：robot-bus = { path = "../crates/robot-bus" }
-# 一个包同时包含 SDK 和 broker。默认的 `full` feature 会打开 broker、
-# WebSocket（客户端和服务端）、内嵌控制台和 tank 演示。
-# 只写客户端时可以全部关闭：robot-bus = { version = "3.4.2", default-features = false }
+# `robot-bus` 是 `robot-bus-core`（SDK）和 `robot-bus-broker`（broker、WebSocket 服务端、
+# 内嵌控制台、tank 演示）的门面，没有 feature：装上就是全部功能。
+# 只写客户端时可以只依赖 SDK 包：robot-bus-core = "3.5.0"
 ```
 
 ## Broker启动
@@ -82,7 +82,7 @@ WebSocket 也可分两步发现：`discovery::wait(opts)?` → `ann.apply(NodeOp
 
 UDP组播发现已移除。
 
-`Node::new` / `Node::tcp` **不会**阻塞等 broker。broker未启动时构造也不失败；会话在后台重试 HTTP discover。用 [`ConnectionState`](../../crates/robot-bus/src/runtime/session.rs) 和 `wait_for_broker`：
+`Node::new` / `Node::tcp` **不会**阻塞等 broker。broker未启动时构造也不失败；会话在后台重试 HTTP discover。用 [`ConnectionState`](../../crates/robot-bus-core/src/runtime/session.rs) 和 `wait_for_broker`：
 
 ```rust
 use std::time::Duration;
@@ -99,7 +99,7 @@ node.add_on_connection_event(|old, new, reason| {
 
 `spin` / `start`在 broker重启后会继续重试。`create_*`会短等 discover，仍未连上则返回带当前 state的错误。WebSocket节点共用这套会话合同；Connected表示 `/ws-rpc`套接字已连通。
 
-**同进程 inproc：** ZeroMQ的 `inproc://`是 context-local。嵌入式 broker与 Node必须共用同一个 [`Context`](../../crates/robot-bus/src/runtime/context.rs)：
+**同进程 inproc：** ZeroMQ的 `inproc://`是 context-local。嵌入式 broker与 Node必须共用同一个 [`Context`](../../crates/robot-bus-core/src/runtime/context.rs)：
 
 ```rust
 use robot_bus::{Context, Node, RobotBusBroker, RobotBusConfig};

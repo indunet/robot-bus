@@ -7,7 +7,6 @@ use crate::errors::{BusError, Result};
 use crate::message_bus::Publisher as BusPublisher;
 use crate::runtime::retained_topic::RetainedPublisher;
 use crate::runtime::topology_register::TopologyEndpointGuard;
-#[cfg(feature = "ws")]
 use crate::runtime::ws_runtime::WsClientContext;
 use crate::zmq_helpers::HighWaterMark;
 
@@ -30,7 +29,6 @@ pub struct TopicPublisherRaw {
 pub(super) enum TopicPublisherBackend {
     Zmq(Arc<BusPublisher>),
     Retained(Arc<RetainedPublisher>),
-    #[cfg(feature = "ws")]
     Ws(WsClientContext),
 }
 
@@ -43,7 +41,6 @@ impl TopicPublisherRaw {
         match &self.backend {
             TopicPublisherBackend::Zmq(inner) => inner.publish(&self.topic, payload),
             TopicPublisherBackend::Retained(inner) => inner.publish(payload),
-            #[cfg(feature = "ws")]
             TopicPublisherBackend::Ws(ctx) => ctx.publish(&self.topic, payload),
         }
     }
@@ -61,7 +58,6 @@ impl TopicPublisherRaw {
         match &self.backend {
             TopicPublisherBackend::Zmq(inner) => inner.high_water_mark(),
             TopicPublisherBackend::Retained(inner) => inner.high_water_mark(),
-            #[cfg(feature = "ws")]
             TopicPublisherBackend::Ws(_) => Ok(HighWaterMark::STREAM),
         }
     }
@@ -70,7 +66,6 @@ impl TopicPublisherRaw {
         match &self.backend {
             TopicPublisherBackend::Zmq(inner) => inner.set_high_water_mark(hwm),
             TopicPublisherBackend::Retained(inner) => inner.set_high_water_mark(hwm),
-            #[cfg(feature = "ws")]
             TopicPublisherBackend::Ws(_) => Err(BusError::Protocol(
                 "set_high_water_mark is not available for WebSocket RPC publishers".into(),
             )),
@@ -82,7 +77,6 @@ impl TopicPublisherRaw {
         match &self.backend {
             TopicPublisherBackend::Zmq(inner) => inner.set_send_timeout_ms(ms),
             TopicPublisherBackend::Retained(inner) => inner.set_send_timeout_ms(ms),
-            #[cfg(feature = "ws")]
             TopicPublisherBackend::Ws(_) => Ok(()),
         }
     }

@@ -11,7 +11,7 @@ name = "ros2_bridge_perf"
 path = "main.rs"
 
 [dependencies]
-robot-bus = { path = "../../crates/robot-bus", default-features = false, features = ["ws"] }
+robot-bus = { path = "../../crates/robot-bus" }
 robot-bus-ros2 = { path = "../../crates/robot-bus-ros2", features = ["demo"] }
 rclrs = "0.8"
 ros-env = "0.3"

@@ -582,7 +582,7 @@ python3 scripts/generate_rust_msgs.py
 cargo build -p robot-bus-ros2-perf --bin ros2_bridge_perf
 cargo build -p robot-bus-ros2 --features demo --examples
 ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=94 RMW_IMPLEMENTATION=rmw_fastrtps_cpp \
-  cargo test -p robot-bus-ros2 --features ws \
+  cargo test -p robot-bus-ros2 \
   --test ros2_bridge -- --test-threads=1
 ```
 

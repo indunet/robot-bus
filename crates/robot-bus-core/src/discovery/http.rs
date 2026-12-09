@@ -80,7 +80,8 @@ impl DiscoverResponse {
         })
     }
 
-    pub(crate) fn tcp_host_at(&self, base: &str) -> Result<String> {
+    #[doc(hidden)]
+    pub fn tcp_host_at(&self, base: &str) -> Result<String> {
         if let Some(host) = &self.advertise_host {
             if let Ok(ip) = host.parse::<std::net::Ipv6Addr>() {
                 return Ok(format!("[{ip}]"));
@@ -96,7 +97,8 @@ impl DiscoverResponse {
         Ok(host.to_owned())
     }
 
-    pub(crate) fn validate_ports(&self) -> Result<()> {
+    #[doc(hidden)]
+    pub fn validate_ports(&self) -> Result<()> {
         for (name, port) in [
             ("messageXsubPort", self.message_xsub_port),
             ("messageXpubPort", self.message_xpub_port),

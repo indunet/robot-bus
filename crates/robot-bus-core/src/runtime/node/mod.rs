@@ -10,7 +10,7 @@
 //! Same-process **inproc** needs a shared [`crate::Context`] with the embedded
 //! broker: `RobotBusBroker::start_with_context` + [`Node::inproc_with_context`].
 //!
-//! WebSocket RPC client mode (feature `ws`): [`Node::ws`] connects to the
+//! WebSocket RPC client mode: [`Node::ws`] connects to the
 //! broker server (subscribe / publish / call service / call action). No ZMQ
 //! sockets; service and action **server** APIs return an error.
 //!
@@ -245,13 +245,11 @@ impl Node {
     }
 
     /// WebSocket RPC client node talking to the local broker server (`http://127.0.0.1:15560`).
-    #[cfg(feature = "ws")]
     pub fn ws(name: impl Into<String>) -> Self {
         Self::with_options(name, NodeOptions::ws())
     }
 
     /// WebSocket RPC client node talking to `url` (e.g. `http://127.0.0.1:15560`).
-    #[cfg(feature = "ws")]
     pub fn ws_at(name: impl Into<String>, url: impl Into<String>) -> Self {
         Self::with_options(name, NodeOptions::ws_at(url))
     }
@@ -737,7 +735,6 @@ ros__parameters:
                 .transport,
             "ipc"
         );
-        #[cfg(feature = "ws")]
         {
             assert_eq!(Node::ws("a").options().transport, "ws");
             assert_eq!(
@@ -800,7 +797,6 @@ ros__parameters:
         assert!(node.backend.has_owned_executor());
     }
 
-    #[cfg(feature = "ws")]
     #[test]
     fn ws_node_rejects_server_and_hwm_setters() {
         use crate::zmq_helpers::HighWaterMark;

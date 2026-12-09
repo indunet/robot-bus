@@ -7,6 +7,10 @@
 !crates/
 !crates/robot-bus/
 !crates/robot-bus/**
+!crates/robot-bus-core/
+!crates/robot-bus-core/**
+!crates/robot-bus-broker/
+!crates/robot-bus-broker/**
 !crates/robot-bus-msgs/
 !crates/robot-bus-msgs/**
 !crates/robot-bus-ros2/

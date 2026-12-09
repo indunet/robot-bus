@@ -1,6 +1,6 @@
 //! Opt-in `.lazy()` ROS2→bus topic subscribe (requires sourced ROS 2).
 //!
-//! Run: `cargo test --features ws,ros2 --test ros2_bridge -- --nocapture`
+//! Run: `cargo test --test ros2_bridge -- --nocapture`
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};

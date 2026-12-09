@@ -3,35 +3,26 @@
 use robot_bus::robot_bus_interfaces::msg::v1::TcpPorts;
 use robot_bus::{NodeOptions, discovery};
 
-#[cfg(feature = "ws")]
 use crate::common::{free_ports, lock_brokers};
-#[cfg(feature = "ws")]
 use robot_bus::Node;
-#[cfg(feature = "ws")]
 use robot_bus::discovery::DiscoverOpts;
-#[cfg(feature = "ws")]
 use robot_bus::message_bus::{Publisher, Subscriber};
 use robot_bus::{RobotBusBroker, RobotBusConfig};
-#[cfg(feature = "ws")]
 use std::thread;
-#[cfg(feature = "ws")]
 use std::time::Duration;
 
 /// HTTP discover needs the WebSocket RPC server listener (`GET /api/v1/discover`).
-/// Skip under `cargo test --no-default-features` where no API server is started.
-#[cfg(feature = "ws")]
+/// Skip when no API server is started.
 #[test]
 fn discover_tcp_then_pubsub() {
     check_discover_tcp_pubsub(Some("127.0.0.1"));
 }
 
-#[cfg(feature = "ws")]
 #[test]
 fn discover_tcp_via_api_host_then_pubsub() {
     check_discover_tcp_pubsub(None);
 }
 
-#[cfg(feature = "ws")]
 fn check_discover_tcp_pubsub(advertise_host: Option<&str>) {
     let _guard = lock_brokers();
     let ports = free_ports(1);
@@ -46,7 +37,6 @@ fn check_discover_tcp_pubsub(advertise_host: Option<&str>) {
     config.message.bind_all_transports = false;
     config.service.bind_all_transports = false;
     config.action.bind_all_transports = false;
-    #[cfg(feature = "console-api")]
     {
         // Discover is served from the server when console UI is off.
         config.console.enabled = false;

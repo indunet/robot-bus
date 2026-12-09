@@ -5,9 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-#[cfg(feature = "console-api")]
 use robot_bus::ConsoleBrokerConfig;
-use robot_bus::{NodeOptions};
+use robot_bus::NodeOptions;
 use robot_bus::{RobotBusBroker, RobotBusConfig};
 
 /// Only one bind_all broker at a time (fixed ipc / inproc names).
@@ -30,7 +29,6 @@ pub fn perf_broker_config() -> RobotBusConfig {
     config.service.rcv_hwm = 64;
     config.action.snd_hwm = 64;
     config.action.rcv_hwm = 64;
-    #[cfg(feature = "console-api")]
     {
         config.console = ConsoleBrokerConfig {
             enabled: false,
@@ -41,10 +39,7 @@ pub fn perf_broker_config() -> RobotBusConfig {
 }
 
 pub fn options_for(broker: &RobotBusBroker, transport: &str) -> robot_bus::Result<NodeOptions> {
-    #[cfg(feature = "ws")]
     let api_url = broker.api_url();
-    #[cfg(not(feature = "ws"))]
-    let api_url = robot_bus::discovery::DiscoverOpts::default().api_url;
     broker
         .discover
         .to_announcement(&api_url)?
@@ -422,15 +417,15 @@ fn render_perf_report(
         ReportLang::Zh => {
             md.push_str("## 复现\n\n");
             md.push_str("```bash\njust perf\n# 或\ncargo run --release --bin robot_bus_perf\n");
-            md.push_str("# 仅 message：ROBOT_BUS_PERF_ONLY=message cargo run --release --bin robot_bus_perf --features ws\n");
-            md.push_str("# 仅邦联：ROBOT_BUS_PERF_ONLY=federation cargo run --release --bin robot_bus_perf --features ws\n");
+            md.push_str("# 仅 message：ROBOT_BUS_PERF_ONLY=message cargo run --release --bin robot_bus_perf\n");
+            md.push_str("# 仅邦联：ROBOT_BUS_PERF_ONLY=federation cargo run --release --bin robot_bus_perf\n");
             md.push_str("```\n");
         }
         ReportLang::En => {
             md.push_str("## Reproduce\n\n");
             md.push_str("```bash\njust perf\n# or\ncargo run --release --bin robot_bus_perf\n");
-            md.push_str("# message only: ROBOT_BUS_PERF_ONLY=message cargo run --release --bin robot_bus_perf --features ws\n");
-            md.push_str("# federation only: ROBOT_BUS_PERF_ONLY=federation cargo run --release --bin robot_bus_perf --features ws\n");
+            md.push_str("# message only: ROBOT_BUS_PERF_ONLY=message cargo run --release --bin robot_bus_perf\n");
+            md.push_str("# federation only: ROBOT_BUS_PERF_ONLY=federation cargo run --release --bin robot_bus_perf\n");
             md.push_str("```\n");
         }
     }

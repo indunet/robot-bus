@@ -2,7 +2,7 @@
 
 [package]
 name = "robot-bus-python"
-version = "3.4.2"
+version = "3.5.0"
 edition = "2024"
 publish = false
 license = "Apache-2.0"
@@ -15,15 +15,11 @@ crate-type = ["cdylib"]
 [features]
 default = []
 extension-module = ["pyo3/extension-module"]
-ws = ["robot-bus/ws"]
-console = ["console-api", "robot-bus/console"]
-console-api = ["robot-bus/console-api"]
-demo-tank = ["robot-bus/demo-tank"]
 
 [dependencies]
 pyo3 = { version = "0.25", features = ["abi3-py39"] }
 anyhow = "1"
-robot-bus = { path = "../../../crates/robot-bus", default-features = false, features = ["broker"] }
+robot-bus = { path = "../../../crates/robot-bus" }
 uuid = { version = "1", features = ["v4"] }
 
 [profile.release]

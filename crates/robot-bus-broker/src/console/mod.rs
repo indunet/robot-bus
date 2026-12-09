@@ -3,10 +3,12 @@
 mod api;
 mod bus_publish;
 mod state;
+#[cfg(feature = "demo-tank")]
+pub mod tank;
 
+pub use crate::broker::graph::{TopicTypeRegistry, TopologyRegistry};
 pub use bus_publish::StatusPublisherHandle;
 pub use state::{BrokerEndpoints, ConsoleState};
-pub use crate::broker::graph::{TopicTypeRegistry, TopologyRegistry};
 
 use std::future::Future;
 use std::net::SocketAddr;

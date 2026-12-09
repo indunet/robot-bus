@@ -1,6 +1,8 @@
 [workspace]
 members = [
     "crates/robot-bus-msgs",
+    "crates/robot-bus-core",
+    "crates/robot-bus-broker",
     "crates/robot-bus",
     "crates/robot-bus-ros2",
     "benches/robot_bus_perf",
@@ -8,6 +10,8 @@ members = [
 ]
 default-members = [
     "crates/robot-bus-msgs",
+    "crates/robot-bus-core",
+    "crates/robot-bus-broker",
     "crates/robot-bus",
 ]
 # Invoked via --manifest-path; each declares its own [workspace].
@@ -20,7 +24,7 @@ exclude = [
 resolver = "2"
 
 [workspace.package]
-version = "3.4.2"
+version = "3.5.0"
 edition = "2024"
 license = "Apache-2.0"
 authors = ["deng_ran <deng_ran@aliyun.com>"]

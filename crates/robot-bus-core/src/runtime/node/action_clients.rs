@@ -10,7 +10,6 @@ use crate::action_bus::{ActionClient as BusActionClient, ActionKind, ActionMessa
 use crate::errors::{BusError, Result, parse_error_body};
 use crate::runtime::console_ready::{self, ReadyKind};
 use crate::runtime::topology_register::TopologyEndpointGuard;
-#[cfg(feature = "ws")]
 use crate::runtime::ws_runtime::WsClientContext;
 use crate::typed::{Action, ActionOutcome, WireMessage};
 use crate::zmq_helpers::HighWaterMark;
@@ -158,7 +157,6 @@ pub(super) fn spawn_zmq_goal(
 
 pub(super) enum GoalControl {
     Zmq(Sender<GoalCommand>),
-    #[cfg(feature = "ws")]
     Ws(crate::runtime::ws_runtime::WsCancelHandle),
 }
 
@@ -225,7 +223,6 @@ impl GoalHandleCore {
             GoalControl::Zmq(commands) => commands
                 .send(GoalCommand::Cancel(body.to_vec()))
                 .map_err(|_| BusError::Closed),
-            #[cfg(feature = "ws")]
             GoalControl::Ws(abort) => {
                 abort.abort();
                 Ok(())
@@ -243,7 +240,6 @@ impl Drop for GoalHandleCore {
             GoalControl::Zmq(commands) => {
                 let _ = commands.send(GoalCommand::Cancel(Vec::new()));
             }
-            #[cfg(feature = "ws")]
             GoalControl::Ws(abort) => abort.abort(),
         }
     }
@@ -341,7 +337,6 @@ pub(super) enum ActionClientInner {
         endpoint: String,
         hwm: Mutex<HighWaterMark>,
     },
-    #[cfg(feature = "ws")]
     Ws(WsClientContext),
 }
 
@@ -353,12 +348,11 @@ impl NodeActionClientRaw {
     /// True when the broker graph reports `workers > 0` for this action.
     pub fn action_server_is_ready(&self) -> bool {
         match &self.inner {
-            ActionClientInner::Zmq { context, .. } => self
-                .service_client(context)
-                .is_some_and(|client| {
+            ActionClientInner::Zmq { context, .. } => {
+                self.service_client(context).is_some_and(|client| {
                     console_ready::lookup_with_client(&client, ReadyKind::Action, &self.action_name)
-                }),
-            #[cfg(feature = "ws")]
+                })
+            }
             ActionClientInner::Ws(ws) => {
                 console_ready::lookup_with_ws(ws, ReadyKind::Action, &self.action_name)
             }
@@ -381,7 +375,6 @@ impl NodeActionClientRaw {
                     timeout,
                 )
             }
-            #[cfg(feature = "ws")]
             ActionClientInner::Ws(ws) => {
                 console_ready::wait_with_ws(ws, ReadyKind::Action, &self.action_name, timeout)
             }
@@ -425,7 +418,6 @@ impl NodeActionClientRaw {
                     feedback_callback,
                 )
             }
-            #[cfg(feature = "ws")]
             ActionClientInner::Ws(ctx) => ctx
                 .send_goal(&self.action_name, body, goal_id, timeout, feedback_callback)
                 .map(|session| RawGoalHandle {
@@ -467,7 +459,6 @@ impl NodeActionClientRaw {
                 .lock()
                 .map(|hwm| *hwm)
                 .map_err(|_| BusError::Protocol("action HWM mutex poisoned".into())),
-            #[cfg(feature = "ws")]
             ActionClientInner::Ws(_) => Err(BusError::Protocol(
                 "high_water_mark is not available in WebSocket RPC node mode".into(),
             )),
@@ -482,7 +473,6 @@ impl NodeActionClientRaw {
                     .map_err(|_| BusError::Protocol("action HWM mutex poisoned".into()))? = hwm;
                 Ok(())
             }
-            #[cfg(feature = "ws")]
             ActionClientInner::Ws(_) => Err(BusError::Protocol(
                 "set_high_water_mark is not available in WebSocket RPC node mode".into(),
             )),

@@ -123,7 +123,6 @@ pub fn wait_with_client(
     }
 }
 
-#[cfg(feature = "ws")]
 pub fn lookup_with_ws(
     ws: &crate::runtime::ws_runtime::WsClientContext,
     kind: ReadyKind,
@@ -140,7 +139,6 @@ pub fn lookup_with_ws(
     }
 }
 
-#[cfg(feature = "ws")]
 pub fn wait_with_ws(
     ws: &crate::runtime::ws_runtime::WsClientContext,
     kind: ReadyKind,
@@ -233,10 +231,6 @@ mod tests {
         .encode_to_vec();
         assert!(availability_ready(&body, ReadyKind::Service, "echo"));
         assert!(!availability_ready(&body, ReadyKind::Action, "echo"));
-        assert!(!availability_ready(
-            &body,
-            ReadyKind::Service,
-            "/other"
-        ));
+        assert!(!availability_ready(&body, ReadyKind::Service, "/other"));
     }
 }

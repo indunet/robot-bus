@@ -5,7 +5,6 @@ use std::time::Duration;
 use crate::errors::{BusError, Result};
 use crate::runtime::console_ready::{self, ReadyKind};
 use crate::runtime::topology_register::TopologyEndpointGuard;
-#[cfg(feature = "ws")]
 use crate::runtime::ws_runtime::WsClientContext;
 use crate::service_bus::ServiceClient as BusServiceClient;
 use crate::typed::{Service, WireMessage};
@@ -39,7 +38,6 @@ pub struct NodeServiceClientRaw {
 
 pub(super) enum ServiceClientInner {
     Zmq(BusServiceClient),
-    #[cfg(feature = "ws")]
     Ws(WsClientContext),
 }
 
@@ -54,7 +52,6 @@ impl NodeServiceClientRaw {
             ServiceClientInner::Zmq(client) => {
                 console_ready::lookup_with_client(client, ReadyKind::Service, &self.service_name)
             }
-            #[cfg(feature = "ws")]
             ServiceClientInner::Ws(ws) => {
                 console_ready::lookup_with_ws(ws, ReadyKind::Service, &self.service_name)
             }
@@ -72,7 +69,6 @@ impl NodeServiceClientRaw {
                 &self.service_name,
                 timeout,
             ),
-            #[cfg(feature = "ws")]
             ServiceClientInner::Ws(ws) => {
                 console_ready::wait_with_ws(ws, ReadyKind::Service, &self.service_name, timeout)
             }
@@ -93,7 +89,6 @@ impl NodeServiceClientRaw {
             ServiceClientInner::Zmq(client) => {
                 client.call(&self.service_name, body, request_id, timeout)
             }
-            #[cfg(feature = "ws")]
             ServiceClientInner::Ws(ctx) => {
                 ctx.call_service(&self.service_name, body, request_id, timeout)
             }
@@ -103,7 +98,6 @@ impl NodeServiceClientRaw {
     pub fn high_water_mark(&self) -> Result<HighWaterMark> {
         match &self.inner {
             ServiceClientInner::Zmq(client) => client.high_water_mark(),
-            #[cfg(feature = "ws")]
             ServiceClientInner::Ws(_) => Err(BusError::Protocol(
                 "high_water_mark is not available in WebSocket RPC node mode".into(),
             )),
@@ -113,7 +107,6 @@ impl NodeServiceClientRaw {
     pub fn set_high_water_mark(&self, hwm: HighWaterMark) -> Result<()> {
         match &self.inner {
             ServiceClientInner::Zmq(client) => client.set_high_water_mark(hwm),
-            #[cfg(feature = "ws")]
             ServiceClientInner::Ws(_) => Err(BusError::Protocol(
                 "set_high_water_mark is not available in WebSocket RPC node mode".into(),
             )),

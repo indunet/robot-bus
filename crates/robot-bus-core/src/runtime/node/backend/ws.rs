@@ -1,7 +1,5 @@
-#[cfg(feature = "ws")]
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-#[cfg(feature = "ws")]
 use std::time::Instant;
 
 use crate::errors::{BusError, Result};
@@ -14,46 +12,34 @@ use crate::runtime::queues::ActionMessageCallback;
 use crate::runtime::registrations::{
     ActionGoalHandler, ActionGoalLiveHandler, MessageCallback, ServiceHandler,
 };
-#[cfg(feature = "ws")]
 use crate::runtime::retained_topic::is_internal_topic;
 use crate::runtime::session::BrokerSession;
 use crate::runtime::timers::{SubscriptionHandle, TimerCallback, TimerHandle};
-#[cfg(feature = "ws")]
 use crate::runtime::ws_runtime::WsRuntime;
 use crate::zmq_helpers::HighWaterMark;
 
 use super::super::NodeCore;
-#[cfg(feature = "ws")]
 use super::super::action_clients::ActionClientInner;
 use super::super::action_clients::{NodeActionClientRaw, NodeActionServer};
 use super::super::options::ws_mode_unsupported;
 use super::super::publishers::{TopicPublisherBackend, TopicPublisherRaw};
-#[cfg(feature = "ws")]
 use super::super::service_clients::ServiceClientInner;
 use super::super::service_clients::{NodeService, NodeServiceClientRaw};
 use super::NodeBackend;
 
 pub(in crate::runtime::node) struct WsBackend {
-    #[cfg(feature = "ws")]
     runtime: Option<WsRuntime>,
 }
 
 impl WsBackend {
     pub(super) fn start(options: &NodeOptions, session: &BrokerSession) -> Self {
-        #[cfg(feature = "ws")]
         {
             Self {
                 runtime: start_runtime(options, session),
             }
         }
-        #[cfg(not(feature = "ws"))]
-        {
-            let _ = (options, session);
-            Self {}
-        }
     }
 
-    #[cfg(feature = "ws")]
     fn runtime<'a>(&'a mut self, core: &NodeCore) -> Result<&'a WsRuntime> {
         if self.runtime.is_none() {
             let url = core.options.resolved_ws_url()?;
@@ -63,7 +49,6 @@ impl WsBackend {
     }
 }
 
-#[cfg(feature = "ws")]
 fn start_runtime(options: &NodeOptions, session: &BrokerSession) -> Option<WsRuntime> {
     let url = options.resolved_ws_url().ok()?;
     match WsRuntime::new(url, Some(session.handle())) {
@@ -79,28 +64,13 @@ fn hwm_unavailable(op: &str) -> BusError {
     BusError::Protocol(format!("{op} is not available in WebSocket RPC node mode"))
 }
 
-#[cfg(not(feature = "ws"))]
-fn no_zmq_executor() -> BusError {
-    BusError::Protocol(
-        "WebSocket RPC node does not use a ZMQ executor; use spin() on the node directly".into(),
-    )
-}
-
 impl NodeBackend for WsBackend {
     fn must_wait_for_session(&self, _options: &NodeOptions) -> bool {
         true
     }
 
     fn api_url_fallback(&self, options: &NodeOptions) -> Option<String> {
-        #[cfg(feature = "ws")]
-        {
-            return options.ws_url.clone().filter(|s| !s.trim().is_empty());
-        }
-        #[cfg(not(feature = "ws"))]
-        {
-            let _ = options;
-            None
-        }
+        options.ws_url.clone().filter(|s| !s.trim().is_empty())
     }
 
     fn executor_handle(&self) -> Option<&ExecutorHandle> {
@@ -114,19 +84,10 @@ impl NodeBackend for WsBackend {
     }
 
     fn shutdown_handle(&mut self, core: &mut NodeCore) -> Result<ShutdownHandle> {
-        #[cfg(feature = "ws")]
-        {
-            return Ok(self.runtime(core)?.shutdown_handle());
-        }
-        #[cfg(not(feature = "ws"))]
-        {
-            let _ = core;
-            Err(no_zmq_executor())
-        }
+        Ok(self.runtime(core)?.shutdown_handle())
     }
 
     fn shutdown_transport(&mut self, _core: &mut NodeCore) -> Result<()> {
-        #[cfg(feature = "ws")]
         if let Some(ws) = self.runtime.as_ref() {
             ws.shutdown();
         }
@@ -134,39 +95,15 @@ impl NodeBackend for WsBackend {
     }
 
     fn spin_once(&mut self, core: &mut NodeCore, timeout: Option<Duration>) -> Result<bool> {
-        #[cfg(feature = "ws")]
-        {
-            return self.runtime(core)?.spin_once(timeout);
-        }
-        #[cfg(not(feature = "ws"))]
-        {
-            let _ = (core, timeout);
-            Err(no_zmq_executor())
-        }
+        self.runtime(core)?.spin_once(timeout)
     }
 
     fn spin_some(&mut self, core: &mut NodeCore, timeout: Option<Duration>) -> Result<()> {
-        #[cfg(feature = "ws")]
-        {
-            return self.runtime(core)?.spin_some(timeout);
-        }
-        #[cfg(not(feature = "ws"))]
-        {
-            let _ = (core, timeout);
-            Err(no_zmq_executor())
-        }
+        self.runtime(core)?.spin_some(timeout)
     }
 
     fn spin(&mut self, core: &mut NodeCore) -> Result<()> {
-        #[cfg(feature = "ws")]
-        {
-            return self.runtime(core)?.spin();
-        }
-        #[cfg(not(feature = "ws"))]
-        {
-            let _ = core;
-            Err(no_zmq_executor())
-        }
+        self.runtime(core)?.spin()
     }
 
     fn start(&mut self, _core: &mut NodeCore) -> Result<()> {
@@ -174,17 +111,10 @@ impl NodeBackend for WsBackend {
     }
 
     fn stop(&mut self, _core: &mut NodeCore) -> Result<()> {
-        #[cfg(feature = "ws")]
-        {
-            if let Some(ws) = self.runtime.as_ref() {
-                ws.shutdown();
-            }
-            return Ok(());
+        if let Some(ws) = self.runtime.as_ref() {
+            ws.shutdown();
         }
-        #[cfg(not(feature = "ws"))]
-        {
-            Err(no_zmq_executor())
-        }
+        Ok(())
     }
 
     fn wait(&mut self, _core: &mut NodeCore) -> Result<()> {
@@ -197,17 +127,7 @@ impl NodeBackend for WsBackend {
         topic: &str,
         timeout: Option<Duration>,
     ) -> Result<Option<Vec<u8>>> {
-        #[cfg(feature = "ws")]
-        {
-            return self.wait_inline(core, topic, timeout);
-        }
-        #[cfg(not(feature = "ws"))]
-        {
-            self.ensure_session(core)?;
-            let _ = core.options.message_xpub_endpoint()?;
-            let _ = (topic, timeout);
-            Err(no_zmq_executor())
-        }
+        self.wait_inline(core, topic, timeout)
     }
 
     fn stream_hwm(&mut self, _core: &mut NodeCore) -> Result<HighWaterMark> {
@@ -269,16 +189,8 @@ impl NodeBackend for WsBackend {
         hwm: Option<HighWaterMark>,
     ) -> Result<TopicPublisherBackend> {
         let _ = hwm; // shared server PUB; KeepLast is not per-client on WS publish
-        #[cfg(feature = "ws")]
-        {
-            let ctx = self.runtime(core)?.client_context();
-            return Ok(TopicPublisherBackend::Ws(ctx));
-        }
-        #[cfg(not(feature = "ws"))]
-        {
-            let _ = core.options.message_xsub_endpoint()?;
-            Err(no_zmq_executor())
-        }
+        let ctx = self.runtime(core)?.client_context();
+        Ok(TopicPublisherBackend::Ws(ctx))
     }
 
     fn subscribe(
@@ -289,22 +201,12 @@ impl NodeBackend for WsBackend {
         callback: MessageCallback,
         group: CallbackGroup,
     ) -> Result<SubscriptionHandle> {
-        #[cfg(feature = "ws")]
-        {
-            if qos.is_some_and(QosProfile::is_transient_local) {
-                return Err(BusError::Protocol(
-                    "transient_local requires a native topic subscription".into(),
-                ));
-            }
-            return self.runtime(core)?.subscribe(topic, callback, group, qos);
+        if qos.is_some_and(QosProfile::is_transient_local) {
+            return Err(BusError::Protocol(
+                "transient_local requires a native topic subscription".into(),
+            ));
         }
-        #[cfg(not(feature = "ws"))]
-        {
-            let _ = (core, topic, qos, callback, group);
-            Err(BusError::Protocol(
-                "internal: ensure_subscriber on gRPC node".into(),
-            ))
-        }
+        self.runtime(core)?.subscribe(topic, callback, group, qos)
     }
 
     fn destroy_subscription(
@@ -312,15 +214,7 @@ impl NodeBackend for WsBackend {
         core: &mut NodeCore,
         handle: SubscriptionHandle,
     ) -> Result<()> {
-        #[cfg(feature = "ws")]
-        {
-            return self.runtime(core)?.destroy_subscription(handle);
-        }
-        #[cfg(not(feature = "ws"))]
-        {
-            let _ = (core, handle);
-            Err(no_zmq_executor())
-        }
+        self.runtime(core)?.destroy_subscription(handle)
     }
 
     fn create_timer(
@@ -330,27 +224,11 @@ impl NodeBackend for WsBackend {
         callback: TimerCallback,
         group: CallbackGroup,
     ) -> Result<TimerHandle> {
-        #[cfg(feature = "ws")]
-        {
-            return self.runtime(core)?.create_timer(period, callback, group);
-        }
-        #[cfg(not(feature = "ws"))]
-        {
-            let _ = (core, period, callback, group);
-            Err(no_zmq_executor())
-        }
+        self.runtime(core)?.create_timer(period, callback, group)
     }
 
     fn cancel_timer(&mut self, core: &mut NodeCore, handle: TimerHandle) -> Result<()> {
-        #[cfg(feature = "ws")]
-        {
-            return self.runtime(core)?.cancel_timer(handle);
-        }
-        #[cfg(not(feature = "ws"))]
-        {
-            let _ = (core, handle);
-            Err(no_zmq_executor())
-        }
+        self.runtime(core)?.cancel_timer(handle)
     }
 
     fn create_service(
@@ -377,22 +255,13 @@ impl NodeBackend for WsBackend {
         let _ = hwm;
         self.ensure_session(core)?;
         let topology = Some(core.start_topology_guard("service_client", service_name));
-        #[cfg(feature = "ws")]
-        {
-            let ctx = self.runtime(core)?.client_context();
-            return Ok(NodeServiceClientRaw {
-                inner: ServiceClientInner::Ws(ctx),
-                service_name: service_name.to_string(),
-                message_xpub: None,
-                _topology: topology,
-            });
-        }
-        #[cfg(not(feature = "ws"))]
-        {
-            let _ = topology;
-            let _ = core.options.service_frontend_endpoint()?;
-            Err(no_zmq_executor())
-        }
+        let ctx = self.runtime(core)?.client_context();
+        Ok(NodeServiceClientRaw {
+            inner: ServiceClientInner::Ws(ctx),
+            service_name: service_name.to_string(),
+            message_xpub: None,
+            _topology: topology,
+        })
     }
 
     fn create_action_server(
@@ -434,23 +303,14 @@ impl NodeBackend for WsBackend {
         let _ = hwm;
         self.ensure_session(core)?;
         let topology = Some(core.start_topology_guard("action_client", action_name));
-        #[cfg(feature = "ws")]
-        {
-            let ctx = self.runtime(core)?.client_context();
-            return Ok(NodeActionClientRaw {
-                inner: ActionClientInner::Ws(ctx),
-                action_name: action_name.to_string(),
-                service_frontend: None,
-                message_xpub: None,
-                _topology: topology,
-            });
-        }
-        #[cfg(not(feature = "ws"))]
-        {
-            let _ = topology;
-            let _ = core.options.action_frontend_endpoint()?;
-            Err(no_zmq_executor())
-        }
+        let ctx = self.runtime(core)?.client_context();
+        Ok(NodeActionClientRaw {
+            inner: ActionClientInner::Ws(ctx),
+            action_name: action_name.to_string(),
+            service_frontend: None,
+            message_xpub: None,
+            _topology: topology,
+        })
     }
 
     fn connect_action_client(&mut self, _core: &mut NodeCore) -> Result<()> {
@@ -484,7 +344,6 @@ impl NodeBackend for WsBackend {
 }
 
 impl WsBackend {
-    #[cfg(feature = "ws")]
     fn wait_inline(
         &mut self,
         core: &mut NodeCore,

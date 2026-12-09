@@ -51,7 +51,7 @@ curl --fail http://127.0.0.1:15560/api/v1/discover
 
 ### 用 `rbus` 在终端排障
 
-在源码仓库准备好 [Rust 构建环境](../../CONTRIBUTING.md#python-and-rust-setup)后，可用 `cargo install --path crates/robot-bus --no-default-features --features broker --bin rbus` 安装命令行工具。
+在源码仓库准备好 [Rust 构建环境](../../CONTRIBUTING.md#python-and-rust-setup)后，可用 `cargo install --path crates/robot-bus --bin rbus` 安装命令行工具。
 
 ```bash
 rbus --url 192.168.1.20:15560 discover

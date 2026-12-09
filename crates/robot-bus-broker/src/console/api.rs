@@ -507,9 +507,9 @@ mod tests {
 
     use super::super::bus_publish::{encode_services, encode_status, encode_topics};
     use super::super::state::{BrokerEndpoints, ConsoleState};
-    use crate::broker::graph::EndpointKind;
     use super::merge_topics;
     use crate::broker::action_bus::ActionMetrics;
+    use crate::broker::graph::EndpointKind;
     use crate::broker::message_bus::MessageMetrics;
     use crate::broker::service_bus::ServiceMetrics;
     use crate::discovery::DiscoverResponse;
@@ -542,7 +542,7 @@ mod tests {
             ServiceMetrics::new(),
             ActionMetrics::new(),
             #[cfg(feature = "demo-tank")]
-            crate::tank::TankManager::new(crate::tank::TankEndpoints {
+            crate::console::tank::TankManager::new(crate::console::tank::TankEndpoints {
                 message_xsub: "tcp://127.0.0.1:1".into(),
                 message_xpub: "tcp://127.0.0.1:2".into(),
                 service_frontend: "tcp://127.0.0.1:3".into(),

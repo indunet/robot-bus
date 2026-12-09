@@ -25,30 +25,22 @@ fn consecutive_listeners() -> (TcpListener, TcpListener) {
 fn config(listen: SocketAddr, console: bool) -> RobotBusConfig {
     let mut config = crate::common::ephemeral_robot_bus_config();
     config.discovery.advertise_host = Some("127.0.0.1".into());
-    #[cfg(feature = "ws")]
     {
         config.ws.listen = listen;
     }
-    #[cfg(feature = "console-api")]
     {
         config.console.enabled = console;
         config.console.listen = listen;
     }
-    #[cfg(not(feature = "console-api"))]
-    let _ = console;
     config
 }
 
 fn assert_api(broker: &RobotBusBroker, listen: SocketAddr) {
     let base = format!("http://{listen}");
-    #[cfg(feature = "ws")]
     assert_eq!(broker.api_listen(), listen);
-    #[cfg(not(feature = "ws"))]
-    assert_eq!(broker.console_listen(), Some(listen));
     let response = fetch_discover(&base, Duration::from_secs(3)).unwrap();
     assert_eq!(response, broker.discover);
     assert!(response.message_xpub_port > 0);
-    #[cfg(feature = "ws")]
     assert_eq!(broker.api_url(), base);
 }
 
@@ -60,7 +52,6 @@ fn busy_api_ports_are_skipped_in_order() {
     let mut expected = requested;
     expected.set_port(requested.port() + 2);
     assert_api(&broker, expected);
-    #[cfg(feature = "ws")]
     {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -78,16 +69,12 @@ fn busy_api_ports_are_skipped_in_order() {
 #[test]
 fn discovery_works_on_ephemeral_api_port() {
     let broker = RobotBusBroker::start(config("127.0.0.1:0".parse().unwrap(), true)).unwrap();
-    #[cfg(feature = "ws")]
     let actual = broker.api_listen();
-    #[cfg(not(feature = "ws"))]
-    let actual = broker.console_listen().unwrap();
     assert_ne!(actual.port(), 0);
     assert_api(&broker, actual);
     broker.stop().unwrap();
 }
 
-#[cfg(feature = "ws")]
 #[test]
 fn ws_discovery_keeps_the_requested_api_origin() {
     use robot_bus::{Node, NodeOptions, discovery::DiscoverOpts};

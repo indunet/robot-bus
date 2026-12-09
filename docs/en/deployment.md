@@ -51,7 +51,7 @@ The shared API defaults to port `15560`. If the requested port is in use, the br
 
 ### Diagnose from a terminal with `rbus`
 
-From a source checkout with the [Rust build prerequisites](../../CONTRIBUTING.md#python-and-rust-setup), install the CLI with `cargo install --path crates/robot-bus --no-default-features --features broker --bin rbus`.
+From a source checkout with the [Rust build prerequisites](../../CONTRIBUTING.md#python-and-rust-setup), install the CLI with `cargo install --path crates/robot-bus --bin rbus`.
 
 ```bash
 rbus --url 192.168.1.20:15560 discover

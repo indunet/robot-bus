@@ -184,7 +184,6 @@ impl PyNode {
     }
 
     /// WebSocket RPC client node talking to the local broker server (`http://127.0.0.1:15560`).
-    #[cfg(feature = "ws")]
     #[classmethod]
     #[pyo3(signature = (name,))]
     fn ws(_cls: &Bound<'_, PyType>, name: String) -> Self {
@@ -222,7 +221,6 @@ impl PyNode {
     }
 
     /// WebSocket RPC client node talking to `url` (e.g. `http://127.0.0.1:15560`).
-    #[cfg(feature = "ws")]
     #[classmethod]
     #[pyo3(signature = (name, url))]
     fn ws_at(_cls: &Bound<'_, PyType>, name: String, url: &str) -> Self {

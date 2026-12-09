@@ -1,7 +1,7 @@
 //! Cross-language conformance scenarios (`tests/ros2_bridge_conformance`), Rust runner for
 //! the suites that need no ROS. The route-validation suite runs in `robot-bus-ros2`.
 
-use robot_bus::errors::{BusError, rpc_error_body};
+use robot_bus_core::errors::{BusError, rpc_error_body};
 use serde_yaml::Value;
 
 fn load(suite: &str) -> Vec<Value> {

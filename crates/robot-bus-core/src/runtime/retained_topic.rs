@@ -15,12 +15,11 @@ use super::wake::{WakingSender, wake_pair};
 const PREFIX: &str = "\0rbus-state-v1/";
 const STAMP: usize = 24;
 
-pub(crate) fn is_internal_topic(topic: &str) -> bool {
+pub fn is_internal_topic(topic: &str) -> bool {
     topic.starts_with(PREFIX)
 }
 
-#[cfg(feature = "broker")]
-pub(crate) fn internal_source_topic(topic: &str) -> Option<&str> {
+pub fn internal_source_topic(topic: &str) -> Option<&str> {
     let (_, rest) = topic.strip_prefix(PREFIX)?.split_once('/')?;
     rest.split_once('\0').map(|(source, _)| source)
 }

@@ -15,11 +15,6 @@ name = "robot_bus_ros2"
 
 [features]
 default = []
-# Enables the WebSocket client on the SDK and the broker used by bridge tests.
-# `console-api` is a package feature so the shared broker test helper's
-# `cfg(feature = "console-api")` matches the broker type it constructs.
-ws = ["robot-bus/ws", "console-api"]
-console-api = ["robot-bus/console-api"]
 # Demo-only builtins that need `example_interfaces` (Fibonacci action mapper, AddTwoInts
 # examples/tests). `example_interfaces` is not part of ros_core/ros_base, so this is off by
 # default: install `ros-<distro>-example-interfaces` (with its Rust IDL) before enabling.
@@ -27,7 +22,8 @@ demo = []
 
 [dependencies]
 # Full robot-bus (SDK + broker + WebSocket + console), so installing this crate is enough.
-robot-bus = { path = "../robot-bus", version = "=3.4.2" }
+# Bridge tests host an in-process broker from the same dependency.
+robot-bus = { path = "../robot-bus", version = "=3.5.0" }
 rclrs = "0.8"
 rosidl_runtime_rs = "0.7"
 ros-env = "0.3"
@@ -39,8 +35,6 @@ prost-types = "0.14"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
-# Bridge tests host an in-process broker.
-robot-bus = { path = "../robot-bus", version = "=3.4.2", features = ["ws", "console-api"] }
 libc = "0.2"
 serde_yaml = "0.9"  # cross-language conformance scenarios
 

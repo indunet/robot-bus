@@ -6,9 +6,8 @@
 //! belongs to the instance advertised by `GET /api/v1/discover` (see
 //! `DiscoverResponse::broker_instance`) before it is used.
 //!
-//! This module is compiled without the `broker` feature so client-only builds can query
-//! the (then empty) registry and run the probe.
-#![cfg_attr(not(feature = "broker"), allow(dead_code))]
+//! Client-only programs can query the (then empty) registry and run the probe; the
+//! broker crate registers brokers here.
 
 use std::path::{Component, Path};
 use std::sync::Mutex;
@@ -22,7 +21,7 @@ use crate::zmq::{self, Context as ZmqContext, Socket, SocketType};
 const PROBE: &[u8] = b"RBUS_FED_PROBE_V1";
 const PROBE_ACK: &[u8] = b"RBUS_FED_PROBE_ACK_V1";
 /// Total time budget for probing all sockets of one broker.
-pub(crate) const PROBE_TIMEOUT: Duration = Duration::from_millis(350);
+pub const PROBE_TIMEOUT: Duration = Duration::from_millis(350);
 
 // Keep the default inproc namespace for the first broker in each context.
 // Reservations cover startup as well, so concurrent starts can't choose the same prefix.
@@ -38,13 +37,13 @@ struct LocalBroker {
     local: bool,
 }
 
-pub(crate) struct InprocRegistration {
-    pub(crate) instance: Uuid,
-    pub(crate) prefix: String,
+pub struct InprocRegistration {
+    pub instance: Uuid,
+    pub prefix: String,
 }
 
 impl InprocRegistration {
-    pub(crate) fn reserve(context: &ZmqContext, instance: Uuid) -> Self {
+    pub fn reserve(context: &ZmqContext, instance: Uuid) -> Self {
         let mut brokers = LOCAL_BROKERS.lock().unwrap();
         let prefix = if brokers
             .iter()
@@ -64,11 +63,11 @@ impl InprocRegistration {
         Self { instance, prefix }
     }
 
-    pub(crate) fn set_joinable(&self, joinable: bool) {
+    pub fn set_joinable(&self, joinable: bool) {
         self.update(|broker| broker.joinable = joinable);
     }
 
-    pub(crate) fn set_local(&self, local: bool) {
+    pub fn set_local(&self, local: bool) {
         self.update(|broker| broker.local = local);
     }
 
@@ -105,17 +104,17 @@ fn find_prefix(
 }
 
 /// Inproc prefix of a live broker in `context` whose federation sockets are all inproc.
-pub(crate) fn joinable_prefix(context: &ZmqContext, instance: Uuid) -> Option<String> {
+pub fn joinable_prefix(context: &ZmqContext, instance: Uuid) -> Option<String> {
     find_prefix(context, instance, |b| b.joinable)
 }
 
 /// Inproc prefix of a live broker in `context` that serves clients on every transport.
-pub(crate) fn local_prefix(context: &ZmqContext, instance: Uuid) -> Option<String> {
+pub fn local_prefix(context: &ZmqContext, instance: Uuid) -> Option<String> {
     find_prefix(context, instance, |b| b.local)
 }
 
 /// Consume this control message without creating a join, worker, or routing entry.
-pub(crate) fn answer_probe(
+pub fn answer_probe(
     router: &Socket,
     frames: &[Vec<u8>],
     instance: Option<Uuid>,
@@ -142,7 +141,7 @@ pub(crate) fn answer_probe(
 }
 
 /// Whether `endpoint` (`ipc://<absolute path>`) names an existing socket file.
-pub(crate) fn is_local_socket(endpoint: &str) -> bool {
+pub fn is_local_socket(endpoint: &str) -> bool {
     let Some(path) = endpoint.strip_prefix("ipc://") else {
         return false;
     };
@@ -169,7 +168,7 @@ pub(crate) fn is_local_socket(endpoint: &str) -> bool {
 ///
 /// `files` covers sockets that cannot answer a probe (the XSUB / XPUB pair runs inside
 /// libzmq's proxy); they share the broker's private IPC directory with the probed ones.
-pub(crate) fn verify_ipc(
+pub fn verify_ipc(
     context: &ZmqContext,
     probes: &[(String, &str)],
     files: &[String],
@@ -223,7 +222,7 @@ pub(crate) fn verify_ipc(
 }
 
 /// Whether `host` (a name or IP literal, optionally bracketed) is this machine's loopback.
-pub(crate) fn is_loopback_host(host: &str) -> bool {
+pub fn is_loopback_host(host: &str) -> bool {
     let host = host.trim().trim_start_matches('[').trim_end_matches(']');
     host.eq_ignore_ascii_case("localhost")
         || host

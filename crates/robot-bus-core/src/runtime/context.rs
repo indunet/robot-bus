@@ -41,7 +41,8 @@ impl Context {
     }
 
     /// Underlying ZeroMQ context (for creating sockets).
-    pub(crate) fn zmq(&self) -> &ZmqContext {
+    #[doc(hidden)]
+    pub fn zmq(&self) -> &ZmqContext {
         &self.inner
     }
 

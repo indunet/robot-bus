@@ -156,17 +156,12 @@ fn message_metrics_count_published_topics() {
         .unwrap_or_default();
     // Headless `console-api` (CI before `just console`) serves API only.
     // Embedded `console` returns the Next.js static index.
-    #[cfg(feature = "console")]
     {
         // HTML5 doctype is case-insensitive; built console may emit lowercase.
         assert!(
             index.to_ascii_lowercase().contains("<!doctype html>"),
             "index={index}"
         );
-    }
-    #[cfg(not(feature = "console"))]
-    {
-        assert!(index.contains("web UI not included"), "index={index}");
     }
 
     // Keep sub alive until after snapshot (drop order).

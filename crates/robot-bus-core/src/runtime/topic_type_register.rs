@@ -3,8 +3,8 @@
 use prost::Message;
 
 use crate::console_topics;
-use crate::runtime::console_ready;
 use crate::robot_bus_interfaces::msg::v1::TopicTypeRegister;
+use crate::runtime::console_ready;
 use crate::service_bus::ServiceClient;
 use crate::transports;
 use crate::zmq::Context as ZmqContext;

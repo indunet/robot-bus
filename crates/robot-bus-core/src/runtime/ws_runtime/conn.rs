@@ -55,9 +55,7 @@ pub(super) enum StreamKind {
         feedback_callback: Option<RawActionFeedbackCallback>,
     },
     /// One subscription stream whose payloads are the raw topic messages.
-    Watch {
-        tx: Sender<Vec<u8>>,
-    },
+    Watch { tx: Sender<Vec<u8>> },
 }
 
 struct StreamState {

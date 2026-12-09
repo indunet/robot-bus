@@ -50,8 +50,12 @@ RUN PROTOC=/opt/protoc-gencode/bin/protoc python3 scripts/generate_python_msgs.p
     && PROTOC=/opt/protoc-cpp/bin/protoc python3 scripts/generate_typescript_msgs.py \
     && npm run build:ts --prefix bindings/typescript
 ENV VIRTUAL_ENV=/opt/venv
-RUN cd bindings/python && maturin develop --release --no-default-features \
-    --features extension-module,ws,console-api
+# The native crate always builds the embedded console; this image does not build the web UI,
+# so give the embed a placeholder index (the example only uses the HTTP/WebSocket API).
+RUN mkdir -p crates/robot-bus-broker/assets/console \
+    && echo '<!doctype html><title>robot-bus console not built</title>' \
+       > crates/robot-bus-broker/assets/console/index.html
+RUN cd bindings/python && maturin develop --release --features extension-module
 WORKDIR /workspace/examples/ros2_web
 RUN npm run build
 ENV ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=73 RMW_IMPLEMENTATION=rmw_fastrtps_cpp

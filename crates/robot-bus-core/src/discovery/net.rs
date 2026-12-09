@@ -1,10 +1,8 @@
 //! Explicit host overrides and TCP bind parsing.
 
-#[cfg(feature = "broker")]
 use super::config::DiscoveryConfig;
 
-#[cfg(feature = "broker")]
-pub(crate) fn explicit_advertise_host(config: &DiscoveryConfig) -> Option<&str> {
+pub fn explicit_advertise_host(config: &DiscoveryConfig) -> Option<&str> {
     config
         .advertise_host
         .as_deref()
@@ -13,8 +11,7 @@ pub(crate) fn explicit_advertise_host(config: &DiscoveryConfig) -> Option<&str> 
 }
 
 /// True if the TCP listener does not bind a wildcard address.
-#[cfg(feature = "broker")]
-pub(crate) fn is_specific_tcp_bind(bind: &str) -> bool {
+pub fn is_specific_tcp_bind(bind: &str) -> bool {
     bind.strip_prefix("tcp://")
         .and_then(|addr| addr.rsplit_once(':'))
         .is_some_and(|(host, _)| !matches!(host, "*" | "0.0.0.0" | "[::]"))

@@ -4,9 +4,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::common::{free_ports, lock_brokers};
-#[cfg(feature = "console-api")]
 use robot_bus::ConsoleBrokerConfig;
-#[cfg(feature = "ws")]
 use robot_bus::WsConfig;
 use robot_bus::broker::action_bus::ActionBusConfig;
 use robot_bus::broker::message_bus::{BusConfig, MessagePeer};
@@ -73,7 +71,6 @@ pub(crate) fn federated_bus_config(
             bind_opts: Default::default(),
             ..ActionBusConfig::default()
         },
-        #[cfg(feature = "ws")]
         ws: WsConfig {
             listen: format!("127.0.0.1:{}", other[4])
                 .parse()
@@ -85,7 +82,6 @@ pub(crate) fn federated_bus_config(
             enabled: false,
             ..DiscoveryConfig::default()
         },
-        #[cfg(feature = "console-api")]
         console: ConsoleBrokerConfig {
             enabled: false,
             tank_enabled: false,
@@ -320,8 +316,7 @@ fn reserved_robot_bus_topics_stay_local() {
 }
 
 /// HTTP discover needs the WebSocket RPC server listener (`GET /api/v1/discover`).
-/// Skip under `cargo test --no-default-features` where no API server is started.
-#[cfg(feature = "ws")]
+/// Skip when no API server is started.
 #[test]
 fn federation_peer_via_api_discover() {
     let _guard = lock_brokers();
@@ -334,7 +329,6 @@ fn federation_peer_via_api_discover() {
     let mut cfg_b = federated_bus_config("api-peer-b", Vec::new(), b);
     cfg_a.discovery.advertise_host = Some("127.0.0.1".into());
     cfg_b.discovery.advertise_host = Some("127.0.0.1".into());
-    #[cfg(feature = "console-api")]
     {
         cfg_a.console.enabled = false;
         cfg_b.console.enabled = false;

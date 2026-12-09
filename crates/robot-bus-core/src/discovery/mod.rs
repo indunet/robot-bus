@@ -29,8 +29,8 @@ pub use http::normalize_api_base;
 pub use http::{DiscoverResponse, FEDERATION_JOIN, fetch_discover};
 #[doc(hidden)]
 pub use net::tcp_port_from_bind;
-#[cfg(feature = "broker")]
-pub(crate) use net::{explicit_advertise_host, is_specific_tcp_bind};
+#[doc(hidden)]
+pub use net::{explicit_advertise_host, is_specific_tcp_bind};
 pub use packet::BrokerAnnouncement;
 #[doc(hidden)]
 pub use packet::{decode_announce, encode_announce, try_parse_datagram};

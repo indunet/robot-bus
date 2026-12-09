@@ -92,8 +92,7 @@ impl GraphHandle {
                 while !stop_flag.load(Ordering::Relaxed) {
                     match sub.receive(Some(Duration::from_millis(200))) {
                         Ok((topic, payload)) => {
-                            let _ =
-                                handle_message(&state, demand_pub.as_ref(), &topic, &payload);
+                            let _ = handle_message(&state, demand_pub.as_ref(), &topic, &payload);
                         }
                         Err(crate::errors::BusError::Timeout(_)) => {}
                         Err(err) => {

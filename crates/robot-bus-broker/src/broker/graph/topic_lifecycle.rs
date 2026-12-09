@@ -228,8 +228,8 @@ mod tests {
     };
     use crate::broker::graph::gauge::WorkerGauge;
     use crate::broker::graph::state::GraphState;
-    use crate::broker::message_bus::MessageMetrics;
     use crate::broker::graph::topic_registry::TYPE_CLAIM_GRACE_MS;
+    use crate::broker::message_bus::MessageMetrics;
 
     fn test_state() -> std::sync::Arc<GraphState> {
         GraphState::new(Some(MessageMetrics::new()), WorkerGauge::detached())

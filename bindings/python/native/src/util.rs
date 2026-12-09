@@ -107,20 +107,10 @@ pub(crate) fn py_node_options(
     action_frontend: Option<String>,
 ) -> PyResult<robot_bus::runtime::NodeOptions> {
     if transport == "ws" {
-        #[cfg(feature = "ws")]
-        {
-            return Ok(match ws_url {
-                Some(url) => RustNodeOptions::ws_at(url),
-                None => RustNodeOptions::ws(),
-            });
-        }
-        #[cfg(not(feature = "ws"))]
-        {
-            let _ = ws_url;
-            return Err(PyRuntimeError::new_err(
-                "transport=\"ws\" requires the ws feature",
-            ));
-        }
+        return Ok(match ws_url {
+            Some(url) => RustNodeOptions::ws_at(url),
+            None => RustNodeOptions::ws(),
+        });
     }
     if ws_url.is_some() {
         return Err(PyRuntimeError::new_err(
@@ -151,18 +141,7 @@ pub(crate) fn py_discover_options(
         "auto" => RustNodeOptions::auto(),
         "tcp" => RustNodeOptions::tcp(),
         "ipc" | "inproc" => RustNodeOptions::for_discovery(transport),
-        "ws" => {
-            #[cfg(feature = "ws")]
-            {
-                RustNodeOptions::for_discovery("ws")
-            }
-            #[cfg(not(feature = "ws"))]
-            {
-                return Err(PyRuntimeError::new_err(
-                    "transport=\"ws\" requires the ws feature",
-                ));
-            }
-        }
+        "ws" => RustNodeOptions::for_discovery("ws"),
         other => {
             return Err(PyRuntimeError::new_err(format!(
                 "unknown transport {other:?}"

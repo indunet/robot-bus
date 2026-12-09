@@ -39,7 +39,12 @@ fn register_type(client: &ServiceClient, topic: &str, type_name: &str) -> TopicT
     }
     .encode_to_vec();
     let raw = client
-        .call(TOPIC_TYPE_REGISTER, &body, None, Some(Duration::from_secs(2)))
+        .call(
+            TOPIC_TYPE_REGISTER,
+            &body,
+            None,
+            Some(Duration::from_secs(2)),
+        )
         .expect("type register");
     TopicTypeRegisterResult::decode(raw.as_slice()).expect("decode result")
 }

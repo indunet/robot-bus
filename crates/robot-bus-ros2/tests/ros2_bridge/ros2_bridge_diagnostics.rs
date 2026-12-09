@@ -49,12 +49,10 @@ fn action_client_receives_bridge_failures_as_errors() {
         .unwrap();
     #[allow(unused_mut)]
     let mut clients = vec![client];
-    #[cfg(feature = "ws")]
     let mut ws_node = Node::ws_at(
         "bridge_ws_client",
         format!("http://{}", broker.api_listen()),
     );
-    #[cfg(feature = "ws")]
     clients.push(ws_node.create_action_client_raw("bridge_outcome").unwrap());
     let worker = thread::spawn(move || {
         thread::sleep(Duration::from_millis(150));

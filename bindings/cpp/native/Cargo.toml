@@ -2,7 +2,7 @@
 
 [package]
 name = "robot-bus-cpp"
-version = "3.4.2"
+version = "3.5.0"
 edition = "2024"
 publish = false
 license = "Apache-2.0"
@@ -15,7 +15,7 @@ path = "src/lib.rs"
 [dependencies]
 anyhow = "1"
 prost = "0.14"
-robot-bus = { path = "../../../crates/robot-bus", default-features = false, features = ["ws", "console", "demo-tank"] }
+robot-bus = { path = "../../../crates/robot-bus" }
 uuid = { version = "1", features = ["v4"] }
 
 [profile.release]

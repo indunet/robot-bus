@@ -12,7 +12,7 @@ use crate::broker::action_bus::{ActionMetrics, ActionMetricsSnapshot};
 use crate::broker::message_bus::{MessageMetrics, MessageMetricsSnapshot};
 use crate::broker::service_bus::{ServiceMetrics, ServiceMetricsSnapshot};
 #[cfg(feature = "demo-tank")]
-use crate::tank::TankManager;
+use crate::console::tank::TankManager;
 
 use crate::broker::graph::GraphLog;
 use crate::broker::graph::{GraphState, TopicTypeRegistry, TopologyRegistry, WorkerGauge};

@@ -95,7 +95,7 @@ PROTOC="$PROTOC_CPP" python3 scripts/generate_rust_msgs.py
 npm ci --prefix bindings/typescript
 PROTOC="$PROTOC_CPP" python3 scripts/generate_typescript_msgs.py
 npm run build:ts --prefix bindings/typescript
-(cd bindings/python && maturin develop --no-default-features --features extension-module,ws,console-api)
+(cd bindings/python && maturin develop --features extension-module)
 cd examples/ros2_web
 npm ci
 npm run build

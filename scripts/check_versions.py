@@ -36,7 +36,9 @@ def main() -> None:
         "benches/ros2_perf/src/ros2_perf/package.xml": f"<version>{version}</version>",
         "README.md": f'robot-bus = "{version}"',
         "README-zh.md": f'robot-bus = "{version}"',
-        "crates/robot-bus/Cargo.toml": f'version = "{version}"',
+        "crates/robot-bus-core/Cargo.toml": f'robot-bus-msgs = {{ path = "../robot-bus-msgs", version = "{version}" }}',
+        "crates/robot-bus-broker/Cargo.toml": f'robot-bus-core = {{ path = "../robot-bus-core", version = "={version}" }}',
+        "crates/robot-bus/Cargo.toml": f'robot-bus-core = {{ path = "../robot-bus-core", version = "={version}" }}',
         "crates/robot-bus-ros2/Cargo.toml": f'version = "={version}"',
     }
     for rel, needle in must_contain.items():
@@ -44,8 +46,15 @@ def main() -> None:
         if needle not in body:
             errors.append(f"{rel} does not contain {needle}")
 
+    facade = (ROOT / "crates/robot-bus/Cargo.toml").read_text()
+    broker_pin = f'robot-bus-broker = {{ path = "../robot-bus-broker", version = "={version}" }}'
+    if broker_pin not in facade:
+        errors.append(f"crates/robot-bus/Cargo.toml does not contain {broker_pin}")
+
     for rel in (
         "crates/robot-bus/Cargo.toml",
+        "crates/robot-bus-core/Cargo.toml",
+        "crates/robot-bus-broker/Cargo.toml",
         "crates/robot-bus-msgs/Cargo.toml",
         "crates/robot-bus-ros2/Cargo.toml",
     ):

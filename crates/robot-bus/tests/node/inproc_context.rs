@@ -7,7 +7,6 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::common::lock_brokers;
-#[cfg(feature = "console-api")]
 use robot_bus::ConsoleBrokerConfig;
 use robot_bus::{
     ActionKind, ActionMessage, Context, HighWaterMark, Node, NodeOptions, Publisher, Subscriber,
@@ -21,7 +20,6 @@ fn inproc_broker_config() -> RobotBusConfig {
     config.message.bind_all_transports = true;
     config.service.bind_all_transports = true;
     config.action.bind_all_transports = true;
-    #[cfg(feature = "console-api")]
     {
         config.console = ConsoleBrokerConfig {
             enabled: false,

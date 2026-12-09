@@ -9,7 +9,6 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-#[cfg(feature = "console-api")]
 use robot_bus::ConsoleBrokerConfig;
 use robot_bus::action_bus::ActionClient;
 use robot_bus::broker::action_bus::{ActionBusConfig, ActionPeer};
@@ -17,10 +16,9 @@ use robot_bus::broker::message_bus::{BusConfig, MessagePeer};
 use robot_bus::broker::service_bus::{ServiceBusConfig, ServicePeer};
 use robot_bus::service_bus::ServiceClient;
 use robot_bus::worker_thread::WorkerThread;
-use robot_bus::{HighWaterMark, Node, NodeOptions, Publisher};
 use robot_bus::{DiscoveryConfig, RobotBusBroker, RobotBusConfig};
+use robot_bus::{HighWaterMark, Node, NodeOptions, Publisher};
 
-#[cfg(feature = "ws")]
 use robot_bus::WsConfig;
 
 use crate::native::run_pubsub;
@@ -122,7 +120,6 @@ fn federated_config(
             pending_timeout_ms: 3_000,
             ..ActionBusConfig::default()
         },
-        #[cfg(feature = "ws")]
         ws: WsConfig {
             listen: "127.0.0.1:0".parse().expect("ws listen"),
             cors_origins: Vec::new(),
@@ -132,7 +129,6 @@ fn federated_config(
             enabled: false,
             ..DiscoveryConfig::default()
         },
-        #[cfg(feature = "console-api")]
         console: ConsoleBrokerConfig {
             enabled: false,
             tank_enabled: false,

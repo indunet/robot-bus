@@ -1,5 +1,5 @@
 # Bridge RPC failure -> RESULT error body ("<prefix>\0<message>").
-# Runners: Rust (crates/robot-bus/tests/ros2_conformance.rs), Python
+# Runners: Rust (crates/robot-bus-core/tests/ros2_conformance.rs), Python
 # (bindings/python/tests/test_ros2_bridge_conformance.py), C++ (bindings/cpp/tests/ros2_bridge_conformance.cpp).
 # `body` writes the NUL separator as the two characters \0.
 suite: rpc_error_body

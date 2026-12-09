@@ -196,38 +196,24 @@ impl PyRobotBusBroker {
             config.action.bind_all_transports = false;
         }
 
-        #[cfg(feature = "ws")]
-        {
-            if let Some(v) = cors_origins {
-                config.ws.cors_origins = v;
-            }
-        }
-        #[cfg(not(feature = "ws"))]
-        {
-            let _ = cors_origins;
+        if let Some(v) = cors_origins {
+            config.ws.cors_origins = v;
         }
 
-        #[cfg(feature = "console-api")]
-        {
-            if no_console {
-                config.console.enabled = false;
-            }
-            if no_tank {
-                config.console.tank_enabled = false;
-            }
-            if no_docs {
-                config.console.docs_enabled = false;
-            }
-            if let Some(v) = console_listen {
-                config.console.listen = v
-                    .parse()
-                    .map_err(|e| PyRuntimeError::new_err(format!("invalid console_listen: {e}")))?;
-                config.console.enabled = true;
-            }
+        if no_console {
+            config.console.enabled = false;
         }
-        #[cfg(not(feature = "console-api"))]
-        {
-            let _ = (console_listen, no_console, no_tank, no_docs);
+        if no_tank {
+            config.console.tank_enabled = false;
+        }
+        if no_docs {
+            config.console.docs_enabled = false;
+        }
+        if let Some(v) = console_listen {
+            config.console.listen = v
+                .parse()
+                .map_err(|e| PyRuntimeError::new_err(format!("invalid console_listen: {e}")))?;
+            config.console.enabled = true;
         }
 
         apply_federation_opts(
@@ -255,20 +241,10 @@ impl PyRobotBusBroker {
         let listen = api_listen;
         if let Some(v) = listen {
             if !v.is_empty() {
-                #[cfg(feature = "ws")]
-                {
-                    config.ws.listen = v
-                        .parse()
-                        .map_err(|e| PyRuntimeError::new_err(format!("invalid api_listen: {e}")))?;
-                    #[cfg(feature = "console-api")]
-                    {
-                        config.console.listen = config.ws.listen;
-                    }
-                }
-                #[cfg(not(feature = "ws"))]
-                {
-                    let _ = v;
-                }
+                config.ws.listen = v
+                    .parse()
+                    .map_err(|e| PyRuntimeError::new_err(format!("invalid api_listen: {e}")))?;
+                config.console.listen = config.ws.listen;
             }
         }
 
@@ -334,13 +310,11 @@ impl PyRobotBusBroker {
         self.with_broker(|b| b.action.backend_bind.clone())
     }
 
-    #[cfg(feature = "ws")]
     #[getter]
     fn api_listen(&self) -> PyResult<String> {
         self.with_broker(|b| b.api_listen().to_string())
     }
 
-    #[cfg(feature = "console-api")]
     #[getter]
     fn console_listen(&self) -> PyResult<Option<String>> {
         self.with_broker(|b| b.console_listen().map(|a| a.to_string()))

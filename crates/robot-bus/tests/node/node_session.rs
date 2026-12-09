@@ -5,9 +5,7 @@ use std::time::Duration;
 
 use robot_bus::{ConnectionState, Node, NodeOptions};
 
-#[cfg(feature = "ws")]
 use crate::common::{ephemeral_robot_bus_config, lock_brokers};
-#[cfg(feature = "ws")]
 use robot_bus::RobotBusBroker;
 
 #[test]
@@ -47,8 +45,7 @@ fn shutdown_emits_connection_event() {
     );
 }
 
-/// HTTP discover needs the API server (`ws` feature).
-#[cfg(feature = "ws")]
+/// HTTP discover needs the API server.
 #[test]
 fn wait_for_broker_after_late_start() {
     let _guard = lock_brokers();
@@ -60,7 +57,6 @@ fn wait_for_broker_after_late_start() {
 
     let mut config = ephemeral_robot_bus_config();
     config.ws.listen = format!("127.0.0.1:{api_port}").parse().unwrap();
-    #[cfg(feature = "console-api")]
     {
         config.console.enabled = false;
     }

@@ -1,5 +1,4 @@
 use crate::errors::{BusError, Result};
-#[cfg(feature = "ws")]
 use crate::runtime::ws_runtime::WsRuntime;
 use crate::transports::{
     ACTION_BACKEND_CHANNEL, ACTION_FRONTEND_CHANNEL, SERVICE_BACKEND_CHANNEL,
@@ -140,13 +139,11 @@ impl NodeOptions {
     }
 
     /// WebSocket RPC server (native + browser `/ws-rpc`) on the local broker (`http://127.0.0.1:15560`).
-    #[cfg(feature = "ws")]
     pub fn ws() -> Self {
         Self::ws_at(WsRuntime::default_url())
     }
 
     /// WebSocket RPC server at `url` (e.g. `http://127.0.0.1:15560`); browsers use `ws(s)://…/ws-rpc`.
-    #[cfg(feature = "ws")]
     pub fn ws_at(url: impl Into<String>) -> Self {
         let url = url.into();
         Self {
@@ -182,7 +179,6 @@ impl NodeOptions {
         }
     }
 
-    #[cfg(feature = "ws")]
     pub fn resolved_ws_url(&self) -> Result<String> {
         if !self.is_ws() {
             return Err(BusError::Protocol(

@@ -31,10 +31,10 @@ use crate::transports::{
 
 #[cfg(all(feature = "console-api", not(feature = "ws")))]
 use crate::console::serve_on_listener as serve_console_on_listener;
+#[cfg(all(feature = "console-api", feature = "demo-tank"))]
+use crate::console::tank::{TankEndpoints, TankManager};
 #[cfg(feature = "console-api")]
 use crate::console::{BrokerEndpoints, ConsoleState, StatusPublisherHandle};
-#[cfg(all(feature = "console-api", feature = "demo-tank"))]
-use crate::tank::{TankEndpoints, TankManager};
 #[cfg(feature = "ws")]
 use crate::ws::{WsServerConfig, serve_on_listener};
 use std::net::SocketAddr;

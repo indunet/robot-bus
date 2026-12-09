@@ -44,15 +44,15 @@ gen-rust:
 
 # Native ZMQ SDK only: no broker, WS, web assets, or demo
 build-sdk: gen-rust
-	cargo build --release -p robot-bus --no-default-features
+	cargo build --release -p robot-bus-core
 
 # WebSocket communication without the monitoring control plane or web assets
 build-ws: gen-rust
-	cargo build --release -p robot-bus --no-default-features --features ws --bin robot_bus_broker
+	cargo build --release -p robot-bus-broker --no-default-features --features ws
 
 # WS server and monitoring API, without web assets or demo
 build-monitoring: gen-rust
-	cargo build --release -p robot-bus --no-default-features --features ws,console-api --bin robot_bus_broker
+	cargo build --release -p robot-bus-broker --no-default-features --features ws,console-api
 
 # Full distribution including embedded console and tank demo
 build-full: gen-rust console
@@ -71,17 +71,17 @@ gen-all: gen-rust proto gen-typescript gen-cpp gen-java gen-android
 
 # Build and install the Python binding into the active venv (includes Web console)
 python-dev: proto gen-rust
-	if [[ ! -f crates/robot-bus/assets/console/index.html ]]; then just console; fi
-	cd bindings/python && maturin develop --features extension-module,ws,console,demo-tank --no-default-features
+	if [[ ! -f crates/robot-bus-broker/assets/console/index.html ]]; then just console; fi
+	cd bindings/python && maturin develop --features extension-module
 
 # Same as python-dev; Ros2Bridge is pure Python (rclpy). Source Humble/Jazzy first.
 python-dev-ros2: proto gen-rust
-	if [[ ! -f crates/robot-bus/assets/console/index.html ]]; then just console; fi
-	cd bindings/python && maturin develop --features extension-module,ws,console,demo-tank --no-default-features
+	if [[ ! -f crates/robot-bus-broker/assets/console/index.html ]]; then just console; fi
+	cd bindings/python && maturin develop --features extension-module
 
 # Build TypeScript native addon + JS bundle (includes Web console)
 ts-dev: gen-typescript gen-rust
-	if [[ ! -f crates/robot-bus/assets/console/index.html ]]; then just console; fi
+	if [[ ! -f crates/robot-bus-broker/assets/console/index.html ]]; then just console; fi
 	cd bindings/typescript && npm install && npm run build:native && npm run build:ts
 
 # Build C++ FFI + msgs library + tests
@@ -188,7 +188,7 @@ examples-topic:
 
 examples: examples-rust examples-python examples-cpp examples-topic
 
-# Build console UI into crates/robot-bus/assets/console/ for rust-embed (gitignored)
+# Build console UI into crates/robot-bus-broker/assets/console/ for rust-embed (gitignored)
 console:
 	./scripts/build_console.sh
 
@@ -200,12 +200,14 @@ tank:
 # Rust tests with the default features (broker + ws + console + tank).
 test-rust: gen-rust
 	cargo test -p robot-bus-msgs
+	cargo test -p robot-bus-core
+	cargo test -p robot-bus-broker
 	cargo test -p robot-bus
 
-# SDK only, then SDK + broker without ws, console, or the tank demo.
+# SDK only, then the broker without ws, console, or the tank demo.
 test-rust-minimal: gen-rust
-	cargo test -p robot-bus --no-default-features
-	cargo test -p robot-bus --no-default-features --features broker
+	cargo test -p robot-bus-core
+	cargo test -p robot-bus-broker --no-default-features
 
 # Pure-Python message / typed-API smoke tests (no native extension required)
 test-python: proto
@@ -222,7 +224,7 @@ test-python: proto
 test-ros2-conformance:
 	python3 scripts/generate_ros2_constants.py --check
 	PYTHONPATH=bindings/python python3 -m pytest bindings/python/tests/test_ros2_bridge_conformance.py -q
-	cargo test -p robot-bus --no-default-features --test ros2_conformance
+	cargo test -p robot-bus-core --test ros2_conformance
 	python3 scripts/export_ros2_conformance.py target/ros2_conformance
 	${CXX:-c++} -std=c++17 -Ibindings/cpp/include bindings/cpp/tests/ros2_bridge_conformance.cpp -o target/ros2_conformance/cpp_runner
 	./target/ros2_conformance/cpp_runner target/ros2_conformance

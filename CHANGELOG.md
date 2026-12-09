@@ -6,12 +6,16 @@ Record changes under the applicable version. Explain what changed, why it change
 
 ## [Unreleased]
 
+## [3.5.0]
+
 ### Breaking
 
+- The Rust `robot-bus` crate is now a facade over two new crates: `robot-bus-core` (client SDK, WebSocket RPC client, discovery, bundled libzmq) and `robot-bus-broker` (broker, federation, WebSocket server, monitoring API, console, tank demo). Every existing path still resolves (`robot_bus::Node`, `robot_bus::RobotBusBroker`, `robot_bus::broker::...`), and `robot_bus_broker` / `rbus` still install from `robot-bus`. `robot-bus` no longer has Cargo features, so `default-features = false` and `features = [...]` selections on it stop building. Migrate client-only programs to `robot-bus-core`. Select a smaller broker with `robot-bus-broker` and its `ws`, `console-api`, `console`, and `demo-tank` features (see [Build profiles](docs/en/build-profiles.md)). The WebSocket RPC client is always compiled into `robot-bus-core`. The `broker` feature is gone because `robot-bus-broker` is the broker, and `demo-tank` now implies `console-api`. The embedded console assets move to `crates/robot-bus-broker/assets/console/`; run `just console` as before. The `rbus` and `robot_bus_broker` binaries always include the console, so building them needs those assets.
 - `NodeOptions::console_url`, `Node::console_url()`, and the discovery announce field `console_url` are now `api_url`. The protobuf field number is still 10. TypeScript `WsNodeOptions.consoleUrl` is `apiUrl`; passing `null` still turns off topology registration. Readiness (`wait_for_service`, `wait_for_action_server`, and the TypeScript equivalents) no longer polls `GET /api/v1/services|actions`. It calls `/robot_bus/graph/lookup` and listens on `/robot_bus/graph/availability`. Topic-type registration replies with `TopicTypeRegisterResult` (`created`, `unchanged`, `conflict`, `replaced`).
 
 ### Changed
 
+- The tank demo moved to `console/tank` inside the broker crate. `robot_bus::tank` and the root re-exports of its constants (`CMD_VEL_TOPIC`, `POSE_TOPIC`, ...) still work.
 - Topology, topic types, topic demand, and worker readiness start with the broker. They no longer require `console.enabled` or the `console-api` feature. `--no-console` still publishes `/robot_bus/topic_demand`, so a lazy ROS 2 route stays lazy. It falls back to eager only when those topics stay silent. The console still serves `/api/v1/*` and the web UI from that same graph.
 
 ### Fixed

@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "robot-bus"
-version = "3.4.2"
+version = "3.5.0"
 description = "ZeroMQ message bus: broker routing and participant SDK"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -27,7 +27,7 @@ urls = { Repository = "https://github.com/indunet/robot-bus" }
 manifest-path = "native/Cargo.toml"
 python-source = "."
 module-name = "robot_bus._native"
-features = ["extension-module", "ws", "console", "demo-tank"]
-# Embed the Web console (same as C++ / TypeScript native). Keep other extras off.
+features = ["extension-module"]
+# The native crate depends on the full `robot-bus` (broker, WebSocket, console, tank).
 # Note: `cargo-extra-args` was removed in maturin 0.13; use this flag instead.
 no-default-features = true

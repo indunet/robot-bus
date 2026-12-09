@@ -1,0 +1,52 @@
+[package]
+name = "robot-bus-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "robot-bus participant SDK: Node, executors, topic / service / action clients, and the ZeroMQ transport layer"
+readme = "README.md"
+autobenches = false
+autotests = false
+include = [
+    "/Cargo.toml",
+    "/LICENSE",
+    "/README.md",
+    "/build.rs",
+    "/src/**",
+]
+
+[lib]
+name = "robot_bus_core"
+crate-type = ["rlib"]
+
+[dependencies]
+robot-bus-msgs = { path = "../robot-bus-msgs", version = "3.5.0" }
+anyhow = "1"
+crossbeam-channel = "0.5"
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+libc = "0.2"
+log = "0.4"
+prost = "0.14"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+socket2 = { version = "0.6.5", features = ["all"] }
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "signal", "io-util"] }
+tokio-tungstenite = "0.29"
+ureq = { version = "2", default-features = false, features = ["json"] }
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+
+[build-dependencies]
+# This source package bundles libzmq 4.3.5.
+zeromq-src = "=0.3.6"
+
+[dev-dependencies]
+tempfile = "3"
+
+[[test]]
+name = "ros2_conformance"
+path = "tests/ros2_conformance.rs"

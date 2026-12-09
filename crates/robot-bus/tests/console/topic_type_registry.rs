@@ -217,7 +217,6 @@ fn snapshot_restart_config(broker: &RobotBusBroker) -> RobotBusConfig {
     config.service.backend_bind = broker.service.backend_bind.clone();
     config.action.frontend_bind = broker.action.frontend_bind.clone();
     config.action.backend_bind = broker.action.backend_bind.clone();
-    #[cfg(feature = "ws")]
     {
         config.ws.listen = broker.api_listen();
         config.console.listen = broker.api_listen();

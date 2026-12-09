@@ -107,4 +107,6 @@ jobs:
           }
           VER="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
           publish_crate robot-bus-msgs "$VER"
+          publish_crate robot-bus-core "$VER"
+          publish_crate robot-bus-broker "$VER"
           publish_crate robot-bus "$VER"

@@ -7,7 +7,6 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::common::{ephemeral_robot_bus_config, lock_brokers};
-#[cfg(feature = "console-api")]
 use robot_bus::ConsoleBrokerConfig;
 use robot_bus::transports::ipc_supported;
 use robot_bus::{Context, Node, NodeOptions, RobotBusBroker, RobotBusConfig};
@@ -17,7 +16,6 @@ fn broker_config(local_transports: bool) -> RobotBusConfig {
     config.message.bind_all_transports = local_transports;
     config.service.bind_all_transports = local_transports;
     config.action.bind_all_transports = local_transports;
-    #[cfg(feature = "console-api")]
     {
         config.console = ConsoleBrokerConfig {
             enabled: false,

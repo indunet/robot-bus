@@ -9,9 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-#[cfg(feature = "console-api")]
 use robot_bus::ConsoleBrokerConfig;
-#[cfg(feature = "ws")]
 use robot_bus::WsConfig;
 use robot_bus::broker::action_bus::ActionBusConfig;
 use robot_bus::broker::message_bus::BusConfig;
@@ -107,7 +105,10 @@ pub fn free_ports(n: usize) -> Vec<u16> {
     let mut attempts = 0u64;
     while ports.len() < n {
         attempts += 1;
-        assert!(attempts <= span * 2, "no free port in {POOL_START}..={pool_end}");
+        assert!(
+            attempts <= span * 2,
+            "no free port in {POOL_START}..={pool_end}"
+        );
         let step = CURSOR.fetch_add(1, Ordering::Relaxed);
         let port = POOL_START + ((base + step) % span) as u16;
         if let Ok(l) = TcpListener::bind(("127.0.0.1", port)) {
@@ -166,7 +167,6 @@ pub fn ephemeral_robot_bus_config() -> RobotBusConfig {
             bind_all_transports: false,
             ..ActionBusConfig::default()
         },
-        #[cfg(feature = "ws")]
         ws: WsConfig {
             listen: "127.0.0.1:0".parse().expect("grpc listen"),
             cors_origins: Vec::new(),
@@ -176,7 +176,6 @@ pub fn ephemeral_robot_bus_config() -> RobotBusConfig {
             enabled: false,
             ..DiscoveryConfig::default()
         },
-        #[cfg(feature = "console-api")]
         console: ConsoleBrokerConfig {
             enabled: false,
             tank_enabled: false,

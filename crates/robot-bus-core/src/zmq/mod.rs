@@ -12,7 +12,7 @@ use std::sync::Arc;
 pub const DONTWAIT: c_int = 1;
 const ZMQ_IO_THREADS: c_int = 1;
 pub const POLLIN: c_short = 1;
-pub(crate) const POLLOUT: c_short = 2;
+pub const POLLOUT: c_short = 2;
 
 /// An error reported by the ZeroMQ transport.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -21,7 +21,7 @@ pub struct Error(c_int);
 impl Error {
     pub const EAGAIN: Self = Self(libc::EAGAIN);
     pub const EFAULT: Self = Self(libc::EFAULT);
-    pub(crate) const EINTR: Self = Self(libc::EINTR);
+    pub const EINTR: Self = Self(libc::EINTR);
     const EINVAL: Self = Self(libc::EINVAL);
 
     /// Return the errno reported by libzmq.
@@ -103,7 +103,7 @@ impl Context {
         Self::default()
     }
 
-    pub(crate) fn same_context(&self, other: &Self) -> bool {
+    pub fn same_context(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
 
@@ -195,7 +195,7 @@ impl Socket {
         self.send(last.as_ref(), flags)
     }
 
-    pub(crate) fn send_topic_owned(&self, topic: &[u8], payload: Vec<u8>) -> Result<()> {
+    pub fn send_topic_owned(&self, topic: &[u8], payload: Vec<u8>) -> Result<()> {
         // Small frames favor libzmq's inline/copy path over an allocation and
         // external-buffer bookkeeping. The borrowed API can still reuse buffers.
         if payload.len() < 64 * 1024 {
@@ -231,7 +231,7 @@ impl Socket {
     }
 
     /// Receive the topic and payload without copying, draining any extra parts.
-    pub(crate) fn recv_topic(&self, flags: c_int) -> Result<Option<(Message, Message)>> {
+    pub fn recv_topic(&self, flags: c_int) -> Result<Option<(Message, Message)>> {
         let topic = self.recv(flags)?;
         if !topic.has_more() {
             return Ok(None);
@@ -323,7 +323,7 @@ impl Socket {
     }
 
     #[cfg(test)]
-    pub(crate) fn get_rcvtimeo(&self) -> Result<i32> {
+    pub fn get_rcvtimeo(&self) -> Result<i32> {
         self.get_int(ffi::RCVTIMEO)
     }
 
@@ -332,7 +332,7 @@ impl Socket {
     }
 
     #[cfg(test)]
-    pub(crate) fn get_sndtimeo(&self) -> Result<i32> {
+    pub fn get_sndtimeo(&self) -> Result<i32> {
         self.get_int(ffi::SNDTIMEO)
     }
 
@@ -377,7 +377,7 @@ impl Socket {
         poll(&mut [self.as_poll_item(events)], timeout)
     }
 
-    pub(crate) fn as_poll_item(&self, events: c_short) -> PollItem<'_> {
+    pub fn as_poll_item(&self, events: c_short) -> PollItem<'_> {
         PollItem(
             ffi::PollItem {
                 socket: self.raw.as_ptr(),
@@ -390,7 +390,7 @@ impl Socket {
     }
 }
 
-pub(crate) struct Message(MaybeUninit<ffi::Message>);
+pub struct Message(MaybeUninit<ffi::Message>);
 
 // SAFETY: A message owns its libzmq reference independently of the socket.
 // libzmq's shared buffer reference counting and the external free callback
@@ -430,7 +430,7 @@ impl Message {
         unsafe { ffi::zmq_msg_more(self.0.as_ptr()) != 0 }
     }
 
-    pub(crate) fn as_bytes(&self) -> &[u8] {
+    pub fn as_bytes(&self) -> &[u8] {
         // SAFETY: In bundled libzmq, zmq_msg_data only reads the message despite
         // taking a mutable C pointer. It may point into this message (inline
         // storage) or to a refcounted buffer. Both remain valid and immutable
@@ -454,11 +454,11 @@ impl Drop for Message {
 }
 
 #[repr(transparent)]
-pub(crate) struct PollItem<'a>(ffi::PollItem, PhantomData<&'a Socket>);
+pub struct PollItem<'a>(ffi::PollItem, PhantomData<&'a Socket>);
 
 #[cfg(target_os = "linux")]
 impl<'a> PollItem<'a> {
-    pub(crate) fn readable_fd(fd: std::os::fd::BorrowedFd<'a>) -> Self {
+    pub fn readable_fd(fd: std::os::fd::BorrowedFd<'a>) -> Self {
         use std::os::fd::AsRawFd;
         Self(
             ffi::PollItem {
@@ -473,12 +473,12 @@ impl<'a> PollItem<'a> {
 }
 
 impl PollItem<'_> {
-    pub(crate) fn is_readable(&self) -> bool {
+    pub fn is_readable(&self) -> bool {
         self.0.revents & POLLIN != 0
     }
 }
 
-pub(crate) fn poll(items: &mut [PollItem<'_>], timeout: i64) -> Result<i32> {
+pub fn poll(items: &mut [PollItem<'_>], timeout: i64) -> Result<i32> {
     let count = c_int::try_from(items.len()).map_err(|_| Error::EINVAL)?;
     let timeout = if size_of::<c_long>() == size_of::<i64>() {
         timeout
@@ -498,8 +498,7 @@ pub fn proxy_steerable(
     proxy(frontend, backend, None, control)
 }
 
-#[cfg(feature = "broker")]
-pub(crate) fn proxy_steerable_with_capture(
+pub fn proxy_steerable_with_capture(
     frontend: &mut Socket,
     backend: &mut Socket,
     capture: &mut Socket,
@@ -528,7 +527,7 @@ fn proxy(
     .map(drop)
 }
 
-pub(crate) fn has_ipc() -> bool {
+pub fn has_ipc() -> bool {
     // SAFETY: The capability is a static, NUL-terminated C string.
     unsafe { ffi::zmq_has(c"ipc".as_ptr()) == 1 }
 }

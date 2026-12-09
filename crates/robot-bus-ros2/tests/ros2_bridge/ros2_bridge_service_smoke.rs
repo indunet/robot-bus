@@ -1,6 +1,6 @@
 //! Builtin Trigger service bridge smoke (ROS ↔ bus) under sourced ROS 2.
 //!
-//! Run: `cargo test --features ws,ros2 --test ros2_bridge -- --nocapture`
+//! Run: `cargo test --test ros2_bridge -- --nocapture`
 
 use std::thread;
 use std::time::{Duration, Instant};

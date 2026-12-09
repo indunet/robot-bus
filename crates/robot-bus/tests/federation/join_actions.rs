@@ -1,14 +1,14 @@
 //! One-sided action federation: only the joining broker lists `--peer`.
 
 use robot_bus::zmq_helpers as zmq;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::action_bus_federation::{
-    alloc_action_broker_ports, connect_addr, demo_handler, federated_action_config,
-    ActionBrokerPorts,
+    ActionBrokerPorts, alloc_action_broker_ports, connect_addr, demo_handler,
+    federated_action_config,
 };
 use crate::common::lock_brokers;
 use robot_bus::action_bus::{ActionClient, ActionKind, ActionMessage};

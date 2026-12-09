@@ -5,9 +5,7 @@ use std::thread;
 use std::time::Duration;
 
 use crate::common::{free_ports, lock_brokers};
-#[cfg(feature = "console-api")]
 use robot_bus::ConsoleBrokerConfig;
-#[cfg(feature = "ws")]
 use robot_bus::WsConfig;
 use robot_bus::broker::action_bus::ActionBusConfig;
 use robot_bus::broker::message_bus::BusConfig;
@@ -73,7 +71,6 @@ pub(crate) fn federated_service_config(
             bind_opts: Default::default(),
             ..ActionBusConfig::default()
         },
-        #[cfg(feature = "ws")]
         ws: WsConfig {
             listen: format!("127.0.0.1:{}", other[4])
                 .parse()
@@ -85,7 +82,6 @@ pub(crate) fn federated_service_config(
             enabled: false,
             ..DiscoveryConfig::default()
         },
-        #[cfg(feature = "console-api")]
         console: ConsoleBrokerConfig {
             enabled: false,
             tank_enabled: false,

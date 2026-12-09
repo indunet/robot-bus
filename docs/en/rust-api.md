@@ -5,11 +5,11 @@ English | [中文](../zh/rust-api.md)
 `Cargo.toml`:
 
 ```toml
-robot-bus = "3.4.2"
+robot-bus = "3.5.0"
 # Local: robot-bus = { path = "../crates/robot-bus" }
-# One crate holds the SDK and the broker. The default `full` feature set turns on the broker,
-# WebSocket (client and server), embedded console, and tank demo.
-# Client-only programs can drop all of it: robot-bus = { version = "3.4.2", default-features = false }
+# `robot-bus` is a facade over `robot-bus-core` (SDK) and `robot-bus-broker` (broker,
+# WebSocket server, embedded console, tank demo). It has no features: you get everything.
+# Client-only programs can depend on the SDK crate alone: robot-bus-core = "3.5.0"
 ```
 
 ## Broker startup
@@ -82,7 +82,7 @@ Or in two steps for WS: `discovery::wait(opts)?` → `ann.apply(NodeOptions::for
 
 UDP multicast discovery has been removed.
 
-`Node::new` / `Node::tcp` do **not** block on the broker. Construction never fails if the broker is down; the session retries HTTP discover in the background. Use [`ConnectionState`](../../crates/robot-bus/src/runtime/session.rs) and `wait_for_broker`:
+`Node::new` / `Node::tcp` do **not** block on the broker. Construction never fails if the broker is down; the session retries HTTP discover in the background. Use [`ConnectionState`](../../crates/robot-bus-core/src/runtime/session.rs) and `wait_for_broker`:
 
 ```rust
 use std::time::Duration;
@@ -99,7 +99,7 @@ node.add_on_connection_event(|old, new, reason| {
 
 `spin` / `start` keep retrying after a broker restart. `create_*` waits a few seconds for discover, then returns an error that names the current state. WebSocket nodes share this session contract; Connected means the `/ws-rpc` socket is up.
 
-**Same-process inproc:** ZeroMQ `inproc://` is context-local. An embedded broker and Node must share the same [`Context`](../../crates/robot-bus/src/runtime/context.rs):
+**Same-process inproc:** ZeroMQ `inproc://` is context-local. An embedded broker and Node must share the same [`Context`](../../crates/robot-bus-core/src/runtime/context.rs):
 
 ```rust
 use robot_bus::{Context, Node, RobotBusBroker, RobotBusConfig};
