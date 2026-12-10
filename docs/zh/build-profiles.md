@@ -8,7 +8,7 @@ Rust 工作区拆成三个 crate，都建立在 `robot-bus-msgs`（protobuf 消�
 | `robot-bus-broker` | `RobotBusBroker`、联邦、WebSocket RPC 服务端、监控 API、内嵌控制台和 tank 演示。可选部分由 feature 选择。 |
 | `robot-bus` | 门面。用原有路径（`robot_bus::Node`、`robot_bus::RobotBusBroker` 等）重新导出上面两个 crate 的全部内容，并提供 `robot_bus_broker` 和 `rbus` 可执行文件。它没有 feature：装上它就是全部功能。 |
 
-大多数程序只需写 `robot-bus = "3.5.0"`。只创建 `Node`、不托管 broker 的程序可以改为依赖 `robot-bus-core`，这样不会引入 broker 和网页控制台。
+大多数程序只需写 `robot-bus = "3.5.1"`。只创建 `Node`、不托管 broker 的程序可以改为依赖 `robot-bus-core`，这样不会引入 broker 和网页控制台。
 
 ## Broker 的 feature
 
@@ -32,11 +32,11 @@ Rust 工作区拆成三个 crate，都建立在 `robot-bus-msgs`（protobuf 消�
 
 ```toml
 # 全部功能：SDK + broker + WebSocket + 控制台 + tank 演示
-robot-bus = "3.5.0"
+robot-bus = "3.5.1"
 # 只用客户端 SDK
-# robot-bus-core = "3.5.0"
+# robot-bus-core = "3.5.1"
 # Broker 库，不含控制台和 tank 演示
-# robot-bus-broker = { version = "3.5.0", default-features = false, features = ["ws"] }
+# robot-bus-broker = { version = "3.5.1", default-features = false, features = ["ws"] }
 ```
 
 官方 Python、Node、C++/Java/Android 发行包继续保留完整功能。运行参数 `--no-console`、`--no-tank` 用于关闭行为，编译 feature 用于移除组件。

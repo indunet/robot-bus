@@ -6,12 +6,20 @@ Record changes under the applicable version. Explain what changed, why it change
 
 ## [Unreleased]
 
+## [3.5.1]
+
 ### Breaking
 
 - Topic subscriptions match exact names. A filter ending in `/` (such as `/robot/`) still selects every topic under it. Before, any filter matched by raw prefix, so a subscription to `/imu` also received `/imu_raw` and `/imu/data`, and typed callbacks decoded the wrong messages. This applies to native nodes and to broker WebSocket subscriptions, and matches what the TypeScript WebSocket client already did. To keep receiving a whole namespace, subscribe with a trailing `/`.
 
+### Added
+
+- `--service-call-timeout-ms` (default 600000) and `--action-goal-timeout-ms` (default 3600000), also `ServiceBusConfig::call_timeout_ms` and `ActionBusConfig::goal_timeout_ms`; `0` turns the limit off. A request or goal that the broker has handed to a worker and that gets no answer in that time now ends with `RPC_TIMEOUT` (a `Timeout` error in the SDKs). For a goal the broker also sends `CANCEL` to the worker, and a late answer is dropped. Before, such an entry stayed in the broker for as long as the worker kept its heartbeat, and enough of them filled the 1024-goal table. Set the goal limit above your longest goal.
+
 ### Fixed
 
+- A service call that went through another broker failed with `NO_WORKER` after the 5 second pending timeout, even though a worker was already running it. That timeout now only covers the wait for a worker; a call is bounded by `--service-call-timeout-ms`.
+- A broker that joined and left no longer leaves a dead link behind. Its slot is reused by the next joiner, and the requests, goals and routes that pointed at it are dropped or failed (`WORKER_DIED`) when it is found gone. Before, the list of links grew with every restart of a joining broker.
 - The action broker rejects a goal with `NO_GOAL` when its `goal_id` is already in flight or queued, or when the goal table is full. Before, the federated loop that runs in production forwarded the goal anyway, so the earlier goal's feedback and result could reach the new client.
 - Only the client that sent a goal can cancel it. A cancel from another client gets `NO_GOAL`.
 - Service and action replies from a worker that was not given the request or goal are dropped, and so are late replies after `WORKER_DIED`. Before, the service broker and the federated action broker forwarded them to whatever client id the worker named.

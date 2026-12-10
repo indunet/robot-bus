@@ -26,5 +26,12 @@ pub const DEFAULT_HEARTBEAT_TIMEOUT_MS: u64 = 7500;
 /// How long a request may sit queued waiting for a worker before `NO_WORKER`.
 pub const DEFAULT_PENDING_TIMEOUT_MS: u64 = 5000;
 
+/// How long the broker waits for a worker to answer a forwarded request before it
+/// replies `RPC_TIMEOUT` and forgets the call. `0` disables the limit.
+///
+/// This is a safety net for a worker that stays alive but never answers; clients
+/// still enforce their own, shorter timeouts.
+pub const DEFAULT_CALL_TIMEOUT_MS: u64 = 600_000;
+
 /// Max queued requests before the broker starts rejecting with `NO_WORKER`.
 pub const DEFAULT_MAX_PENDING: usize = 64;

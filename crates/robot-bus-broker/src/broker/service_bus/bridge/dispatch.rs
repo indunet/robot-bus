@@ -6,7 +6,7 @@ use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use super::super::broker::{
-    ERR_NO_WORKER, ERR_WORKER_DIED, InFlightEntry, InFlightTable, WorkerRegistry,
+    ERR_CALL_TIMEOUT, ERR_NO_WORKER, ERR_WORKER_DIED, InFlightEntry, InFlightTable, WorkerRegistry,
     build_client_reply, build_error_body, build_worker_forward, reclaim_worker_requests,
 };
 use super::protocol::CMD_FED_CALL;
@@ -62,7 +62,7 @@ fn forward_to_worker(
     body: &[u8],
 ) -> Result<()> {
     if let Some(peer_id) = parse_link_broker_id(worker_id) {
-        // If the link vanished meanwhile, the correlation entry expires with NO_WORKER.
+        // If the link vanished meanwhile, the correlation entry expires with RPC_TIMEOUT.
         if let Some(idx) = find_join_link(peers, &peer_id) {
             peers[idx].send(backend, &[CMD_FED_CALL, client_id, svc, req_id, body]);
         }
@@ -125,6 +125,7 @@ pub(super) fn dispatch_request(
                 service: svc.to_vec(),
                 request_id: req_id.to_vec(),
                 has_req_delim,
+                started: Instant::now(),
             });
             client_id.to_vec()
         };
@@ -280,6 +281,7 @@ pub(super) fn retry_pending(
                     service: req.service.clone(),
                     request_id: req.request_id.clone(),
                     has_req_delim: req.has_req_delim,
+                    started: Instant::now(),
                 });
                 req.client_identity.clone()
             };
@@ -329,29 +331,51 @@ pub(super) fn retry_pending(
     Ok(())
 }
 
-/// Expire stale corr entries and notify the original client.
-pub(super) fn expire_corr(
+/// Answer `RPC_TIMEOUT` for forwarded requests that got no reply within `call_timeout`.
+///
+/// Covers local requests (`in_flight`) and federated ones (`corr`). The worker is
+/// released so its load count does not leak; a reply that arrives later is dropped
+/// because the entry is gone. A zero `call_timeout` disables the limit.
+pub(super) fn expire_calls(
     frontend: &Socket,
     backend: &Socket,
     peers: &[PeerLink],
+    registry: &mut WorkerRegistry,
     corr: &mut HashMap<Vec<u8>, CorrEntry>,
+    in_flight: &mut InFlightTable,
     now: Instant,
-    pending_timeout: Duration,
+    call_timeout: Duration,
     metrics: Option<&std::sync::Arc<crate::broker::service_bus::ServiceMetrics>>,
 ) -> Result<()> {
+    if call_timeout.is_zero() {
+        return Ok(());
+    }
+    for e in in_flight.expire(now, call_timeout) {
+        record_call_timeout(metrics, &e.service);
+        registry.release_worker(&e.worker_identity);
+        let err = build_error_body(ERR_CALL_TIMEOUT, &e.service);
+        let reply = build_client_reply(
+            &e.client_identity,
+            &e.service,
+            &e.request_id,
+            &err,
+            e.has_req_delim,
+        );
+        frontend
+            .send_multipart(reply, 0)
+            .context("frontend send call timeout")?;
+    }
+
     let expired: Vec<Vec<u8>> = corr
         .iter()
-        .filter(|(_, e)| now.duration_since(e.queued_at) > pending_timeout)
+        .filter(|(_, e)| now.saturating_duration_since(e.queued_at) > call_timeout)
         .map(|(k, _)| k.clone())
         .collect();
     for key in expired {
         if let Some(entry) = corr.remove(&key) {
-            if let Some(m) = metrics {
-                let name = String::from_utf8_lossy(&entry.service);
-                m.record_error(&name);
-                m.record_pending_timeout(&name);
-            }
-            let err = build_error_body(ERR_NO_WORKER, &entry.service);
+            record_call_timeout(metrics, &entry.service);
+            registry.release_worker(&entry.worker_identity);
+            let err = build_error_body(ERR_CALL_TIMEOUT, &entry.service);
             send_error_to_target(
                 frontend,
                 backend,
@@ -365,6 +389,28 @@ pub(super) fn expire_corr(
         }
     }
     Ok(())
+}
+
+fn record_call_timeout(
+    metrics: Option<&std::sync::Arc<crate::broker::service_bus::ServiceMetrics>>,
+    service: &[u8],
+) {
+    if let Some(m) = metrics {
+        m.record_error(&String::from_utf8_lossy(service));
+    }
+}
+
+/// Forget everything that still points at the peer link `idx` once it is gone.
+///
+/// Link slots are reused for later joiners, so no request may keep a stale index.
+/// The peer is unreachable, so nobody is told.
+pub(super) fn forget_link_refs(
+    pending: &mut VecDeque<PendingRequest>,
+    corr: &mut HashMap<Vec<u8>, CorrEntry>,
+    idx: usize,
+) {
+    pending.retain(|p| p.peer_idx != Some(idx));
+    corr.retain(|_, e| !matches!(e.target, ReplyTarget::Peer { peer_idx } if peer_idx == idx));
 }
 
 /// Reclaim corr + local in-flight entries for a dead worker identity.

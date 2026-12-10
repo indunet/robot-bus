@@ -8,7 +8,7 @@ The Rust workspace is split into three crates that build on `robot-bus-msgs` (pr
 | `robot-bus-broker` | `RobotBusBroker`, federation, the WebSocket RPC server, the monitoring API, the embedded console, and the tank demo. Features select the optional parts. |
 | `robot-bus` | Facade. Re-exports everything from the two crates above under the original paths (`robot_bus::Node`, `robot_bus::RobotBusBroker`, ...) and ships the `robot_bus_broker` and `rbus` binaries. It has no features: installing it gives you everything. |
 
-Most programs only need `robot-bus = "3.5.0"`. Programs that only create `Node`s and never host a broker can depend on `robot-bus-core` instead, which pulls in neither the broker nor the web console.
+Most programs only need `robot-bus = "3.5.1"`. Programs that only create `Node`s and never host a broker can depend on `robot-bus-core` instead, which pulls in neither the broker nor the web console.
 
 ## Broker features
 
@@ -32,11 +32,11 @@ For a small Rust dependency:
 
 ```toml
 # Everything: SDK + broker + WebSocket + console + tank demo
-robot-bus = "3.5.0"
+robot-bus = "3.5.1"
 # Client SDK only
-# robot-bus-core = "3.5.0"
+# robot-bus-core = "3.5.1"
 # Broker library without the console or tank demo
-# robot-bus-broker = { version = "3.5.0", default-features = false, features = ["ws"] }
+# robot-bus-broker = { version = "3.5.1", default-features = false, features = ["ws"] }
 ```
 
 Official Python, Node, C++/Java/Android distributions retain the full bundle. Runtime `--no-console` and `--no-tank` flags disable behavior; compile-time features remove components from the build.

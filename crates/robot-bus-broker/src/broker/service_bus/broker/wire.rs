@@ -9,6 +9,10 @@ pub(crate) const CMD_DISCONNECT: &[u8] = b"DISCONNECT";
 /// Wire convention: `b"NO_WORKER"` + `b'\0'` + service_name. End-side parses.
 pub const ERR_NO_WORKER: &[u8] = b"NO_WORKER";
 
+/// Error body prefix when a forwarded request got no reply within the call timeout.
+/// Clients decode it as `BusError::Timeout`.
+pub const ERR_CALL_TIMEOUT: &[u8] = b"RPC_TIMEOUT";
+
 /// Error body prefix when an in-flight worker dies / disconnects before replying.
 pub const ERR_WORKER_DIED: &[u8] = b"WORKER_DIED";
 

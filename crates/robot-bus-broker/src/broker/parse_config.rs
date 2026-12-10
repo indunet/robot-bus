@@ -144,6 +144,10 @@ pub fn parse_robot_bus_config(args: &[String]) -> Result<Option<RobotBusConfig>>
                 i += 1;
                 config.service.pending_timeout_ms = parse_u64(arg, require_arg(args, i, arg)?)?;
             }
+            "--service-call-timeout-ms" => {
+                i += 1;
+                config.service.call_timeout_ms = parse_u64(arg, require_arg(args, i, arg)?)?;
+            }
             "--service-max-pending" => {
                 i += 1;
                 config.service.max_pending = parse_u64(arg, require_arg(args, i, arg)?)? as usize;
@@ -187,6 +191,10 @@ pub fn parse_robot_bus_config(args: &[String]) -> Result<Option<RobotBusConfig>>
             "--action-pending-timeout-ms" => {
                 i += 1;
                 config.action.pending_timeout_ms = parse_u64(arg, require_arg(args, i, arg)?)?;
+            }
+            "--action-goal-timeout-ms" => {
+                i += 1;
+                config.action.goal_timeout_ms = parse_u64(arg, require_arg(args, i, arg)?)?;
             }
             "--action-peer" => {
                 i += 1;
@@ -392,6 +400,7 @@ Service options:\n  \
 --service-heartbeat-interval-ms N\n  \
 --service-heartbeat-timeout-ms N\n  \
 --service-pending-timeout-ms N     NO_WORKER timeout for queued requests\n  \
+--service-call-timeout-ms N        RPC_TIMEOUT for a request no worker answers (default 600000, 0 = off)\n  \
 --service-max-pending N            Max queued requests before NO_WORKER\n  \
 --service-peer [ID=]tcp://HOST:BE  Peer service backend (advanced; optional ID=; ipc://… also accepted)\n\n\
 Action options:\n  \
@@ -401,6 +410,7 @@ Action options:\n  \
 --action-heartbeat-interval-ms N\n  \
 --action-heartbeat-timeout-ms N\n  \
 --action-pending-timeout-ms N  NO_WORKER timeout for queued goals\n  \
+--action-goal-timeout-ms N     RPC_TIMEOUT and cancel for a goal that never finishes (default 3600000, 0 = off)\n  \
 --action-peer [ID=]tcp://HOST:BE  Peer action backend (advanced; optional ID=; ipc://… also accepted)\n\n\
 Shared bus options:\n  \
 --snd-hwm / --rcv-hwm N        Apply HWM to message + service + action\n  \

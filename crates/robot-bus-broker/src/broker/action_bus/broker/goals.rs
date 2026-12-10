@@ -24,6 +24,8 @@ pub(crate) struct GoalEntry {
     pub(crate) reply: GoalReply,
     /// If the goal was forwarded to a remote peer, its PeerLink index.
     pub(crate) via_peer: Option<usize>,
+    /// When the goal was handed to a worker or peer.
+    pub(crate) started: Instant,
 }
 
 /// Where goal replies are delivered.
@@ -103,6 +105,7 @@ impl GoalTable {
                 goal_id,
                 reply,
                 via_peer,
+                started: Instant::now(),
             },
         );
         true
@@ -148,6 +151,11 @@ impl GoalTable {
         self.drain_if(|e| e.via_peer == Some(peer_idx))
     }
 
+    /// Drop goals that have run longer than `timeout`, returning them for reclaim.
+    pub(crate) fn expire(&mut self, now: Instant, timeout: std::time::Duration) -> Vec<GoalEntry> {
+        self.drain_if(|e| now.saturating_duration_since(e.started) > timeout)
+    }
+
     /// Drop goals matching `pred`, returning them for reclaim.
     pub(crate) fn drain_if(&mut self, mut pred: impl FnMut(&GoalEntry) -> bool) -> Vec<GoalEntry> {
         let ids: Vec<Vec<u8>> = self
@@ -180,5 +188,35 @@ pub(crate) fn extend_hops(hops: &str, broker_id: &str) -> String {
         broker_id.to_string()
     } else {
         format!("{hops}{HOP_SEP}{broker_id}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn expire_drops_only_goals_older_than_the_timeout() {
+        let mut table = GoalTable::new();
+        for id in [b"old".as_slice(), b"new".as_slice()] {
+            assert!(table.try_insert_full(
+                id.to_vec(),
+                b"c".to_vec(),
+                b"w".to_vec(),
+                b"act".to_vec(),
+                GoalReply::Frontend,
+                None,
+                MAX_GOALS,
+            ));
+        }
+        let now = Instant::now();
+        table.goals.get_mut(b"old".as_slice()).unwrap().started = now - Duration::from_secs(10);
+
+        let expired = table.expire(now, Duration::from_secs(5));
+        assert_eq!(expired.len(), 1);
+        assert_eq!(expired[0].goal_id, b"old");
+        assert!(table.contains(b"new"));
+        assert!(!table.contains(b"old"));
     }
 }

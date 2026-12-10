@@ -1,7 +1,7 @@
 //! In-flight request table and hop-path helpers.
 
 use std::collections::HashMap;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const HOP_SEP: char = ',';
 
@@ -38,6 +38,8 @@ pub struct InFlightEntry {
     pub service: Vec<u8>,
     pub request_id: Vec<u8>,
     pub has_req_delim: bool,
+    /// When the request was handed to the worker.
+    pub started: Instant,
 }
 
 /// In-flight RPC bookkeeping: keyed by `client_id\\0request_id`.
@@ -97,6 +99,19 @@ impl InFlightTable {
             }
         }
         dropped
+    }
+
+    /// Remove and return requests that have waited longer than `timeout` for a reply.
+    pub fn expire(&mut self, now: Instant, timeout: Duration) -> Vec<InFlightEntry> {
+        let keys: Vec<Vec<u8>> = self
+            .entries
+            .iter()
+            .filter(|(_, e)| now.saturating_duration_since(e.started) > timeout)
+            .map(|(k, _)| k.clone())
+            .collect();
+        keys.into_iter()
+            .filter_map(|k| self.entries.remove(&k))
+            .collect()
     }
 
     pub fn len(&self) -> usize {

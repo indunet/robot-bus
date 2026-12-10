@@ -373,3 +373,90 @@ fn peer_death_inflight_returns_worker_died() {
 
     broker_b.stop().expect("stop b");
 }
+
+#[test]
+fn remote_call_may_outlast_pending_timeout() {
+    // The pending timeout bounds how long a request waits for a worker. It must not cut
+    // off a request that a worker on another broker is already running.
+    let _guard = lock_brokers();
+    let ports = alloc_service_broker_ports(2);
+    let (a, b) = (&ports[0], &ports[1]);
+    let mut cfg_a = federated_service_config("broker-a", vec![peer("broker-b", b.svc_be)], a);
+    let mut cfg_b = federated_service_config("broker-b", vec![peer("broker-a", a.svc_be)], b);
+    // The handler blocks the worker thread, so it sends no heartbeat while it runs.
+    for cfg in [&mut cfg_a, &mut cfg_b] {
+        cfg.service.pending_timeout_ms = 300;
+        cfg.service.heartbeat_timeout_ms = 8000;
+    }
+    let broker_a = RobotBusBroker::start(cfg_a).expect("broker a");
+    let broker_b = RobotBusBroker::start(cfg_b).expect("broker b");
+    thread::sleep(Duration::from_millis(100));
+
+    let worker = WorkerThread::spawn_service(
+        "svc.slow",
+        Arc::new(|body| {
+            thread::sleep(Duration::from_millis(1500));
+            [b"done:", body].concat()
+        }),
+        &connect_addr(&broker_a.service.backend_bind),
+    )
+    .expect("worker");
+    thread::sleep(Duration::from_millis(600));
+
+    let client =
+        ServiceClient::new(Some(&connect_addr(&broker_b.service.frontend_bind))).expect("client");
+    let reply = client
+        .call("svc.slow", b"x", None, Some(Duration::from_secs(10)))
+        .expect("slow remote call");
+    assert_eq!(reply, b"done:x");
+
+    worker.stop();
+    broker_a.stop().expect("stop a");
+    broker_b.stop().expect("stop b");
+}
+
+#[test]
+fn remote_call_without_reply_times_out_at_the_broker() {
+    use robot_bus::errors::BusError;
+    use std::time::Instant;
+
+    let _guard = lock_brokers();
+    let ports = alloc_service_broker_ports(2);
+    let (a, b) = (&ports[0], &ports[1]);
+    let mut cfg_a = federated_service_config("broker-a", vec![peer("broker-b", b.svc_be)], a);
+    let mut cfg_b = federated_service_config("broker-b", vec![peer("broker-a", a.svc_be)], b);
+    cfg_a.service.call_timeout_ms = 500;
+    cfg_b.service.call_timeout_ms = 500;
+    let broker_a = RobotBusBroker::start(cfg_a).expect("broker a");
+    let broker_b = RobotBusBroker::start(cfg_b).expect("broker b");
+    thread::sleep(Duration::from_millis(100));
+
+    let worker = WorkerThread::spawn_service(
+        "svc.stuck",
+        Arc::new(|_| {
+            thread::sleep(Duration::from_secs(6));
+            Vec::new()
+        }),
+        &connect_addr(&broker_a.service.backend_bind),
+    )
+    .expect("worker");
+    thread::sleep(Duration::from_millis(600));
+
+    let client =
+        ServiceClient::new(Some(&connect_addr(&broker_b.service.frontend_bind))).expect("client");
+    let started = Instant::now();
+    let result = client.call("svc.stuck", b"x", None, Some(Duration::from_secs(5)));
+    assert!(
+        matches!(result, Err(BusError::Timeout(_))),
+        "expected Timeout, got {result:?}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "the broker answered after {:?}, not at its own call timeout",
+        started.elapsed()
+    );
+
+    worker.stop();
+    broker_a.stop().expect("stop a");
+    broker_b.stop().expect("stop b");
+}

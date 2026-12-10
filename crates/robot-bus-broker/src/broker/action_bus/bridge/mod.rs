@@ -30,7 +30,8 @@ use uuid::Uuid;
 
 use self::advertise::{send_peer_heartbeats, sync_all_advertisements};
 use self::dispatch::{
-    deliver_goal_reply, dispatch_goal, handle_cancel, retry_pending, send_died_results,
+    deliver_goal_reply, dispatch_goal, expire_goals, handle_cancel, retry_pending,
+    send_died_results,
 };
 use self::protocol::{
     CMD_DISCONNECT, CMD_HEARTBEAT, CMD_JOIN, CMD_JOIN_ACK, CMD_READY, CMD_READY_FED, DEFER,
@@ -59,10 +60,13 @@ struct State {
     goals: GoalTable,
     pending: VecDeque<PendingGoal>,
     remote_rr: HashMap<String, usize>,
-    /// Configured links (`Out`) followed by links that joined us (`In`, appended as they
-    /// appear and never removed, so indices stay valid).
+    /// Configured links (`Out`) followed by links that joined us (`In`). Goals and routes refer
+    /// to a link by index, so slots never move; a dead `In` link has its routes and goals
+    /// dropped by the sweep and its slot is reused by the next joiner.
     peers: Vec<PeerLink>,
     timeout: Duration,
+    /// How long a dispatched goal may run; zero means no limit.
+    goal_timeout: Duration,
     workers: Arc<WorkerGauge>,
 }
 
@@ -112,6 +116,7 @@ pub fn run_federated(
         remote_rr: HashMap::new(),
         peers,
         timeout: Duration::from_millis(config.heartbeat_timeout_ms),
+        goal_timeout: Duration::from_millis(config.goal_timeout_ms),
         workers,
     };
     let pending_timeout = Duration::from_millis(config.pending_timeout_ms);
@@ -731,7 +736,7 @@ impl State {
             None => {
                 log::info!("action federation: broker {via} joined");
                 let now = Instant::now();
-                self.peers.push(PeerLink {
+                let link = PeerLink {
                     kind: LinkKind::In(identity.to_vec()),
                     peer_broker_id: Some(via),
                     advertised: HashMap::new(),
@@ -741,8 +746,23 @@ impl State {
                     last_seen: now,
                     epoch: Some(epoch),
                     next_join: now,
-                });
-                (self.peers.len() - 1, true)
+                };
+                // A joiner that left has no route or goal pointing at its slot any more
+                // (see the sweep), so the slot can serve the next one.
+                let dead = self
+                    .peers
+                    .iter()
+                    .position(|p| matches!(p.kind, LinkKind::In(_)) && !p.alive);
+                match dead {
+                    Some(idx) => {
+                        self.peers[idx] = link;
+                        (idx, true)
+                    }
+                    None => {
+                        self.peers.push(link);
+                        (self.peers.len() - 1, true)
+                    }
+                }
             }
         };
         let _ = backend.send_multipart(
@@ -810,10 +830,22 @@ impl State {
                     );
                     link.alive = false;
                     link.advertised.clear();
+                    self.drop_link_routes(idx, frontend, backend, metrics)?;
                 }
                 LinkKind::Out(_) => {}
             }
         }
+
+        expire_goals(
+            frontend,
+            backend,
+            &self.peers,
+            &mut self.registry,
+            &mut self.goals,
+            now,
+            self.goal_timeout,
+            metrics,
+        )?;
 
         self.sync(backend)?;
         send_peer_heartbeats(&self.peers, backend)?;

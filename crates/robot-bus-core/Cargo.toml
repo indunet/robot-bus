@@ -22,7 +22,7 @@ name = "robot_bus_core"
 crate-type = ["rlib"]
 
 [dependencies]
-robot-bus-msgs = { path = "../robot-bus-msgs", version = "3.5.0" }
+robot-bus-msgs = { path = "../robot-bus-msgs", version = "3.5.1" }
 anyhow = "1"
 crossbeam-channel = "0.5"
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }

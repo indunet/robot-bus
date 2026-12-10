@@ -23,7 +23,7 @@ demo = []
 [dependencies]
 # Full robot-bus (SDK + broker + WebSocket + console), so installing this crate is enough.
 # Bridge tests host an in-process broker from the same dependency.
-robot-bus = { path = "../robot-bus", version = "=3.5.0" }
+robot-bus = { path = "../robot-bus", version = "=3.5.1" }
 rclrs = "0.8"
 rosidl_runtime_rs = "0.7"
 ros-env = "0.3"

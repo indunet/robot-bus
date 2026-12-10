@@ -296,3 +296,53 @@ fn multiple_services_concurrent() {
     assert_eq!(r2[2], b"Q:b".to_vec());
     assert_eq!(r3[2], b"P:c".to_vec());
 }
+
+#[test]
+fn stuck_worker_gets_rpc_timeout_after_call_timeout() {
+    let mut cfg = default_test_config();
+    cfg.heartbeat_interval_ms = 100;
+    cfg.heartbeat_timeout_ms = 10_000;
+    cfg.call_timeout_ms = 300;
+    let broker = spawn_broker(cfg);
+
+    // A worker that registers, takes the request and never answers.
+    let ctx = ZmqContext::new();
+    let worker = ctx.socket(SocketType::DEALER).expect("DEALER");
+    worker.set_identity(b"worker-stuck").expect("identity");
+    worker.connect(&broker.backend_ep).expect("connect");
+    worker
+        .send_multipart([b"READY".as_ref(), b"svc.stuck".as_ref()], 0)
+        .expect("READY");
+    thread::sleep(Duration::from_millis(80));
+
+    let client = make_client(&broker.frontend_ep);
+    client
+        .send_multipart(["svc.stuck".as_bytes(), b"r1", b"x"], 0)
+        .expect("send");
+    client.set_rcvtimeo(3000).expect("rcvtimeo");
+    let started = std::time::Instant::now();
+    let reply = client.recv_multipart(0).expect("recv RPC_TIMEOUT");
+    assert!(reply[2].starts_with(b"RPC_TIMEOUT"), "{reply:?}");
+    assert!(started.elapsed() < Duration::from_secs(2));
+
+    // The answer that comes after the broker gave up is dropped.
+    worker.set_rcvtimeo(1000).expect("rcvtimeo");
+    let frames = worker.recv_multipart(0).expect("worker recv request");
+    worker
+        .send_multipart(
+            [
+                frames[0].as_slice(),
+                frames[1].as_slice(),
+                frames[2].as_slice(),
+                b"too-late",
+            ],
+            0,
+        )
+        .expect("late reply");
+    // A delivered stale reply would answer the next request on this socket instead.
+    let _ok = spawn_worker(&broker.backend_ep, "svc.ok", "OK");
+    thread::sleep(Duration::from_millis(100));
+    let reply = request_reply(&client, "svc.ok", "r2", "fresh");
+    assert_eq!(reply[1], b"r2");
+    assert_eq!(reply[2], b"OK:fresh".to_vec());
+}

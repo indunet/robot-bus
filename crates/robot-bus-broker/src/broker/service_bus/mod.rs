@@ -11,9 +11,9 @@ pub use broker::{
 pub use metrics::{ServiceMetrics, ServiceMetricsSnapshot, ServiceSnapshot};
 pub use peer::ServicePeer;
 pub use ports::{
-    BACKEND_PORT, DEFAULT_BACKEND_BIND, DEFAULT_FRONTEND_BIND, DEFAULT_HEARTBEAT_INTERVAL_MS,
-    DEFAULT_HEARTBEAT_TIMEOUT_MS, DEFAULT_MAX_PENDING, DEFAULT_PENDING_TIMEOUT_MS, DEFAULT_RCV_HWM,
-    DEFAULT_SND_HWM, FRONTEND_PORT,
+    BACKEND_PORT, DEFAULT_BACKEND_BIND, DEFAULT_CALL_TIMEOUT_MS, DEFAULT_FRONTEND_BIND,
+    DEFAULT_HEARTBEAT_INTERVAL_MS, DEFAULT_HEARTBEAT_TIMEOUT_MS, DEFAULT_MAX_PENDING,
+    DEFAULT_PENDING_TIMEOUT_MS, DEFAULT_RCV_HWM, DEFAULT_SND_HWM, FRONTEND_PORT,
 };
 
 use crate::shutdown;
@@ -34,6 +34,9 @@ pub struct ServiceBusConfig {
     pub heartbeat_timeout_ms: u64,
     /// How long a request may sit queued waiting for a worker before `NO_WORKER`.
     pub pending_timeout_ms: u64,
+    /// How long a forwarded request may wait for its reply before the broker answers
+    /// `RPC_TIMEOUT`. `0` disables the limit.
+    pub call_timeout_ms: u64,
     /// Max queued requests before immediate `NO_WORKER`.
     pub max_pending: usize,
     /// When true (default), also bind inproc + ipc aliases via [`bind_all`].
@@ -56,6 +59,7 @@ impl Default for ServiceBusConfig {
             heartbeat_interval_ms: DEFAULT_HEARTBEAT_INTERVAL_MS,
             heartbeat_timeout_ms: DEFAULT_HEARTBEAT_TIMEOUT_MS,
             pending_timeout_ms: DEFAULT_PENDING_TIMEOUT_MS,
+            call_timeout_ms: DEFAULT_CALL_TIMEOUT_MS,
             max_pending: DEFAULT_MAX_PENDING,
             bind_all_transports: true,
             bind_opts: BindAllOpts::default(),

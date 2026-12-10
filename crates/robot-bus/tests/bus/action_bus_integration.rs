@@ -697,7 +697,10 @@ fn silent_worker(backend_ep: &str, identity: &[u8], action: &str) -> zmq::Socket
 
 #[test]
 fn cancel_from_another_client_is_rejected() {
-    let broker = spawn_broker(default_test_config());
+    // Silent workers send no heartbeats; keep them registered for the whole test.
+    let mut cfg = default_test_config();
+    cfg.heartbeat_timeout_ms = 10_000;
+    let broker = spawn_broker(cfg);
     let worker = silent_worker(&broker.backend_ep, b"worker-owner", "act.own");
 
     let owner = make_client(&broker.frontend_ep);
@@ -725,7 +728,10 @@ fn cancel_from_another_client_is_rejected() {
 
 #[test]
 fn reply_from_non_owning_worker_is_dropped() {
-    let broker = spawn_broker(default_test_config());
+    // Silent workers send no heartbeats; keep them registered for the whole test.
+    let mut cfg = default_test_config();
+    cfg.heartbeat_timeout_ms = 10_000;
+    let broker = spawn_broker(cfg);
     let owner_worker = silent_worker(&broker.backend_ep, b"worker-a", "act.fence");
     let other_worker = silent_worker(&broker.backend_ep, b"worker-b", "act.other");
 
@@ -769,4 +775,44 @@ fn reply_from_non_owning_worker_is_dropped() {
     client.set_rcvtimeo(2000).expect("rcvtimeo");
     let reply = client.recv_multipart(0).expect("client recv result");
     assert_eq!(reply[3], b"real");
+}
+
+#[test]
+fn goal_that_never_finishes_times_out_and_is_cancelled() {
+    let mut cfg = default_test_config();
+    cfg.heartbeat_interval_ms = 100;
+    cfg.heartbeat_timeout_ms = 10_000;
+    cfg.goal_timeout_ms = 300;
+    let broker = spawn_broker(cfg);
+    let worker = silent_worker(&broker.backend_ep, b"worker-hang", "act.hang");
+
+    let client = make_client(&broker.frontend_ep);
+    client
+        .send_multipart([b"act.hang".as_ref(), b"g1", b"GOAL", b"x"], 0)
+        .expect("send goal");
+    let goal = worker.recv_multipart(0).expect("worker recv goal");
+    assert_eq!(goal[3], b"GOAL");
+    let client_id = goal[0].clone();
+
+    client.set_rcvtimeo(3000).expect("rcvtimeo");
+    let reply = client
+        .recv_multipart(0)
+        .expect("client recv timeout result");
+    assert_eq!(reply[2], b"RESULT");
+    assert!(reply[3].starts_with(b"RPC_TIMEOUT"), "{reply:?}");
+
+    // The worker is told to stop, and whatever it answers afterwards is dropped.
+    let cancel = worker.recv_multipart(0).expect("worker recv cancel");
+    assert_eq!(cancel[3], b"CANCEL");
+    worker
+        .send_multipart(
+            [client_id.as_slice(), b"act.hang", b"g1", b"RESULT", b"late"],
+            0,
+        )
+        .expect("late result");
+    client.set_rcvtimeo(400).expect("rcvtimeo");
+    assert!(
+        client.recv_multipart(0).is_err(),
+        "client received a RESULT after the goal timed out"
+    );
 }

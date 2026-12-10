@@ -12,8 +12,8 @@ pub use inflight::{InFlightEntry, InFlightTable};
 pub(crate) use inflight::{extend_hops, hop_contains};
 pub use registry::{WorkerRegistry, WorkerSource};
 pub use wire::{
-    ERR_NO_WORKER, ERR_WORKER_DIED, build_client_reply, build_error_body, build_worker_forward,
-    parse_service_name,
+    ERR_CALL_TIMEOUT, ERR_NO_WORKER, ERR_WORKER_DIED, build_client_reply, build_error_body,
+    build_worker_forward, parse_service_name,
 };
 
 use crate::zmq::{self, Socket};
@@ -175,6 +175,7 @@ fn handle_client_request(
             service: svc.to_vec(),
             request_id: req_id.to_vec(),
             has_req_delim: has_delim,
+            started: Instant::now(),
         });
         let fwd = build_worker_forward(worker_id.as_slice(), client_id, svc, req_id, body);
         backend
@@ -301,6 +302,7 @@ fn retry_pending(
                 service: req.service.clone(),
                 request_id: req.request_id.clone(),
                 has_req_delim: req.has_req_delim,
+                started: Instant::now(),
             });
             let fwd = build_worker_forward(
                 worker_id.as_slice(),
@@ -523,6 +525,7 @@ mod tests {
             service: b"svc".to_vec(),
             request_id: b"r1".to_vec(),
             has_req_delim: true,
+            started: Instant::now(),
         });
         t.insert(InFlightEntry {
             client_identity: b"c2".to_vec(),
@@ -530,6 +533,7 @@ mod tests {
             service: b"svc".to_vec(),
             request_id: b"r2".to_vec(),
             has_req_delim: false,
+            started: Instant::now(),
         });
         let dropped = t.evict_worker(b"w1");
         assert_eq!(dropped.len(), 1);

@@ -27,7 +27,8 @@ use uuid::Uuid;
 
 use self::advertise::{send_peer_heartbeats, sync_all_advertisements};
 use self::dispatch::{
-    deliver_reply, dispatch_request, expire_corr, reclaim_worker_inflight, retry_pending,
+    deliver_reply, dispatch_request, expire_calls, forget_link_refs, reclaim_worker_inflight,
+    retry_pending,
 };
 use self::protocol::{
     CMD_DISCONNECT, CMD_FED_CALL, CMD_FED_REPLY, CMD_HEARTBEAT, CMD_JOIN, CMD_JOIN_ACK, CMD_READY,
@@ -55,11 +56,14 @@ struct State {
     pending: VecDeque<PendingRequest>,
     corr: HashMap<Vec<u8>, CorrEntry>,
     in_flight: InFlightTable,
-    /// Configured links (`Out`) followed by links that joined us (`In`, appended as they
-    /// appear and never removed, so indices stay valid).
+    /// Configured links (`Out`) followed by links that joined us (`In`). Requests refer to a
+    /// link by index, so slots never move; a dead `In` link is forgotten by
+    /// [`forget_link_refs`] and its slot is reused by the next joiner.
     peers: Vec<PeerLink>,
     max_pending: usize,
     timeout: Duration,
+    /// How long a forwarded request may wait for its reply; zero means no limit.
+    call_timeout: Duration,
     workers: Arc<WorkerGauge>,
 }
 
@@ -109,6 +113,7 @@ pub fn run_federated(
         peers,
         max_pending: config.max_pending,
         timeout: Duration::from_millis(config.heartbeat_timeout_ms),
+        call_timeout: Duration::from_millis(config.call_timeout_ms),
         workers,
     };
     let pending_timeout = Duration::from_millis(config.pending_timeout_ms);
@@ -687,7 +692,7 @@ impl State {
         epoch: Option<String>,
         now: Instant,
     ) -> usize {
-        self.peers.push(PeerLink {
+        let link = PeerLink {
             kind: LinkKind::In(identity.to_vec()),
             peer_broker_id: Some(peer_id),
             advertised: HashMap::new(),
@@ -697,8 +702,22 @@ impl State {
             last_seen: now,
             epoch,
             next_join: now,
-        });
-        self.peers.len() - 1
+        };
+        // A joiner that left has no request pointing at its slot any more (see the sweep).
+        let dead = self
+            .peers
+            .iter()
+            .position(|p| matches!(p.kind, LinkKind::In(_)) && !p.alive);
+        match dead {
+            Some(idx) => {
+                self.peers[idx] = link;
+                idx
+            }
+            None => {
+                self.peers.push(link);
+                self.peers.len() - 1
+            }
+        }
     }
 
     /// `JOIN epoch` from a broker that joins us.
@@ -811,6 +830,7 @@ impl State {
                     );
                     link.alive = false;
                     link.advertised.clear();
+                    forget_link_refs(&mut self.pending, &mut self.corr, idx);
                 }
                 LinkKind::Out(_) => {}
             }
@@ -832,15 +852,73 @@ impl State {
             self.max_pending,
             metrics,
         )?;
-        expire_corr(
+        expire_calls(
             frontend,
             backend,
             &self.peers,
+            &mut self.registry,
             &mut self.corr,
+            &mut self.in_flight,
             now,
-            pending_timeout,
+            self.call_timeout,
             metrics,
         )?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state() -> State {
+        State {
+            broker_id: "a".into(),
+            epoch: "e".into(),
+            instance: None,
+            registry: WorkerRegistry::new(),
+            pending: VecDeque::new(),
+            corr: HashMap::new(),
+            in_flight: InFlightTable::new(),
+            peers: Vec::new(),
+            max_pending: 8,
+            timeout: Duration::from_secs(1),
+            call_timeout: Duration::ZERO,
+            workers: WorkerGauge::detached(),
+        }
+    }
+
+    fn corr_to(peer_idx: usize) -> CorrEntry {
+        CorrEntry {
+            target: ReplyTarget::Peer { peer_idx },
+            original_client_id: b"c".to_vec(),
+            service: b"svc".to_vec(),
+            request_id: b"r".to_vec(),
+            worker_identity: b"w".to_vec(),
+            queued_at: Instant::now(),
+        }
+    }
+
+    #[test]
+    fn dead_joiner_slot_is_reused_and_stale_requests_are_forgotten() {
+        let now = Instant::now();
+        let mut st = state();
+        let first = st.add_in_link(b"fed/one", "one".into(), None, now);
+        let second = st.add_in_link(b"fed/two", "two".into(), None, now);
+        assert_eq!((first, second), (0, 1));
+
+        st.corr.insert(b"to-one".to_vec(), corr_to(first));
+        st.corr.insert(b"to-two".to_vec(), corr_to(second));
+        st.peers[first].alive = false;
+        forget_link_refs(&mut st.pending, &mut st.corr, first);
+        assert!(!st.corr.contains_key(b"to-one".as_slice()));
+        assert!(st.corr.contains_key(b"to-two".as_slice()));
+
+        // A new joiner takes the dead slot instead of growing the list.
+        let third = st.add_in_link(b"fed/three", "three".into(), None, now);
+        assert_eq!(third, first);
+        assert_eq!(st.peers.len(), 2);
+        assert!(st.peers[third].is_in(b"fed/three"));
+        assert!(st.peers[third].alive);
     }
 }

@@ -11,9 +11,9 @@ pub use broker::{
 pub use metrics::{ActionMetrics, ActionMetricsSnapshot, ActionSnapshot};
 pub use peer::ActionPeer;
 pub use ports::{
-    BACKEND_PORT, DEFAULT_BACKEND_BIND, DEFAULT_FRONTEND_BIND, DEFAULT_HEARTBEAT_INTERVAL_MS,
-    DEFAULT_HEARTBEAT_TIMEOUT_MS, DEFAULT_PENDING_TIMEOUT_MS, DEFAULT_RCV_HWM, DEFAULT_SND_HWM,
-    FRONTEND_PORT,
+    BACKEND_PORT, DEFAULT_BACKEND_BIND, DEFAULT_FRONTEND_BIND, DEFAULT_GOAL_TIMEOUT_MS,
+    DEFAULT_HEARTBEAT_INTERVAL_MS, DEFAULT_HEARTBEAT_TIMEOUT_MS, DEFAULT_PENDING_TIMEOUT_MS,
+    DEFAULT_RCV_HWM, DEFAULT_SND_HWM, FRONTEND_PORT,
 };
 
 use crate::shutdown;
@@ -34,6 +34,9 @@ pub struct ActionBusConfig {
     pub heartbeat_timeout_ms: u64,
     /// Give up on a queued goal (no worker appeared) after this many ms.
     pub pending_timeout_ms: u64,
+    /// Cancel a dispatched goal that has not finished after this many ms and answer
+    /// `RPC_TIMEOUT`. `0` disables the limit.
+    pub goal_timeout_ms: u64,
     /// When true (default), also bind inproc + ipc aliases via [`bind_all`].
     /// Tests that spawn many brokers on ephemeral TCP ports should set this
     /// false so they do not fight over the fixed `/tmp/robot_bus/*.ipc` paths.
@@ -56,6 +59,7 @@ impl Default for ActionBusConfig {
             heartbeat_interval_ms: DEFAULT_HEARTBEAT_INTERVAL_MS,
             heartbeat_timeout_ms: DEFAULT_HEARTBEAT_TIMEOUT_MS,
             pending_timeout_ms: DEFAULT_PENDING_TIMEOUT_MS,
+            goal_timeout_ms: DEFAULT_GOAL_TIMEOUT_MS,
             bind_all_transports: true,
             bind_opts: BindAllOpts::default(),
             broker_id: String::new(),

@@ -10,8 +10,8 @@ use super::super::broker::{
     build_worker_cancel, build_worker_goal, extend_hops, hop_contains,
 };
 use super::protocol::{
-    ERR_CANCELLED, ERR_NO_GOAL, ERR_NO_WORKER, ERR_WORKER_DIED, KIND_CANCEL, KIND_GOAL,
-    KIND_RESULT, MAX_PENDING,
+    ERR_CANCELLED, ERR_GOAL_TIMEOUT, ERR_NO_GOAL, ERR_NO_WORKER, ERR_WORKER_DIED, KIND_CANCEL,
+    KIND_GOAL, KIND_RESULT, MAX_PENDING,
 };
 use super::remote::{PeerLink, PendingGoal, RemoteActions, RemoteRoute};
 
@@ -337,6 +337,53 @@ pub(super) fn send_error_result(
                 &[action, goal_id, KIND_RESULT, b"", err.as_slice()],
             );
         }
+    }
+    Ok(())
+}
+
+/// Fail goals that ran longer than `goal_timeout`: answer `RPC_TIMEOUT`, release the worker
+/// and ask whoever runs the goal to cancel it. A late reply is dropped because the goal is
+/// gone from the table. A zero `goal_timeout` disables the limit.
+pub(super) fn expire_goals(
+    frontend: &Socket,
+    backend: &Socket,
+    peers: &[PeerLink],
+    registry: &mut WorkerRegistry,
+    goals: &mut GoalTable,
+    now: Instant,
+    goal_timeout: Duration,
+    metrics: Option<&std::sync::Arc<crate::broker::action_bus::ActionMetrics>>,
+) -> Result<()> {
+    if goal_timeout.is_zero() {
+        return Ok(());
+    }
+    for e in goals.expire(now, goal_timeout) {
+        if let Some(m) = metrics {
+            m.record_error(&String::from_utf8_lossy(&e.action), Some(&e.goal_id));
+        }
+        if let Some(peer_idx) = e.via_peer {
+            peers[peer_idx].send(backend, &[&e.action, &e.goal_id, KIND_CANCEL, b"", b""]);
+        } else if !e.worker_identity.is_empty() {
+            registry.release_worker(&e.worker_identity);
+            let cancel = build_worker_cancel(
+                &e.worker_identity,
+                &e.client_identity,
+                &e.action,
+                &e.goal_id,
+                b"",
+            );
+            let _ = backend.send_multipart(cancel, zmq::DONTWAIT);
+        }
+        send_error_result(
+            frontend,
+            backend,
+            peers,
+            &e.reply,
+            &e.client_identity,
+            &e.action,
+            &e.goal_id,
+            ERR_GOAL_TIMEOUT,
+        )?;
     }
     Ok(())
 }
