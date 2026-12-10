@@ -65,6 +65,22 @@ pub(super) fn dispatch_goal(
         Ok(s) => s.to_string(),
         Err(_) => return Ok(()),
     };
+    // A duplicate goal_id would steal the earlier goal's replies; reject it so the client unblocks.
+    if !goals.can_accept(goal_id) || pending.iter().any(|p| p.goal_id == goal_id) {
+        if let Some(m) = metrics {
+            m.record_error(&act_str, Some(goal_id));
+        }
+        return send_error_result(
+            frontend,
+            backend,
+            peers,
+            &reply,
+            client_id,
+            action,
+            goal_id,
+            ERR_NO_GOAL,
+        );
+    }
     let hops_for_select = if hop_path.is_empty() {
         broker_id.to_string()
     } else {
@@ -85,9 +101,6 @@ pub(super) fn dispatch_goal(
             if let Some(m) = metrics {
                 m.record_run_start(&act_str, goal_id);
             }
-            // Forward to local worker with a synthetic client id encoding goal_id
-            // so replies can always be matched — actually workers echo client_id.
-            // We pass client_id as goal bookkeeping; deliver uses GoalTable by goal_id.
             let fwd = build_worker_goal(&worker_id, client_id, action, goal_id, body);
             backend
                 .send_multipart(fwd, 0)
@@ -171,7 +184,11 @@ pub(super) fn handle_cancel(
     reply: GoalReply,
     metrics: Option<&std::sync::Arc<crate::broker::action_bus::ActionMetrics>>,
 ) -> Result<()> {
-    if let Some(pos) = pending.iter().position(|p| p.goal_id == goal_id) {
+    // Goal ids are chosen by clients, so only the client that sent the goal may cancel it.
+    if let Some(pos) = pending
+        .iter()
+        .position(|p| p.goal_id == goal_id && p.client_identity == client_id)
+    {
         let req = pending.remove(pos).expect("position just found");
         if let Some(m) = metrics {
             if let Ok(name) = std::str::from_utf8(&req.action) {
@@ -191,7 +208,10 @@ pub(super) fn handle_cancel(
         )?;
         return Ok(());
     }
-    if let Some(entry) = goals.get(goal_id) {
+    if let Some(entry) = goals
+        .get(goal_id)
+        .filter(|e| e.client_identity == client_id)
+    {
         if let Some(peer_idx) = entry.via_peer {
             let hop = ""; // cancel follows established goal; hop not needed for routing
             peers[peer_idx].send(
@@ -398,7 +418,9 @@ pub(super) fn retry_pending(
             Err(_) => continue,
         };
         let mut dispatched = false;
-        if registry.worker_count(&act_str) > 0 {
+        // The table can fill up while this goal waits; it then stays queued until timeout.
+        let admissible = goals.can_accept(&req.goal_id);
+        if admissible && registry.worker_count(&act_str) > 0 {
             if let Some(worker_id) = registry.select_worker(&act_str) {
                 goals.insert_full(
                     req.goal_id.clone(),
@@ -424,7 +446,7 @@ pub(super) fn retry_pending(
                 dispatched = true;
             }
         }
-        if !dispatched {
+        if admissible && !dispatched {
             if let Some(route) = select_remote(remote, remote_rr, &act_str, &req.hop_path) {
                 let peer_idx = route.peer_idx;
                 let out_hop = extend_hops(&req.hop_path, broker_id);

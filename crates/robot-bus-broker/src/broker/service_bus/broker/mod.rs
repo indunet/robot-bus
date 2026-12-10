@@ -18,7 +18,7 @@ pub use wire::{
 
 use crate::zmq::{self, Socket};
 use anyhow::{Context, Result};
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -41,7 +41,6 @@ pub fn run_loop(
     let mut registry = WorkerRegistry::new();
     let mut pending: VecDeque<PendingRequest> = VecDeque::new();
     let mut in_flight = InFlightTable::new();
-    let mut client_is_req: HashMap<Vec<u8>, bool> = HashMap::new();
     let mut next_sweep = Instant::now() + Duration::from_millis(config.heartbeat_interval_ms);
     let pending_timeout = Duration::from_millis(config.pending_timeout_ms);
     let max_pending = config.max_pending;
@@ -66,20 +65,12 @@ pub fn run_loop(
                 &mut registry,
                 &mut pending,
                 &mut in_flight,
-                &mut client_is_req,
                 max_pending,
                 metrics,
             )?;
         }
         if items[1].is_readable() {
-            handle_worker_message(
-                backend,
-                frontend,
-                &mut registry,
-                &mut in_flight,
-                &client_is_req,
-                metrics,
-            )?;
+            handle_worker_message(backend, frontend, &mut registry, &mut in_flight, metrics)?;
         }
 
         if Instant::now() >= next_sweep {
@@ -145,7 +136,6 @@ fn handle_client_request(
     registry: &mut WorkerRegistry,
     pending: &mut VecDeque<PendingRequest>,
     in_flight: &mut InFlightTable,
-    client_is_req: &mut HashMap<Vec<u8>, bool>,
     max_pending: usize,
     metrics: Option<&Arc<ServiceMetrics>>,
 ) -> Result<()> {
@@ -174,7 +164,6 @@ fn handle_client_request(
         Ok(s) => s.to_string(),
         Err(_) => return Ok(()),
     };
-    client_is_req.insert(client_id.to_vec(), has_delim);
 
     if let Some(worker_id) = registry.select_worker(&svc_str) {
         if let Some(m) = metrics {
@@ -218,7 +207,6 @@ fn handle_worker_message(
     frontend: &Socket,
     registry: &mut WorkerRegistry,
     in_flight: &mut InFlightTable,
-    client_is_req: &HashMap<Vec<u8>, bool>,
     metrics: Option<&Arc<ServiceMetrics>>,
 ) -> Result<()> {
     let frames = match backend.recv_multipart(0) {
@@ -261,21 +249,22 @@ fn handle_worker_message(
         }
         // response: [worker_id][client_id][svc][req_id][body]
         5 => {
-            registry.release_worker(worker_id);
             let client_id = &frames[1];
             let svc = &frames[2];
             let req_id = &frames[3];
             let body = &frames[4];
-            let tracked = in_flight.remove(client_id, req_id);
+            // Fence late replies after WORKER_DIED reclaim, and replies from a
+            // worker that was not given this request (it could name any client).
+            let Some(tracked) = in_flight.take_reply(worker_id, client_id, req_id) else {
+                return Ok(());
+            };
+            registry.release_worker(worker_id);
             if let Some(m) = metrics {
                 if let Ok(svc_str) = std::str::from_utf8(svc) {
                     m.record_call_ok(svc_str, client_id, req_id);
                 }
             }
-            let has_delim = tracked
-                .map(|e| e.has_req_delim)
-                .unwrap_or_else(|| client_is_req.get(client_id).copied().unwrap_or(false));
-            let reply = build_client_reply(client_id, svc, req_id, body, has_delim);
+            let reply = build_client_reply(client_id, svc, req_id, body, tracked.has_req_delim);
             frontend
                 .send_multipart(reply, 0)
                 .context("frontend send reply")?;

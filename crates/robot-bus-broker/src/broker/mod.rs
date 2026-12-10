@@ -5,6 +5,7 @@ pub mod federation;
 pub mod graph;
 pub mod handle;
 pub mod message_bus;
+mod metric_names;
 pub mod parse_config;
 pub mod service_bus;
 

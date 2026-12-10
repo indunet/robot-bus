@@ -68,6 +68,20 @@ impl InFlightTable {
         self.entries.remove(&Self::key(client_id, request_id))
     }
 
+    /// Remove the request only if `worker_identity` is the worker it was sent to.
+    pub fn take_reply(
+        &mut self,
+        worker_identity: &[u8],
+        client_id: &[u8],
+        request_id: &[u8],
+    ) -> Option<InFlightEntry> {
+        let key = Self::key(client_id, request_id);
+        if self.entries.get(&key)?.worker_identity != worker_identity {
+            return None;
+        }
+        self.entries.remove(&key)
+    }
+
     /// Drop all in-flight requests owned by `worker_identity`.
     pub fn evict_worker(&mut self, worker_identity: &[u8]) -> Vec<InFlightEntry> {
         let keys: Vec<Vec<u8>> = self

@@ -176,7 +176,7 @@ pub(super) fn deliver_reply(
     frontend: &Socket,
     backend: &Socket,
     peers: &[PeerLink],
-    client_is_req: &HashMap<Vec<u8>, bool>,
+    worker_id: &[u8],
     corr: &mut HashMap<Vec<u8>, CorrEntry>,
     in_flight: &mut InFlightTable,
     client_id: &[u8],
@@ -206,16 +206,17 @@ pub(super) fn deliver_reply(
         return Ok(());
     }
 
-    let tracked = in_flight.remove(client_id, req_id);
+    // Fence late replies after WORKER_DIED reclaim, and replies from a
+    // worker that was not given this request (it could name any client).
+    let Some(tracked) = in_flight.take_reply(worker_id, client_id, req_id) else {
+        return Ok(());
+    };
     if let Some(m) = metrics {
         if let Ok(svc_str) = std::str::from_utf8(svc) {
             m.record_call_ok(svc_str, client_id, req_id);
         }
     }
-    let has_delim = tracked
-        .map(|e| e.has_req_delim)
-        .unwrap_or_else(|| client_is_req.get(client_id).copied().unwrap_or(false));
-    let reply = build_client_reply(client_id, svc, req_id, body, has_delim);
+    let reply = build_client_reply(client_id, svc, req_id, body, tracked.has_req_delim);
     frontend
         .send_multipart(reply, 0)
         .context("frontend send reply")?;

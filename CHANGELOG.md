@@ -6,6 +6,18 @@ Record changes under the applicable version. Explain what changed, why it change
 
 ## [Unreleased]
 
+### Breaking
+
+- Topic subscriptions match exact names. A filter ending in `/` (such as `/robot/`) still selects every topic under it. Before, any filter matched by raw prefix, so a subscription to `/imu` also received `/imu_raw` and `/imu/data`, and typed callbacks decoded the wrong messages. This applies to native nodes and to broker WebSocket subscriptions, and matches what the TypeScript WebSocket client already did. To keep receiving a whole namespace, subscribe with a trailing `/`.
+
+### Fixed
+
+- The action broker rejects a goal with `NO_GOAL` when its `goal_id` is already in flight or queued, or when the goal table is full. Before, the federated loop that runs in production forwarded the goal anyway, so the earlier goal's feedback and result could reach the new client.
+- Only the client that sent a goal can cancel it. A cancel from another client gets `NO_GOAL`.
+- Service and action replies from a worker that was not given the request or goal are dropped, and so are late replies after `WORKER_DIED`. Before, the service broker and the federated action broker forwarded them to whatever client id the worker named.
+- The service broker no longer keeps a per-client entry for every client identity it has seen. Service and action metrics keep at most 1024 names and forget the least recently seen idle ones, so calls to arbitrary names cannot grow broker memory.
+- The action bus integration tests run against the production federated loop instead of the legacy single-broker loop.
+
 ## [3.5.0]
 
 ### Breaking

@@ -57,6 +57,11 @@ impl GoalTable {
         self.goals.len()
     }
 
+    /// Whether a new goal `goal_id` can be tracked: not already in flight and below `MAX_GOALS`.
+    pub(crate) fn can_accept(&self, goal_id: &[u8]) -> bool {
+        !self.goals.contains_key(goal_id) && self.goals.len() < MAX_GOALS
+    }
+
     #[allow(dead_code)]
     pub fn insert(
         &mut self,
@@ -112,7 +117,7 @@ impl GoalTable {
         reply: GoalReply,
         via_peer: Option<usize>,
     ) {
-        let _ = self.try_insert_full(
+        let inserted = self.try_insert_full(
             goal_id,
             client_identity,
             worker_identity,
@@ -121,6 +126,7 @@ impl GoalTable {
             via_peer,
             MAX_GOALS,
         );
+        debug_assert!(inserted, "insert_full requires can_accept");
     }
 
     pub fn remove(&mut self, goal_id: &[u8]) -> Option<GoalEntry> {

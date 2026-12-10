@@ -42,8 +42,7 @@ use self::remote::{
     learn_peer_broker_id, parse_fed_broker_id,
 };
 use super::broker::{
-    GoalReply, GoalTable, WorkerRegistry, build_client_reply, build_error_body, extend_hops,
-    hop_contains,
+    GoalReply, GoalTable, WorkerRegistry, build_error_body, extend_hops, hop_contains,
 };
 use super::{ActionBusConfig, ActionMetrics};
 use crate::broker::graph::{WorkerGauge, WorkerKind};
@@ -574,30 +573,27 @@ impl State {
                 if kind != KIND_FEEDBACK && kind != KIND_RESULT {
                     return Ok(());
                 }
-                if self.goals.get(goal_id).is_some() {
-                    deliver_goal_reply(
-                        frontend,
-                        backend,
-                        &self.peers,
-                        &mut self.registry,
-                        &mut self.goals,
-                        goal_id,
-                        action,
-                        kind,
-                        body,
-                        metrics,
-                    )?;
-                } else {
-                    let client_id = &frames[1];
-                    let reply = build_client_reply(client_id, action, goal_id, kind, body);
-                    frontend
-                        .send_multipart(reply, 0)
-                        .context("frontend send feedback/result")?;
-                    if kind == KIND_RESULT {
-                        self.registry.release_worker(worker_id);
-                    }
+                // Fence late replies after WORKER_DIED reclaim, and replies from a
+                // worker that does not own the goal (it could name any client).
+                if !self
+                    .goals
+                    .get(goal_id)
+                    .is_some_and(|e| e.worker_identity == worker_id)
+                {
+                    return Ok(());
                 }
-                Ok(())
+                deliver_goal_reply(
+                    frontend,
+                    backend,
+                    &self.peers,
+                    &mut self.registry,
+                    &mut self.goals,
+                    goal_id,
+                    action,
+                    kind,
+                    body,
+                    metrics,
+                )
             }
             _ => Ok(()),
         }

@@ -2,25 +2,16 @@
 //!
 //! Each test spins up a real broker (in-process, ephemeral ports) plus a
 //! client (DEALER) and worker(s) (DEALER), then verifies end-to-end routing
-//! of goal/feedback/result and cancel flows.
+//! of goal/feedback/result and cancel flows. The broker runs the same
+//! federated loop as production, with no peers.
 
-use robot_bus::broker::action_bus::{ActionBusConfig, run_loop};
+use robot_bus::broker::action_bus::{ActionBusConfig, run_with_shutdown_ctx_bound};
 use robot_bus::zmq_helpers::{self as zmq, Context as ZmqContext, SocketType};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
-
-/// Helper: bind a ROUTER to `tcp://127.0.0.1:0` and return (socket, real_endpoint).
-fn bind_ephemeral_router(ctx: &ZmqContext) -> (zmq::Socket, String) {
-    let sock = ctx.socket(SocketType::ROUTER).expect("create ROUTER");
-    sock.bind("tcp://127.0.0.1:0").expect("bind ephemeral");
-    let endpoint = match sock.get_last_endpoint().expect("last_endpoint") {
-        Ok(s) => s,
-        Err(_) => panic!("endpoint not utf8"),
-    };
-    (sock, endpoint)
-}
 
 /// Spawn a broker thread bound to ephemeral ports.
 struct BrokerHandle {
@@ -40,16 +31,29 @@ impl Drop for BrokerHandle {
 }
 
 fn spawn_broker(config: ActionBusConfig) -> BrokerHandle {
-    let ctx = ZmqContext::new();
-    let (frontend, frontend_ep) = bind_ephemeral_router(&ctx);
-    let (backend, backend_ep) = bind_ephemeral_router(&ctx);
+    let config = ActionBusConfig {
+        frontend_bind: "tcp://127.0.0.1:0".into(),
+        backend_bind: "tcp://127.0.0.1:0".into(),
+        bind_all_transports: false,
+        ..config
+    };
     let shutdown = Arc::new(AtomicBool::new(false));
     let shutdown_broker = shutdown.clone();
-    let cfg = config.clone();
+    let (bound_tx, bound_rx) = mpsc::sync_channel(1);
     let handle = thread::spawn(move || {
-        let _ = run_loop(&frontend, &backend, &cfg, &shutdown_broker, None);
+        if let Err(err) = run_with_shutdown_ctx_bound(
+            ZmqContext::new(),
+            config,
+            shutdown_broker,
+            None,
+            Some(bound_tx),
+        ) {
+            eprintln!("action broker stopped: {err:#}");
+        }
     });
-    thread::sleep(Duration::from_millis(50));
+    let (frontend_ep, backend_ep) = bound_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("action broker bound");
     BrokerHandle {
         shutdown,
         frontend_ep,
@@ -676,4 +680,93 @@ fn duplicate_goal_id_rejected() {
     let reply = client.recv_multipart(0).expect("recv reject");
     assert_eq!(reply[2], b"RESULT");
     assert!(reply[3].starts_with(b"NO_GOAL"));
+}
+
+/// Register a silent worker for `action` and return its socket.
+fn silent_worker(backend_ep: &str, identity: &[u8], action: &str) -> zmq::Socket {
+    let ctx = ZmqContext::new();
+    let sock = ctx.socket(SocketType::DEALER).expect("DEALER");
+    sock.set_identity(identity).expect("identity");
+    sock.connect(backend_ep).expect("connect");
+    sock.send_multipart([b"READY".as_ref(), action.as_bytes()], 0)
+        .expect("READY");
+    thread::sleep(Duration::from_millis(80));
+    sock.set_rcvtimeo(2000).expect("rcvtimeo");
+    sock
+}
+
+#[test]
+fn cancel_from_another_client_is_rejected() {
+    let broker = spawn_broker(default_test_config());
+    let worker = silent_worker(&broker.backend_ep, b"worker-owner", "act.own");
+
+    let owner = make_client(&broker.frontend_ep);
+    owner
+        .send_multipart([b"act.own".as_ref(), b"g1", b"GOAL", b"x"], 0)
+        .expect("send goal");
+    let goal = worker.recv_multipart(0).expect("worker recv goal");
+    assert_eq!(goal[3], b"GOAL");
+
+    let intruder = make_client(&broker.frontend_ep);
+    intruder
+        .send_multipart([b"act.own".as_ref(), b"g1", b"CANCEL", b""], 0)
+        .expect("send foreign cancel");
+    intruder.set_rcvtimeo(2000).expect("rcvtimeo");
+    let reply = intruder.recv_multipart(0).expect("intruder recv");
+    assert_eq!(reply[2], b"RESULT");
+    assert!(reply[3].starts_with(b"NO_GOAL"), "{reply:?}");
+
+    worker.set_rcvtimeo(300).expect("rcvtimeo");
+    assert!(
+        worker.recv_multipart(0).is_err(),
+        "worker received a cancel from a client that does not own the goal"
+    );
+}
+
+#[test]
+fn reply_from_non_owning_worker_is_dropped() {
+    let broker = spawn_broker(default_test_config());
+    let owner_worker = silent_worker(&broker.backend_ep, b"worker-a", "act.fence");
+    let other_worker = silent_worker(&broker.backend_ep, b"worker-b", "act.other");
+
+    let client = make_client(&broker.frontend_ep);
+    client
+        .send_multipart([b"act.fence".as_ref(), b"g1", b"GOAL", b"x"], 0)
+        .expect("send goal");
+    let goal = owner_worker.recv_multipart(0).expect("worker recv goal");
+    let client_id = goal[0].clone();
+
+    other_worker
+        .send_multipart(
+            [
+                client_id.as_slice(),
+                b"act.fence",
+                b"g1",
+                b"RESULT",
+                b"forged",
+            ],
+            0,
+        )
+        .expect("forged result");
+    client.set_rcvtimeo(300).expect("rcvtimeo");
+    assert!(
+        client.recv_multipart(0).is_err(),
+        "client received a RESULT from a worker that does not own the goal"
+    );
+
+    owner_worker
+        .send_multipart(
+            [
+                client_id.as_slice(),
+                b"act.fence",
+                b"g1",
+                b"RESULT",
+                b"real",
+            ],
+            0,
+        )
+        .expect("real result");
+    client.set_rcvtimeo(2000).expect("rcvtimeo");
+    let reply = client.recv_multipart(0).expect("client recv result");
+    assert_eq!(reply[3], b"real");
 }

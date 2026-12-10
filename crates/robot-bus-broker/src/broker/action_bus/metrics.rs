@@ -54,13 +54,10 @@ impl ActionMetrics {
 
     fn counters(&self, name: &str) -> Arc<ActionCounters> {
         let mut map = self.actions.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(existing) = map.get(name) {
-            existing.clone()
-        } else {
-            let c = Arc::new(ActionCounters::default());
-            map.insert(name.to_string(), c.clone());
-            c
-        }
+        crate::broker::metric_names::counters_for(&mut map, name, |c| {
+            (c.workers.load(Ordering::Relaxed) == 0 && c.active.load(Ordering::Relaxed) == 0)
+                .then(|| c.last_seen_unix_ms.load(Ordering::Relaxed))
+        })
     }
 
     fn touch(counters: &ActionCounters) {

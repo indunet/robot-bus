@@ -53,7 +53,6 @@ struct State {
     instance: Option<Uuid>,
     registry: WorkerRegistry,
     pending: VecDeque<PendingRequest>,
-    client_is_req: HashMap<Vec<u8>, bool>,
     corr: HashMap<Vec<u8>, CorrEntry>,
     in_flight: InFlightTable,
     /// Configured links (`Out`) followed by links that joined us (`In`, appended as they
@@ -105,7 +104,6 @@ pub fn run_federated(
         instance,
         registry: WorkerRegistry::new(),
         pending: VecDeque::new(),
-        client_is_req: HashMap::new(),
         corr: HashMap::new(),
         in_flight: InFlightTable::new(),
         peers,
@@ -234,7 +232,6 @@ impl State {
             Ok(s) => s.to_string(),
             Err(_) => return Ok(()),
         };
-        self.client_is_req.insert(client_id.to_vec(), has_delim);
 
         dispatch_request(
             frontend,
@@ -391,7 +388,7 @@ impl State {
                         frontend,
                         backend,
                         &self.peers,
-                        &self.client_is_req,
+                        &link_id,
                         &mut self.corr,
                         &mut self.in_flight,
                         &frames[1],
@@ -669,7 +666,7 @@ impl State {
                     frontend,
                     backend,
                     &self.peers,
-                    &self.client_is_req,
+                    worker_id,
                     &mut self.corr,
                     &mut self.in_flight,
                     client_id,

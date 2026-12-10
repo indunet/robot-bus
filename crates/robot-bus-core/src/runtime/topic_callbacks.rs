@@ -3,9 +3,11 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use crate::message_bus::topic_filter_matches;
 use crate::runtime::callback_group::SubscriptionCallback;
 
-/// Invoke `f` for each unique callback matching `topic` (exact or non-empty prefix).
+/// Invoke `f` for each unique callback whose filter selects `topic`
+/// (see [`topic_filter_matches`]).
 pub fn for_each_matching_callback(
     topic: &str,
     topic_callbacks: &HashMap<String, Vec<SubscriptionCallback>>,
@@ -14,7 +16,7 @@ pub fn for_each_matching_callback(
     if topic_callbacks.len() == 1 {
         if let Some((filter, entries)) = topic_callbacks.iter().next() {
             if let [entry] = entries.as_slice() {
-                if topic == filter || (!filter.is_empty() && topic.starts_with(filter)) {
+                if topic_filter_matches(filter, topic) {
                     f(entry);
                 }
                 return;
@@ -33,10 +35,7 @@ pub fn for_each_matching_callback(
     }
 
     for (pattern, callbacks) in topic_callbacks {
-        if pattern.as_str() == topic {
-            continue;
-        }
-        if pattern.is_empty() || !topic.starts_with(pattern.as_str()) {
+        if pattern.as_str() == topic || !topic_filter_matches(pattern, topic) {
             continue;
         }
         for entry in callbacks {

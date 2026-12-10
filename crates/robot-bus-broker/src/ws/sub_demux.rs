@@ -175,8 +175,7 @@ impl Drop for SubDemuxInner {
 }
 
 fn filter_matches(filter: &str, topic: &str) -> bool {
-    // ZeroMQ SUB prefix match: empty filter matches all; otherwise topic must start with filter.
-    filter.is_empty() || topic.starts_with(filter)
+    filter.is_empty() || robot_bus_core::message_bus::topic_filter_matches(filter, topic)
 }
 
 fn demux_loop(
