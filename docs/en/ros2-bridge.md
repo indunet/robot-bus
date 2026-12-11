@@ -22,7 +22,7 @@ Rust:    rclrs  ──mapper──► robot_bus::Node
 
 **Why per language:** Topic / service / action all need compile-time concrete types (`create_subscription<T>`, `create_service<T>`, etc.). Each language creates ROS entities with concrete types on its side, then forwards via its own bus `Node`.
 
-Target distributions: **Humble**, **Jazzy**. See [support and verification status](support.md) for build and runtime coverage. Mount routes with `.mapper(concrete object)`; custom mappers are field converters in that language.
+Target distributions: **Humble**, **Jazzy**. Mount routes with `.mapper(concrete object)`; custom mappers are field converters in that language.
 
 ---
 
@@ -512,7 +512,7 @@ ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=94 RMW_IMPLEMENTATION=rmw_fastrtps_cpp \
   --test ros2_bridge -- --test-threads=1
 ```
 
-Use interface packages that ship compatible Rust bindings. On Jazzy, install the corresponding `ros-jazzy-*` packages, source `/opt/ros/jazzy/setup.bash`, and use `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST` for local tests. `example_interfaces` is not part of `ros_core` / `ros_base`, so the default build does not need it. The `demo` feature (Fibonacci mapper, `ros2_bridge_builtin`, `ros2_bridge_custom_add_two_ints`) needs `ros-<distro>-example-interfaces` with its Rust bindings. See [support and verification status](support.md) for the tested environments.
+Use interface packages that ship compatible Rust bindings. On Jazzy, install the corresponding `ros-jazzy-*` packages, source `/opt/ros/jazzy/setup.bash`, and use `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST` for local tests. `example_interfaces` is not part of `ros_core` / `ros_base`, so the default build does not need it. The `demo` feature (Fibonacci mapper, `ros2_bridge_builtin`, `ros2_bridge_custom_add_two_ints`) needs `ros-<distro>-example-interfaces` with its Rust bindings.
 
 ---
 
@@ -693,4 +693,4 @@ Upgrade the bridge, client SDK and WebSocket server together for the new
 Successful result payloads are unchanged; cancellation uses existing `CANCELLED`.
 Older SDKs cannot classify the new errors.
 
-See [support status](support.md) for live ROS service and action coverage by language.
+The [ROS 2 bridge lab](ros2-web.md) runs bridged services and actions against live ROS on Humble and Jazzy. Verify other routes in your own environment before relying on them.

@@ -130,6 +130,8 @@ impl SubDemux {
         qos_depth: i32,
         policy: SubscriptionOverflowPolicy,
     ) -> Result<SubscriptionReceiver, RpcStatus> {
+        robot_bus_core::message_bus::validate_subscription_filter(&topic)
+            .map_err(|err| RpcStatus::invalid_argument(err.to_string()))?;
         self.ensure_started()?;
         let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
         let tx = SubscriptionQueue::new(
@@ -175,7 +177,7 @@ impl Drop for SubDemuxInner {
 }
 
 fn filter_matches(filter: &str, topic: &str) -> bool {
-    filter.is_empty() || robot_bus_core::message_bus::topic_filter_matches(filter, topic)
+    robot_bus_core::message_bus::topic_filter_matches(filter, topic)
 }
 
 fn demux_loop(
@@ -310,5 +312,34 @@ fn sweep_closed(sub: &Subscriber, state: &Mutex<DemuxState>) {
         if let Err(err) = sub.unsubscribe(&filter) {
             log::warn!("sub demux unsubscribe {filter:?} failed: {err}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SubDemux, filter_matches};
+
+    #[test]
+    fn fan_out_uses_the_shared_filter_rule() {
+        assert!(filter_matches("/imu", "/imu"));
+        assert!(!filter_matches("/imu", "/imu_raw"));
+        assert!(!filter_matches("/imu", "/imu/data"));
+        assert!(filter_matches("/imu/", "/imu/data"));
+        assert!(!filter_matches("/imu/", "/imu"));
+        // An empty filter used to mean "every topic" here only.
+        assert!(!filter_matches("", "/imu"));
+        assert!(!filter_matches("", ""));
+    }
+
+    #[test]
+    fn empty_filter_is_refused_before_the_demux_starts() {
+        let demux = SubDemux::new("inproc://unused");
+        let Err(status) = demux.open_subscribe(String::new(), 4) else {
+            panic!("empty filter must be rejected");
+        };
+        assert_eq!(
+            status.code(),
+            robot_bus_core::wire::rpc_status::Code::InvalidArgument
+        );
     }
 }

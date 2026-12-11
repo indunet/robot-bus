@@ -259,6 +259,10 @@ executor.spin()?;
 
 `MutuallyExclusive`组内仍串行（同时最多一个在跑，只占一条 worker）。
 
+### Topic 过滤规则
+
+订阅的对象是一个话题，或一个命名空间。以 `/` 结尾的过滤器（如 `/robot/`）选中其下所有话题。其他过滤器只选中名字完全相同的话题，所以 `/imu` 不会收到 `/imu_raw` 或 `/imu/data`。名字区分大小写，空过滤器会报错。原生节点、WebSocket 节点和 TypeScript 浏览器客户端使用同一规则，并共用 `tests/topic_filter/cases.json` 这张用例表做测试。
+
 ### Topic 缓冲区与所有权
 
 - `TopicPublisherRaw::publish(&buf)` 只在调用期间借用字节。原生 ZeroMQ 路径会用 `zmq_send` 复制一份，供异步发送使用；调用返回后可以修改或复用 `buf`。

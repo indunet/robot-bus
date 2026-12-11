@@ -6,7 +6,27 @@ Record changes under the applicable version. Explain what changed, why it change
 
 ## [Unreleased]
 
+This release is due as 3.6.0 because of the first entry below.
+
+### Breaking
+
+- An empty topic filter is now an error. Before, the broker's WebSocket server treated `""` as "every topic", while native nodes and the TypeScript client accepted it and silently delivered nothing. A native, Rust WebSocket or TypeScript node now returns an error when you subscribe with `""`, and the broker answers a raw WebSocket subscribe with `INVALID_ARGUMENT`. To receive every topic, subscribe to `/`, which selects every absolute topic.
+
+### Fixed
+
+- The native executor, the broker's WebSocket fan-out and the TypeScript client apply one topic filter rule, defined in `robot_bus_core::message_bus::topic_filter_matches` and mirrored by `topicFilterMatches`. The TypeScript `qosDepthForFilter` no longer counts topics that merely share a text prefix with the filter, such as `/imu_raw` for `/imu`.
+
+### Testing
+
+- A filter table in `tests/topic_filter/cases.json` is run against a native node, a WebSocket node, the broker's fan-out and the TypeScript client. It covers exact names, namespace filters, overlapping filters on one node, case, and empty filters.
+
+### Process
+
+- `scripts/check_versions.py` fails when a patch release newer than 3.5.1 lists a `### Breaking` section. The rule is in the new "Versioning" section of `CONTRIBUTING.md`.
+
 ## [3.5.1]
+
+> **Release error.** The first entry below is a breaking change and was published in a patch release. Treat 3.5.1 as the boundary: a program that relied on prefix matching must change when it moves from 3.5.0 to 3.5.1. Breaking changes now wait for the next minor release (see `CONTRIBUTING.md`).
 
 ### Breaking
 

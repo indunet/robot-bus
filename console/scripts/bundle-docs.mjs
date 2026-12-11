@@ -8,7 +8,6 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const SLUGS = [
-  'support',
   'deployment',
   'build-profiles',
   'rust-api',

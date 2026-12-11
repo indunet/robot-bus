@@ -219,6 +219,63 @@ async fn ws_subscribe_receives_published_payload() {
 }
 
 #[tokio::test]
+async fn ws_subscribe_rejects_an_empty_filter() {
+    let (_guard, broker) = start_bus();
+    let url = format!("ws://{}/ws-rpc", broker.api_listen());
+    let (mut ws, _) = connect_async(&url).await.expect("ws connect");
+    for (stream_id, header) in [
+        (
+            1,
+            RequestHeader::Subscribe {
+                topic: String::new(),
+                qos_depth: 4,
+            },
+        ),
+        (
+            3,
+            RequestHeader::SubscribeWithPolicy {
+                topic: String::new(),
+                qos_depth: 4,
+                overflow: robot_bus::SubscriptionOverflowPolicy::DropOldest,
+            },
+        ),
+    ] {
+        let request = Frame::Request {
+            stream_id,
+            header,
+            body: Vec::new(),
+        };
+        ws.send(Message::Binary(encode_frame(&request).unwrap().into()))
+            .await
+            .expect("send subscribe");
+        let status = loop {
+            let msg = tokio::time::timeout(Duration::from_secs(2), ws.next())
+                .await
+                .expect("timeout")
+                .expect("ws closed")
+                .expect("ws error");
+            let Message::Binary(bin) = msg else {
+                continue;
+            };
+            match decode_frame(&bin).expect("decode") {
+                Frame::Trailer {
+                    stream_id: id,
+                    status,
+                    message,
+                } if id == stream_id => break (status, message),
+                Frame::Data { .. } => panic!("an empty filter must not deliver data"),
+                _ => {}
+            }
+        };
+        // gRPC-style status 3 = INVALID_ARGUMENT.
+        assert_eq!(status.0, 3, "stream {stream_id}: {}", status.1);
+        assert!(status.1.contains("must not be empty"), "{}", status.1);
+    }
+    let _ = ws.close(None).await;
+    broker.stop().expect("stop");
+}
+
+#[tokio::test]
 async fn ws_send_goal_soft_cancel_keeps_connection_for_result() {
     let (_guard, broker) = start_bus();
     let listen = broker.api_listen();

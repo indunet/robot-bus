@@ -243,6 +243,7 @@ impl Node {
             .cloned()
             .unwrap_or_else(|| self.core.default_callback_group.clone());
         self.ensure_connected()?;
+        crate::message_bus::validate_subscription_filter(topic)?;
         if is_internal_topic(topic) {
             return Err(BusError::Protocol("reserved topic name".into()));
         }

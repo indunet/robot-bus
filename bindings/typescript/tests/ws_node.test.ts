@@ -5,6 +5,7 @@ import {
   WsRpcError,
   coalesceSubscribeFilters,
   qosDepthForFilter,
+  topicFilterMatches,
 } from "../src/ws-node.js";
 import { encode, type MessageType } from "../src/typed.js";
 import {
@@ -16,7 +17,18 @@ import {
   encodeSubscribeData,
 } from "../src/ws-rpc.js";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { afterEach, describe, it } from "node:test";
+
+// Shared with crates/robot-bus/tests/node/topic_filter_parity.rs so the native,
+// WebSocket and browser clients are held to one table.
+const filterTable = JSON.parse(
+  readFileSync(new URL("../../../tests/topic_filter/cases.json", import.meta.url), "utf8"),
+) as {
+  topics: string[];
+  cases: { filter: string; matches: string[] }[];
+  invalid_filters: string[];
+};
 
 describe("coalesceSubscribeFilters", () => {
   it("multiplexes console /robot_bus/* topics onto one prefix stream", () => {
@@ -58,6 +70,33 @@ describe("qosDepthForFilter", () => {
     assert.equal(qosDepthForFilter("/robot_bus/", qos), 16);
     assert.equal(qosDepthForFilter("/robot1/imu", qos), 8);
     assert.equal(qosDepthForFilter("/other", qos), 0);
+  });
+});
+
+describe("topicFilterMatches", () => {
+  it("follows the shared filter table", () => {
+    for (const { filter, matches } of filterTable.cases) {
+      const selected = filterTable.topics.filter((topic) => topicFilterMatches(filter, topic));
+      assert.deepEqual(selected.sort(), [...matches].sort(), `filter ${JSON.stringify(filter)}`);
+    }
+  });
+
+  it("selects nothing for an empty filter", () => {
+    for (const filter of filterTable.invalid_filters) {
+      for (const topic of [...filterTable.topics, ""]) {
+        assert.equal(topicFilterMatches(filter, topic), false);
+      }
+    }
+  });
+
+  it("limits KeepLast lookup to topics the filter selects", () => {
+    const qos = new Map([
+      ["/imu", 2],
+      ["/imu_raw", 9],
+      ["/imu/data", 5],
+    ]);
+    assert.equal(qosDepthForFilter("/imu", qos), 2);
+    assert.equal(qosDepthForFilter("/imu/", qos), 5);
   });
 });
 
@@ -172,6 +211,57 @@ describe("WsNode connectionState", () => {
     assert.ok(states.includes("connected"));
     assert.ok(states.includes("reconnecting"));
     node.shutdown();
+  });
+});
+
+describe("WsNode topic filters", () => {
+  afterEach(() => {
+    __setWebSocketForTests(undefined);
+    FakeWebSocket.instances = [];
+  });
+
+  it("rejects an empty filter", () => {
+    const node = WsNode.ws("empty-filter");
+    for (const filter of filterTable.invalid_filters) {
+      assert.throws(() => node.createSubscription(filter, () => {}), /must not be empty/);
+    }
+  });
+
+  it("delivers a message only to the filters that select its topic", async () => {
+    __setWebSocketForTests(FakeWebSocket as unknown as typeof WebSocket);
+    const node = WsNode.ws("filters");
+    const seen = new Map<string, string[]>();
+    for (const { filter } of filterTable.cases) {
+      seen.set(filter, []);
+      node.createSubscription(filter, (payload) => seen.get(filter)!.push(new TextDecoder().decode(payload)));
+    }
+    try {
+      node.start();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      const socket = FakeWebSocket.instances[0];
+      const requests = socket.sent
+        .map(decodeFrame)
+        .filter((f) => f.type === "request" && (f.header.opcode === 1 || f.header.opcode === 5));
+      assert.equal(requests.length, filterTable.cases.length);
+      // The broker sends every message a stream's filter might cover; the client
+      // must still apply the exact rule, as an older broker would not.
+      for (const request of requests) {
+        for (const topic of filterTable.topics) {
+          const bytes = encodeFrame({
+            type: "data",
+            streamId: request.streamId,
+            payload: encodeSubscribeData(topic, new TextEncoder().encode(topic)),
+          });
+          socket.onmessage?.({ data: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer });
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      for (const { filter, matches } of filterTable.cases) {
+        assert.deepEqual([...seen.get(filter)!].sort(), [...matches].sort(), `filter ${JSON.stringify(filter)}`);
+      }
+    } finally {
+      node.shutdown();
+    }
   });
 });
 

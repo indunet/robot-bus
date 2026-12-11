@@ -2,7 +2,7 @@
 
 # 部署与排障
 
-先完成 [README 的三个上手示例](../../README-zh.md#1-快速开始)，再按部署方式配置连接。支持范围与真实 ROS 验证边界见[支持状态](support.md)。
+先完成 [README 的三个上手示例](../../README-zh.md#1-快速开始)，再按部署方式配置连接。
 
 ## 选择进程与传输
 
@@ -122,6 +122,6 @@ WS 客户端使用 `robot_bus.Node.ws_at("remote", "http://10.0.0.2:15560")`。H
 | WS 断连或 unknown opcode 5 | broker/SDK 版本是否匹配 | 先升级 broker；V2/V3 不可混用；检查代理 WebSocket upgrade |
 | 大帧延迟随订阅者数增长 | Broker 的 CPU、`ROBOT_BUS_IO_THREADS` | Broker 默认最多 4 个 I/O 线程；订阅者很多且帧为数 MB 时可调大 `ROBOT_BUS_IO_THREADS`（最大 64）。用 `start_with_context` 内嵌的 Broker 需要用 `Context::with_io_threads` 创建 Context |
 | 慢订阅、丢消息 | Topics 中待发送队列与 dropped，回调耗时 | 按负载调队列；原生 KeepLast 对待处理回调丢旧留新，传输 HWM 独立配置。控制台 dropped 统计 WS 服务端队列 |
-| ROS 桥不可用或编译失败 | source、rclpy/rclcpp、Rust IDL 与 typesupport | 查[支持状态](support.md)与[桥接常见问题](ros2-bridge.md#常见问题)，保留完整环境和错误 |
+| ROS 桥不可用或编译失败 | source、rclpy/rclcpp、Rust IDL 与 typesupport | 查[桥接常见问题](ros2-bridge.md#常见问题)，保留完整环境和错误 |
 
 提交问题时附版本/commit、系统和架构、语言、传输方式、broker 与节点命令、预期与实际输出；ROS 问题另附发行版、RMW 和 source/overlay 情况。移除日志中的凭据。完整构建选项见[按需构建](build-profiles.md)，队列与错误语义见 [Rust API](rust-api.md)。

@@ -4,22 +4,32 @@ use std::time::Duration;
 use robot_bus::discovery::fetch_discover;
 use robot_bus::{RobotBusBroker, RobotBusConfig};
 
-fn consecutive_listeners() -> (TcpListener, TcpListener) {
-    for _ in 0..32 {
-        let first = TcpListener::bind("127.0.0.1:0").unwrap();
-        let mut next = first.local_addr().unwrap();
-        if next.port() > u16::MAX - 2 {
+use crate::common::lock_brokers;
+
+/// Three consecutive ports below the OS ephemeral range.
+///
+/// Probing `:0` takes a port from the same pool the kernel hands to every
+/// outbound connect, and the third listener used to be dropped before the
+/// broker bound it. Another test could take that port in between, so the
+/// broker landed one port higher than the test expected. Ports below the
+/// ephemeral range are never assigned that way, and [`lock_brokers`] keeps
+/// the other broker tests from choosing the same ones.
+fn consecutive_listeners() -> (TcpListener, TcpListener, TcpListener) {
+    const POOL_START: u16 = 20_000;
+    const POOL_END: u16 = 49_151;
+    for port in POOL_START..POOL_END - 1 {
+        let Ok(first) = TcpListener::bind(("127.0.0.1", port)) else {
             continue;
-        }
-        next.set_port(next.port() + 1);
-        if let Ok(second) = TcpListener::bind(next) {
-            next.set_port(next.port() + 1);
-            if TcpListener::bind(next).is_ok() {
-                return (first, second);
-            }
-        }
+        };
+        let Ok(second) = TcpListener::bind(("127.0.0.1", port + 1)) else {
+            continue;
+        };
+        let Ok(third) = TcpListener::bind(("127.0.0.1", port + 2)) else {
+            continue;
+        };
+        return (first, second, third);
     }
-    panic!("could not find three consecutive free loopback ports");
+    panic!("could not find three consecutive free loopback ports in {POOL_START}..{POOL_END}");
 }
 
 fn config(listen: SocketAddr, console: bool) -> RobotBusConfig {
@@ -46,8 +56,12 @@ fn assert_api(broker: &RobotBusBroker, listen: SocketAddr) {
 
 #[test]
 fn busy_api_ports_are_skipped_in_order() {
-    let (first, _second) = consecutive_listeners();
+    let _guard = lock_brokers();
+    let (first, _second, third) = consecutive_listeners();
     let requested = first.local_addr().unwrap();
+    // Release only the port the broker should land on, and do it immediately
+    // before the bind. The first two stay occupied for the whole test.
+    drop(third);
     let broker = RobotBusBroker::start(config(requested, true)).unwrap();
     let mut expected = requested;
     expected.set_port(requested.port() + 2);

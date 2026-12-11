@@ -115,5 +115,4 @@ after a disconnection, click Connect to rerun route readiness checks.
 ## Scope
 
 This acceptance covers bidirectional topics and browser-initiated RPC across one
-Python bridge and one ROS peer in a container. See [support status](support.md)
-for the wider matrix.
+Python bridge and one ROS peer in a container. Other setups are not covered.

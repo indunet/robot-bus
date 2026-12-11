@@ -239,7 +239,7 @@ Run the [Python listener and Rust talker](examples/README.md#1-topic-topic_imu) 
 
 - **Run an example:** [Native topic, service, and action examples](examples/README.md).
 - **Choose an SDK:** [API comparison](docs/en/api-compare.md) and the language guides below.
-- **Deploy or troubleshoot:** [Deployment guide](docs/en/deployment.md), [architecture](docs/en/architecture.md), and [support and verification](docs/en/support.md).
+- **Deploy or troubleshoot:** [Deployment guide](docs/en/deployment.md) and [architecture](docs/en/architecture.md).
 - [Compare Robot Bus and ROS2 benchmark results](docs/en/performance.md).
 - **Use a browser:** [Build a WebSocket client](docs/en/typescript-api.md#browser-websocket-rpc) or [inspect a broker in the console](#2-web-console). Both work without ROS2. `/ws-rpc` uses V3 framing and is incompatible with V2 clients.
 - **Connect to an existing ROS2 system:** Use the [bridge guide](docs/en/ros2-bridge.md) to map your node's interfaces. To see the full browser-to-ROS2 path first, try the [self-contained lab](docs/en/ros2-web.md), which starts its own ROS2 node.
@@ -279,7 +279,7 @@ Opening the panel starts an in-process node that subscribes to `/robot_bus/tank/
 
 ## *3. ROS2 bridge*
 
-The in-process bridge connects Robot Bus and ROS2 topics, services, and actions. It targets **Humble** and **Jazzy**; see [support status](docs/en/support.md) for verification by language and feature. The core SDK does not require ROS2.
+The in-process bridge connects Robot Bus and ROS2 topics, services, and actions. It targets **Humble** and **Jazzy**. The core SDK does not require ROS2.
 
 See the [ROS2 bridge guide](docs/en/ros2-bridge.md) for setup and Rust, Python, and C++ examples, or try the [ROS2 bridge lab](docs/en/ros2-web.md) for an end-to-end demo.
 

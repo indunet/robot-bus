@@ -277,6 +277,9 @@ export class WsNode {
     msgTypeOrDepth?: MessageType<T> | number,
     maybeDepth?: number,
   ): void {
+    if (topic === "") {
+      throw new Error("topic filter must not be empty; use a topic name, or a name ending in '/' for a namespace");
+    }
     const msgType = typeof msgTypeOrDepth === "object" && "typeName" in msgTypeOrDepth ? msgTypeOrDepth : undefined;
     const depth = msgType ? maybeDepth : msgTypeOrDepth as number | undefined;
     if (depth !== undefined && (typeof depth !== "number" || !Number.isFinite(depth) || !Number.isInteger(depth))) {
@@ -699,7 +702,7 @@ export class WsNode {
           {
             onData: (payload) => {
               const msg = decodeSubscribeData(payload);
-              if (msg.topic === filter || (filter.endsWith("/") && msg.topic.startsWith(filter))) {
+              if (topicFilterMatches(filter, msg.topic)) {
                 for (const cb of this.subscriptions.get(filter) ?? []) {
                   try { cb(msg.payload); }
                   catch (err) { console.error("robot-bus subscription callback error", err); }
@@ -728,6 +731,18 @@ export class WsNode {
 }
 
 /**
+ * Whether a subscription `filter` selects `topic`.
+ *
+ * Mirrors Rust `robot_bus_core::message_bus::topic_filter_matches`: a filter
+ * ending in `/` selects every topic under it, any other filter selects only the
+ * identical topic (`/imu` never sees `/imu_raw`), and an empty filter selects
+ * nothing. Keep the two in step; both are pinned by tests.
+ */
+export function topicFilterMatches(filter: string, topic: string): boolean {
+  return filter !== "" && (topic === filter || (filter.endsWith("/") && topic.startsWith(filter)));
+}
+
+/**
  * KeepLast depth for a (possibly coalesced) subscribe filter: max of matching topics.
  * `0` means the server default.
  */
@@ -738,7 +753,7 @@ export function qosDepthForFilter(
   let max = 0;
   for (const [topic, depth] of subscriptionQos) {
     if (depth <= 0) continue;
-    if (topic === filter || topic.startsWith(filter)) {
+    if (topicFilterMatches(filter, topic)) {
       if (depth > max) max = depth;
     }
   }

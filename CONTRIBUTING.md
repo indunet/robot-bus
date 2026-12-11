@@ -53,8 +53,16 @@ python scripts/test_doc_examples.py
 | Console | `just console`; see [console development](console/README.md) |
 | ROS bridge | Build the changed bridge against ROS 2 and run the affected routes in that environment. See the [bridge guide](docs/en/ros2-bridge.md). |
 
-Follow [support status](docs/en/support.md), and attach the environment and commands when adding device or ROS runtime claims. See the [performance comparison](docs/en/performance.md) for test conditions, archive paths, and reproduction commands.
+Attach the environment and commands when adding device or ROS runtime claims. See the [performance comparison](docs/en/performance.md) for test conditions, archive paths, and reproduction commands.
 
 Record every user-visible change (new features, behavior changes, fixes, breaking changes) under the applicable version in [CHANGELOG.md](CHANGELOG.md).
+
+## Versioning
+
+- **Patch** (`3.5.x`): bug fixes only. Nothing a working program or deployed peer relies on may change.
+- **Minor** (`3.x.0`): new features, and changes that can break existing code or peers: public API, the wire or discovery protocol, topic/service/action matching rules, defaults that change behavior. List each one under `### Breaking` in the changelog with how to migrate.
+- **Major** (`x.0.0`): a large reset of the above, such as a new wire protocol generation.
+
+A change that needs a `### Breaking` entry waits for the next minor release, never a patch. `scripts/check_versions.py` (run in CI) fails when a patch release newer than 3.5.1 has a `### Breaking` section. If a fix changes what a program receives, such as a subscription that used to match more topics, treat it as breaking even though it is a bug fix.
 
 Before submitting, explain the user-visible change, checks run and remaining limitations. Add regression coverage for behavior changes; document compatibility changes alongside code.

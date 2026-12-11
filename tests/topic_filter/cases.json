@@ -1,0 +1,37 @@
+{
+  "_comment": "Single source of truth for topic subscription filter semantics. A filter ending in '/' selects every topic under it; any other filter selects only the identical topic; an empty filter is invalid. Read by crates/robot-bus/tests/node/topic_filter_parity.rs and bindings/typescript/tests/ws_node.test.ts.",
+  "topics": [
+    "/imu",
+    "/imu_raw",
+    "/imu/",
+    "/imu/data",
+    "/imu/data/raw",
+    "/imu2/x",
+    "/IMU",
+    "/robot/imu"
+  ],
+  "cases": [
+    { "filter": "/imu", "matches": ["/imu"] },
+    { "filter": "/imu_raw", "matches": ["/imu_raw"] },
+    { "filter": "/imu/", "matches": ["/imu/", "/imu/data", "/imu/data/raw"] },
+    { "filter": "/imu/data", "matches": ["/imu/data"] },
+    { "filter": "/imu/data/", "matches": ["/imu/data/raw"] },
+    { "filter": "/IMU", "matches": ["/IMU"] },
+    { "filter": "/robot/", "matches": ["/robot/imu"] },
+    { "filter": "/nothing", "matches": [] },
+    {
+      "filter": "/",
+      "matches": [
+        "/imu",
+        "/imu_raw",
+        "/imu/",
+        "/imu/data",
+        "/imu/data/raw",
+        "/imu2/x",
+        "/IMU",
+        "/robot/imu"
+      ]
+    }
+  ],
+  "invalid_filters": [""]
+}

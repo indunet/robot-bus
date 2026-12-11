@@ -14,7 +14,7 @@ Python / C++ / Rust 各自用本语言 ROS 客户端（`rclpy` / `rclcpp` / `rcl
 | **Python** | `rclpy` | `robot_bus.ros2_bridge` |
 | **C++** | `rclcpp` | `<robot_bus/ros2_bridge.hpp>` + `robot_bus_ros2_bridge` |
 
-目标发行版：**Humble**、**Jazzy**。各语言的构建与运行覆盖范围见[支持与验证状态](support.md)。一条桥进程里可以同时挂多条话题 / 服务 / action，每条路由选择 `from_ros → to_bus` 或 `from_bus → to_ros`。
+目标发行版：**Humble**、**Jazzy**。一条桥进程里可以同时挂多条话题 / 服务 / action，每条路由选择 `from_ros → to_bus` 或 `from_bus → to_ros`。
 
 可运行示例：[`examples/ros2_bridge/`](../../examples/ros2_bridge/)（`builtin` 为内置 mapper，`custom_add_two_ints` 为自定义服务）。
 
@@ -586,7 +586,7 @@ ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=94 RMW_IMPLEMENTATION=rmw_fastrtps_cpp \
   --test ros2_bridge -- --test-threads=1
 ```
 
-请使用带有兼容 Rust 绑定的接口包。Jazzy 环境使用对应的 `ros-jazzy-*` 软件包并执行 `source /opt/ros/jazzy/setup.bash`。在 Jazzy 上做本机测试时，使用 `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`。`example_interfaces` 不在 `ros_core` / `ros_base` 里，默认构建不需要它。`demo` feature（Fibonacci mapper、`ros2_bridge_builtin`、`ros2_bridge_custom_add_two_ints`）需要安装 `ros-<distro>-example-interfaces` 及其 Rust 绑定。已验证的环境见[支持与验证状态](support.md)。
+请使用带有兼容 Rust 绑定的接口包。Jazzy 环境使用对应的 `ros-jazzy-*` 软件包并执行 `source /opt/ros/jazzy/setup.bash`。在 Jazzy 上做本机测试时，使用 `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`。`example_interfaces` 不在 `ros_core` / `ros_base` 里，默认构建不需要它。`demo` feature（Fibonacci mapper、`ros2_bridge_builtin`、`ros2_bridge_custom_add_two_ints`）需要安装 `ros-<distro>-example-interfaces` 及其 Rust 绑定。
 
 ### Python（`rclpy`）
 
@@ -664,7 +664,7 @@ Rust 桥会将每个未回复的服务回调挂起，直到桥退出。这是每
 
 部署时同时升级桥、bus 客户端 SDK 和 WebSocket 服务端：新增错误标记 `ACTION_REJECTED` / `ACTION_ABORTED` / `RPC_TIMEOUT` / `RPC_FAILED`；成功结果格式不变，取消沿用 `CANCELLED`。旧版客户端不具备新增错误的分类能力。
 
-各语言在真实 ROS 环境中的服务和 Action 验证范围见[支持状态](support.md)。
+[桥接实验台](ros2-web.md)在 Humble 和 Jazzy 的真实 ROS 上运行了桥接的服务和 Action。其他路由请先在自己的环境里验证再依赖。
 
 ---
 

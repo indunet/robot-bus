@@ -16,12 +16,44 @@ def workspace_version() -> str:
     return match.group(1)
 
 
+# Releases up to and including this one predate the rule below. 3.5.1 shipped a
+# breaking change (exact topic matching) as a patch release.
+BREAKING_RULE_AFTER = (3, 5, 1)
+
+
+def parse_version(text: str):
+    match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", text)
+    return tuple(int(part) for part in match.groups()) if match else None
+
+
+def breaking_in_non_major(changelog: str) -> list[str]:
+    """Release sections newer than BREAKING_RULE_AFTER that list breaking changes
+    but are a patch release (X.Y.Z with Z > 0). Breaking changes belong in a minor
+    (X.Y.0) or major (X.0.0) release."""
+    errors = []
+    for heading, body in re.findall(
+        r"^## \[([^\]]+)\][^\n]*\n(.*?)(?=^## \[|\Z)", changelog, re.M | re.S
+    ):
+        parsed = parse_version(heading)
+        if parsed is None or parsed <= BREAKING_RULE_AFTER:
+            continue
+        has_breaking = re.search(r"^###\s+Breaking", body, re.M)
+        if has_breaking and parsed[2] != 0:
+            errors.append(
+                f"CHANGELOG.md [{heading}] has a Breaking section but is a patch "
+                "release; move it to the next minor (X.Y.0) or reclassify it "
+                "(see CONTRIBUTING.md)"
+            )
+    return errors
+
+
 def main() -> None:
     version = workspace_version()
     errors = []
     changelog = (ROOT / "CHANGELOG.md").read_text()
     if f"## [{version}]" not in changelog:
         errors.append(f"CHANGELOG.md has no heading ## [{version}]")
+    errors.extend(breaking_in_non_major(changelog))
 
     must_contain = {
         "bindings/python/pyproject.toml": f'version = "{version}"',

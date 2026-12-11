@@ -105,4 +105,4 @@ bash test.sh
 ## 范围
 
 本验收覆盖单个容器内一个 Python 桥和一个 ROS 节点，检查双向话题和浏览器发起的
-Service 与 Action。其他场景见[支持状态](support.md)。
+Service 与 Action。其他场景未覆盖。

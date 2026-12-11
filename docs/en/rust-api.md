@@ -259,6 +259,10 @@ executor.spin()?;
 
 Callbacks within a `MutuallyExclusive` group remain serial (at most one in flight, occupying one worker).
 
+### Topic filters
+
+A subscription names one topic, or a namespace. A filter that ends in `/` (such as `/robot/`) selects every topic under it. Any other filter selects only the topic with exactly that name, so `/imu` does not receive `/imu_raw` or `/imu/data`. Names are case-sensitive, and an empty filter is an error. The rule is the same for native nodes, WebSocket nodes and the TypeScript browser client; `tests/topic_filter/cases.json` is the table they are all tested against.
+
 ### Topic buffers and ownership
 
 - `TopicPublisherRaw::publish(&buf)` borrows the bytes only for the call. The native ZeroMQ path uses `zmq_send` to copy the bytes for asynchronous delivery. You can modify or reuse `buf` when the call returns.

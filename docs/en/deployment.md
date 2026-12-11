@@ -2,7 +2,7 @@ English | [中文](../zh/deployment.md)
 
 # Deployment and troubleshooting
 
-First run the [three README quick starts](../../README.md#1-quick-start). Then configure connections for your deployment. See [support status](support.md) for implementation and live ROS verification boundaries.
+First run the [three README quick starts](../../README.md#1-quick-start). Then configure connections for your deployment.
 
 ## Choose processes and transport
 
@@ -122,6 +122,6 @@ WS clients use `robot_bus.Node.ws_at("remote", "http://10.0.0.2:15560")`. HTTPS 
 | WS disconnect or unknown opcode 5 | Broker/SDK compatibility | Upgrade broker first; do not mix V2/V3; check proxy WebSocket upgrade |
 | Latency of large frames grows with the number of subscribers | Broker CPU, `ROBOT_BUS_IO_THREADS` | The broker defaults to up to 4 I/O threads; raise `ROBOT_BUS_IO_THREADS` (up to 64) for many subscribers of multi-MB frames. An embedded broker started with `start_with_context` needs `Context::with_io_threads` |
 | Slow subscriptions or drops | Pending/dropped counters and callback duration | Size queues for load; WS KeepLast controls server pending messages only, native HWM does not guarantee oldest-message replacement |
-| ROS bridge unavailable or fails to compile | Sourced environment, rclpy/rclcpp, Rust IDL/typesupport | Read [support status](support.md) and bridge troubleshooting; retain environment details and full errors |
+| ROS bridge unavailable or fails to compile | Sourced environment, rclpy/rclcpp, Rust IDL/typesupport | Read the bridge troubleshooting guide; retain environment details and full errors |
 
 When reporting an issue, include version/commit, OS/architecture, language, transport, broker/node commands, expected and actual output. For ROS add distribution, RMW and source/overlay details. Remove credentials from logs. See [build profiles](build-profiles.md) and [Rust API](rust-api.md) for build, queue and error semantics.
