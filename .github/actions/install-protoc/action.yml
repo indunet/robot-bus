@@ -74,7 +74,23 @@ runs:
         zip="$dest/protoc.zip"
         url="https://github.com/protocolbuffers/protobuf/releases/download/v${version}/protoc-${version}-${plat}.zip"
         curl -fsSL -o "$zip" "$url"
-        unzip -qo "$zip" -d "$dest"
+        # ubuntu/macos images have unzip. windows-latest Git Bash does not,
+        # so the release jobs die with "unzip: command not found" (exit 127).
+        if command -v unzip >/dev/null 2>&1; then
+          unzip -qo "$zip" -d "$dest"
+        elif command -v powershell.exe >/dev/null 2>&1; then
+          zip_win="$zip"
+          dest_win="$dest"
+          if command -v cygpath >/dev/null 2>&1; then
+            zip_win="$(cygpath -w "$zip")"
+            dest_win="$(cygpath -w "$dest")"
+          fi
+          powershell.exe -NoProfile -NonInteractive -Command \
+            "Expand-Archive -LiteralPath '${zip_win}' -DestinationPath '${dest_win}' -Force"
+        else
+          # bsdtar (Git for Windows, macOS) reads zip. GNU tar does not.
+          tar -xf "$zip" -C "$dest"
+        fi
         if [[ -x "$dest/bin/protoc.exe" ]]; then
           exe="$dest/bin/protoc.exe"
         else
