@@ -7,22 +7,26 @@
 //! [`crate::NodeOptions`] transport (`tcp` / `ipc` / `inproc` / `ws`). With the
 //! default `auto` transport, discovery also picks `inproc`, `ipc` or `tcp` (see
 //! [`NodeOptions::discover`]).
-//!
-//! UDP multicast announce is deprecated and no longer started by the broker.
 
 mod config;
 mod http;
 mod net;
-mod packet;
 
-#[allow(deprecated)]
-pub use config::DEFAULT_DISCOVERY_PORT;
+use crate::errors::{BusError, Result};
+use crate::local_broker::{is_loopback_host, local_prefix, verify_ipc};
+use crate::robot_bus_interfaces::msg::v1::TcpPorts;
+use crate::runtime::NodeOptions;
+use crate::transports::{
+    ACTION_BACKEND_CHANNEL, ACTION_FRONTEND_CHANNEL, SERVICE_BACKEND_CHANNEL,
+    SERVICE_FRONTEND_CHANNEL, XPUB_CHANNEL, XSUB_CHANNEL, inproc_endpoint_with_prefix,
+    ipc_endpoint_in, tcp_endpoint,
+};
+use crate::zmq::Context as ZmqContext;
 #[doc(hidden)]
 pub use config::DiscoveryConfig;
-#[allow(deprecated)]
 pub use config::{
-    DEFAULT_API_DISCOVER_PATH, DEFAULT_DISCOVERY_TIMEOUT, DEFAULT_MULTICAST_ADDR,
-    DEFAULT_WS_RPC_PATH, DiscoverOpts, MAGIC, SCHEMA_VERSION, with_ws_rpc_path,
+    DEFAULT_API_DISCOVER_PATH, DEFAULT_DISCOVERY_TIMEOUT, DEFAULT_WS_RPC_PATH, DiscoverOpts,
+    with_ws_rpc_path,
 };
 #[doc(hidden)]
 pub use http::normalize_api_base;
@@ -31,19 +35,19 @@ pub use http::{DiscoverResponse, FEDERATION_JOIN, fetch_discover};
 pub use net::tcp_port_from_bind;
 #[doc(hidden)]
 pub use net::{explicit_advertise_host, is_specific_tcp_bind};
-pub use packet::BrokerAnnouncement;
-#[doc(hidden)]
-pub use packet::{decode_announce, encode_announce, try_parse_datagram};
 
-use crate::errors::{BusError, Result};
-use crate::local_broker::{is_loopback_host, local_prefix, verify_ipc};
-use crate::runtime::NodeOptions;
-use crate::transports::{
-    ACTION_BACKEND_CHANNEL, ACTION_FRONTEND_CHANNEL, SERVICE_BACKEND_CHANNEL,
-    SERVICE_FRONTEND_CHANNEL, XPUB_CHANNEL, XSUB_CHANNEL, inproc_endpoint_with_prefix,
-    ipc_endpoint_in, tcp_endpoint,
-};
-use crate::zmq::Context as ZmqContext;
+/// Broker endpoints resolved from the HTTP discovery response and API URL.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BrokerAnnouncement {
+    pub broker_id: String,
+    pub domain_id: u32,
+    pub advertise_host: String,
+    pub tcp: Option<TcpPorts>,
+    pub ipc_dir: Option<String>,
+    pub inproc_prefix: Option<String>,
+    pub ws_url: Option<String>,
+    pub api_url: Option<String>,
+}
 
 /// Client wait: HTTP GET `/api/v1/discover` on the broker API port.
 pub fn wait(opts: DiscoverOpts) -> Result<BrokerAnnouncement> {

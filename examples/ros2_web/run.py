@@ -58,7 +58,7 @@ def main():
     try:
         with robot_bus.RobotBusBroker.start(
             api_listen=f"{args.host}:{args.broker_port}", tcp_only=True,
-            no_tank=True, no_docs=True, no_discovery=True,
+            no_tank=True, no_docs=True,
         ):
             try:
                 bridge = build_bridge(f"http://127.0.0.1:{args.broker_port}")

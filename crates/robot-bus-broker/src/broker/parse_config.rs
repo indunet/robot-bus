@@ -245,10 +245,6 @@ pub fn parse_robot_bus_config(args: &[String]) -> Result<Option<RobotBusConfig>>
                     .parse()
                     .with_context(|| format!("invalid {arg}"))?;
             }
-            "--no-discovery" => {
-                // Kept for compatibility; UDP announce is already removed.
-                config.discovery.enabled = false;
-            }
             "--advertise-host" => {
                 i += 1;
                 config.discovery.advertise_host = Some(require_arg(args, i, arg)?.to_string());
@@ -256,15 +252,6 @@ pub fn parse_robot_bus_config(args: &[String]) -> Result<Option<RobotBusConfig>>
             "--ipc-dir" => {
                 i += 1;
                 config.discovery.ipc_dir = Some(require_arg(args, i, arg)?.to_string());
-            }
-            "--discovery-port" | "--discovery-addr" => {
-                // Deprecated UDP flags: ignored with a soft warning via bail message
-                // that points users to --api-listen / --peer.
-                let _ = require_arg(args, i + 1, arg)?;
-                i += 1;
-                log::warn!(
-                    "{arg} is deprecated: UDP discovery was removed; use --api-listen and GET /api/v1/discover"
-                );
             }
 
             // --- API listen (WS + console + discover) ---
@@ -420,8 +407,7 @@ Shared bus options:\n  \
 --ipc-dir DIR                  Fixed IPC socket directory, one per broker (default: fresh temp dir)\n\n\
 Discovery / advertise:\n  \
 --domain-id N                  Soft label returned in /api/v1/discover (default: 0)\n  \
---advertise-host HOST          Override TCP discovery host (default: use the API URL host)\n  \
---no-discovery                 Compatibility no-op (UDP announce removed)\n\n\
+--advertise-host HOST          Override TCP discovery host (default: use the API URL host)\n\n\
 API options (feature `ws`, default on):\n  \
 --api-listen HOST:PORT         API listen (aliases: --listen, --console-listen)\n  \
                                If busy, try the next 32 ports; :0 lets the OS choose.\n  \
@@ -645,22 +631,24 @@ mod tests {
 
     #[test]
     fn parses_discovery_flags() {
-        let config = parse_robot_bus_config(&args(&[
-            "--domain-id",
-            "3",
-            "--advertise-host",
-            "10.0.0.5",
-            "--discovery-port",
-            "45550",
-            "--discovery-addr",
-            "239.255.76.67",
-            "--no-discovery",
-        ]))
-        .unwrap()
-        .expect("config");
-        assert!(!config.discovery.enabled);
+        let config =
+            parse_robot_bus_config(&args(&["--domain-id", "3", "--advertise-host", "10.0.0.5"]))
+                .unwrap()
+                .expect("config");
         assert_eq!(config.discovery.domain_id, 3);
         assert_eq!(config.discovery.advertise_host.as_deref(), Some("10.0.0.5"));
+    }
+
+    #[test]
+    fn rejects_removed_discovery_flags() {
+        for flag in ["--no-discovery", "--discovery-port", "--discovery-addr"] {
+            let err = parse_robot_bus_config(&args(&[flag, "1"])).unwrap_err();
+            assert!(
+                err.to_string()
+                    .contains(&format!("unknown argument: {flag}"))
+            );
+            assert!(!robot_bus_broker_help().contains(flag));
+        }
     }
 
     #[test]

@@ -331,7 +331,7 @@ RobotBusDiscoverOpts d{};
 d.api_url = "http://127.0.0.1:15560";
 // d.broker_id / d.timeout_secs可选；nullptr / 0 → 默认
 auto node = robot_bus::Node::discover("talker", "tcp", &d);
-// RobotBusBrokerOptions.no_discovery / domain_id为兼容软标签，非 UDP组播
+// Broker 通过 GET /api/v1/discover 返回配置的 domain_id 标签。
 ```
 
 ## 本地参数

@@ -66,7 +66,6 @@ pub struct BrokerStartOptions {
     pub action_peers: Option<Vec<String>>,
     pub peers: Option<Vec<String>>,
     pub domain_id: Option<u32>,
-    pub no_discovery: Option<bool>,
     pub advertise_host: Option<String>,
 }
 
@@ -183,9 +182,6 @@ impl RobotBusBroker {
             .map_err(anyhow_err)?;
             if let Some(peers) = &o.peers {
                 robot_bus::apply_api_peers(&mut config, peers).map_err(anyhow_err)?;
-            }
-            if o.no_discovery.unwrap_or(false) {
-                config.discovery.enabled = false;
             }
             if let Some(v) = o.domain_id {
                 config.discovery.domain_id = v;

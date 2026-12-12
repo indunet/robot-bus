@@ -133,7 +133,7 @@ var stateSubscription = node.createSubscription(
 Node node = Node.discover(
     "talker", "tcp", new DiscoverOpts("http://127.0.0.1:15560"));
 // 可选：brokerId、timeoutSecs；null / 0 → 默认
-// BrokerOptions.noDiscovery / domainId为兼容软标签，非 UDP组播
+// Broker 通过 GET /api/v1/discover 返回配置的 domainId 标签。
 ```
 
 ### WebSocket RPC模式 Node（客户端）

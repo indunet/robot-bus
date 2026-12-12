@@ -20,3 +20,6 @@ uuid = { version = "1", features = ["v4"] }
 
 [profile.release]
 lto = true
+# Stripping at link time can misalign the Mach-O string table on macOS.
+# Release packaging strips the staged library separately.
+strip = "none"

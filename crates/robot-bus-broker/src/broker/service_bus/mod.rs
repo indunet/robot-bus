@@ -6,7 +6,7 @@ mod ports;
 
 pub use broker::{
     ERR_NO_WORKER, ERR_WORKER_DIED, InFlightTable, WorkerRegistry, WorkerSource,
-    build_client_reply, build_error_body, build_worker_forward, parse_service_name, run_loop,
+    build_client_reply, build_error_body, build_worker_forward, parse_service_name,
 };
 pub use metrics::{ServiceMetrics, ServiceMetricsSnapshot, ServiceSnapshot};
 pub use peer::ServicePeer;
@@ -45,7 +45,7 @@ pub struct ServiceBusConfig {
     pub bind_opts: BindAllOpts,
     /// Stable id for hop-path loop prevention. Empty → random UUID at start.
     pub broker_id: String,
-    /// Static peers for service federation (empty → plain dual-ROUTER loop).
+    /// Static peers for service federation. Other brokers can also join at runtime.
     pub peers: Vec<ServicePeer>,
 }
 

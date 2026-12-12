@@ -4,20 +4,6 @@ use std::time::Duration;
 
 use crate::transports::DEFAULT_API_PORT;
 
-/// Magic string embedded in every valid protobuf [`super::BrokerAnnouncement`] (legacy UDP).
-pub const MAGIC: &str = "RBUS";
-
-/// Supported announce schema version.
-pub const SCHEMA_VERSION: u32 = 1;
-
-/// Deprecated: former UDP multicast group (kept for API stability).
-#[deprecated(note = "UDP discovery removed; use HTTP GET /api/v1/discover")]
-pub const DEFAULT_MULTICAST_ADDR: std::net::Ipv4Addr = std::net::Ipv4Addr::new(239, 255, 76, 67);
-
-/// Deprecated: former UDP discovery port.
-#[deprecated(note = "UDP discovery removed; use HTTP GET /api/v1/discover")]
-pub const DEFAULT_DISCOVERY_PORT: u16 = 15550;
-
 /// Path on the API listen port for broker endpoint discovery.
 pub const DEFAULT_API_DISCOVER_PATH: &str = "/api/v1/discover";
 
@@ -43,10 +29,8 @@ pub fn with_ws_rpc_path(url: &str) -> String {
 pub const DEFAULT_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Broker-side discovery settings (advertise host for connectable URLs).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct DiscoveryConfig {
-    /// Kept for compatibility; UDP announce is no longer started.
-    pub enabled: bool,
     /// Optional soft filter / label (also returned in discover JSON).
     pub domain_id: u32,
     /// Override the TCP discovery host. Otherwise clients use their API URL's host.
@@ -56,17 +40,6 @@ pub struct DiscoveryConfig {
     /// Set it when peers must know this broker's `ipc://` endpoints before it starts
     /// (e.g. mutual IPC federation). Use one directory per broker.
     pub ipc_dir: Option<String>,
-}
-
-impl Default for DiscoveryConfig {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            domain_id: 0,
-            advertise_host: None,
-            ipc_dir: None,
-        }
-    }
 }
 
 /// Client-side discover options (HTTP against the broker API listen port).

@@ -57,7 +57,7 @@ with robot_bus.RobotBusBroker.start(
 ```python
 node = robot_bus.Node.discover(
     "talker", transport="tcp", api_url="http://127.0.0.1:15560")
-# 可选：broker_id=...、timeout=...；UDP组播发现已移除
+# 可选参数包括 broker_id 和 timeout。
 ```
 
 多 broker时可用 `broker_id=...`过滤。

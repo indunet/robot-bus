@@ -92,7 +92,7 @@ Request `GET /api/v1/discover` on a known API base URL:
 ```kotlin
 val node = Node.discover(
     "talker", "tcp", discoverOpts(apiUrl = "http://127.0.0.1:15560"))
-// Optional: brokerId, timeoutSecs. BrokerOptions noDiscovery / domainId are not UDP.
+// Optional arguments include brokerId and timeoutSecs.
 ```
 
 Cross-broker (federation):

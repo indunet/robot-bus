@@ -17,7 +17,6 @@
 
 mod advertise;
 mod dispatch;
-mod protocol;
 mod remote;
 
 use crate::broker::rpc_link::{self, RpcBackend};
@@ -34,10 +33,6 @@ use self::dispatch::{
     deliver_goal_reply, dispatch_goal, expire_goals, handle_cancel, retry_pending,
     send_died_results,
 };
-use self::protocol::{
-    CMD_DISCONNECT, CMD_HEARTBEAT, CMD_JOIN, CMD_JOIN_ACK, CMD_READY, CMD_READY_FED, DEFER,
-    KIND_CANCEL, KIND_FEEDBACK, KIND_GOAL, KIND_RESULT, POLL_CAP_MS,
-};
 pub(super) use self::remote::is_fed_identity;
 use self::remote::{
     LinkKind, PeerLink, PendingGoal, RemoteActions, connect_peer, find_in_link, find_join_link,
@@ -45,6 +40,10 @@ use self::remote::{
 };
 use super::broker::{
     GoalReply, GoalTable, WorkerRegistry, build_error_body, extend_hops, hop_contains,
+};
+use super::protocol::{
+    self, CMD_DISCONNECT, CMD_HEARTBEAT, CMD_JOIN, CMD_JOIN_ACK, CMD_READY, CMD_READY_FED, DEFER,
+    KIND_CANCEL, KIND_FEEDBACK, KIND_GOAL, KIND_RESULT, POLL_CAP_MS,
 };
 use super::{ActionBusConfig, ActionMetrics};
 use crate::broker::graph::{WorkerGauge, WorkerKind};
@@ -567,9 +566,7 @@ impl State {
                     self.registry.heartbeat(worker_id, now);
                 } else if cmd == CMD_DISCONNECT {
                     let act = self.registry.remove(worker_id);
-                    let dropped = self
-                        .goals
-                        .drain_if(|e| e.worker_identity.as_slice() == worker_id);
+                    let dropped = self.goals.evict_worker(worker_id);
                     send_died_results(frontend, backend, &self.peers, dropped, metrics)?;
                     if let Some(act) = act {
                         self.note_workers(metrics, &act);
@@ -802,9 +799,7 @@ impl State {
         let dead = self.registry.sweep_dead(now, self.timeout);
         for (wid, act) in &dead {
             self.note_workers(metrics, act);
-            let dropped = self
-                .goals
-                .drain_if(|e| e.worker_identity.as_slice() == wid.as_slice());
+            let dropped = self.goals.evict_worker(wid);
             send_died_results(frontend, backend, &self.peers, dropped, metrics)?;
         }
         let dead_peers = self.remote.sweep_dead(now, self.timeout);

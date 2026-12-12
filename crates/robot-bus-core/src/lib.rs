@@ -48,11 +48,8 @@ pub use crate::zmq::Error as ZmqError;
 pub use action_bus::{ActionClient, ActionKind, ActionMessage, ActionWorker};
 pub use discovery::{
     BrokerAnnouncement, DEFAULT_API_DISCOVER_PATH, DEFAULT_WS_RPC_PATH, DiscoverOpts,
-    DiscoverResponse, MAGIC as DISCOVERY_MAGIC, SCHEMA_VERSION as DISCOVERY_SCHEMA_VERSION,
-    fetch_discover, wait as discover_wait, with_ws_rpc_path,
+    DiscoverResponse, fetch_discover, wait as discover_wait, with_ws_rpc_path,
 };
-#[allow(deprecated)]
-pub use discovery::{DEFAULT_DISCOVERY_PORT, DEFAULT_MULTICAST_ADDR};
 pub use errors::{BusError, Result, parse_error_body};
 #[doc(hidden)]
 pub use message_bus::{Publisher, Subscriber};

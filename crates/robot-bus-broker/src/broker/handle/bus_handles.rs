@@ -62,8 +62,7 @@ impl MessageBusBroker {
     /// Bind and run the message bus on a background thread.
     ///
     /// Pass `Some(metrics)` only when the console (or another observer) needs
-    /// topic counters — that enables libzmq capture. `None` keeps the forward
-    /// path as a plain `proxy_steerable` with no capture overhead.
+    /// topic counters. Only the standalone libzmq proxy needs a capture socket.
     pub(crate) fn start_with_zmq(
         zmq: ZmqContext,
         config: BusConfig,

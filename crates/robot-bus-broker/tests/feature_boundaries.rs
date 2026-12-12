@@ -41,10 +41,7 @@ mod common {
                 cors_origins: Vec::new(),
             },
             auto_peers: Vec::new(),
-            discovery: DiscoveryConfig {
-                enabled: false,
-                ..DiscoveryConfig::default()
-            },
+            discovery: DiscoveryConfig::default(),
             console: ConsoleBrokerConfig {
                 enabled: false,
                 tank_enabled: false,

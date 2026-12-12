@@ -80,8 +80,6 @@ let mut node = Node::with_options("talker", opts);
 
 Or in two steps for WS: `discovery::wait(opts)?` → `ann.apply(NodeOptions::for_discovery("ws"))?`.
 
-UDP multicast discovery has been removed.
-
 `Node::new` / `Node::tcp` do **not** block on the broker. Construction never fails if the broker is down; the session retries HTTP discover in the background. Use [`ConnectionState`](../../crates/robot-bus-core/src/runtime/session.rs) and `wait_for_broker`:
 
 ```rust
@@ -562,7 +560,7 @@ Started together by `RobotBusBroker` / `robot_bus_broker` (feature `ws`, on by d
 
 `CANCEL` / `TRAILER` / `PING` / `PONG` are unchanged (`stream_id`; clients use odd ids). Action cancel: WebSocket sends an explicit `CANCEL` frame and still waits for `RESULT`; disconnect still submits cancel. ZMQ transport sends an explicit `CANCEL` frame via GoalHandle. None imply server acknowledgment.
 
-HTTP discovery: `GET /api/v1/discover` (JSON); legacy protobuf `BrokerAnnounce` is encoding compatibility only—UDP multicast path removed.
+Clients fetch the broker endpoints as JSON with `GET /api/v1/discover`.
 
 ---
 

@@ -41,7 +41,6 @@ def _ephemeral_binds() -> dict:
         "no_console": True,
         "no_tank": True,
         "no_docs": True,
-        "no_discovery": True,
         # Ephemeral binds are on 127.0.0.1. Without this, discover advertises the
         # container bridge address and action workers block connecting to it.
         "advertise_host": "127.0.0.1",

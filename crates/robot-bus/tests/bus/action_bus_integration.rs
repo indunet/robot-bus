@@ -696,6 +696,44 @@ fn silent_worker(backend_ep: &str, identity: &[u8], action: &str) -> zmq::Socket
 }
 
 #[test]
+fn malformed_frames_do_not_disrupt_a_valid_goal() {
+    let broker = spawn_broker(default_test_config());
+    let worker = silent_worker(&broker.backend_ep, b"worker", "act.wire");
+    let client = make_client(&broker.frontend_ep);
+    client.set_rcvtimeo(2000).unwrap();
+
+    client
+        .send_multipart([b"act.wire".as_slice(), b"g1", b"GOAL"], 0)
+        .unwrap();
+    client
+        .send_multipart([b"act.wire".as_slice(), b"g1", b"FEEDBACK", b"wrong"], 0)
+        .unwrap();
+    client
+        .send_multipart([b"act.wire".as_slice(), b"g1", b"GOAL", b"valid"], 0)
+        .unwrap();
+    let goal = worker.recv_multipart(0).unwrap();
+    assert_eq!(
+        &goal[1..],
+        [b"act.wire".as_slice(), b"g1", b"GOAL", b"valid"]
+    );
+
+    let id = goal[0].as_slice();
+    worker
+        .send_multipart([id, b"act.wire", b"g1", b"UNKNOWN", b"wrong"], 0)
+        .unwrap();
+    worker
+        .send_multipart([id, b"act.wire", b"g1", b"RESULT", b"wrong", b"extra"], 0)
+        .unwrap();
+    worker
+        .send_multipart([id, b"act.wire", b"g1", b"RESULT", b"done"], 0)
+        .unwrap();
+    assert_eq!(
+        client.recv_multipart(0).unwrap(),
+        [b"act.wire".as_slice(), b"g1", b"RESULT", b"done"]
+    );
+}
+
+#[test]
 fn cancel_from_another_client_is_rejected() {
     // Silent workers send no heartbeats; keep them registered for the whole test.
     let mut cfg = default_test_config();

@@ -40,7 +40,8 @@ pub(crate) struct RobotBusBrokerOptions {
     /// Peer action backends (`ActionPeer::from_backend`); length `action_peer_count`.
     pub action_peers: *const *const c_char,
     pub action_peer_count: usize,
-    pub no_discovery: c_int,
+    /// Preserve the offsets of the remaining C ABI fields.
+    pub reserved: c_int,
     pub domain_id: u32,
     pub advertise_host: *const c_char,
     /// Federation peers as API URLs / `host:port` (GET /api/v1/discover).
@@ -151,9 +152,6 @@ fn parse_broker_config(opts: *const RobotBusBrokerOptions) -> Result<RobotBusCon
         return Err(());
     }
 
-    if o.no_discovery != 0 {
-        config.discovery.enabled = false;
-    }
     config.discovery.domain_id = o.domain_id;
     if let Some(v) = cstr_opt(o.advertise_host) {
         if !v.is_empty() {

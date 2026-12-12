@@ -62,7 +62,6 @@ impl Default for BusConfig {
 /// [`zmq::proxy_steerable`]. When `metrics` is set on that path, a capture socket
 /// mirrors traffic to a side thread; the forward path stays in C. Metrics only see
 /// messages that actually flow. No internal blanket SUB is attached.
-
 ///
 /// When this broker lists peers, or it can be joined ([`BusConfig::fed_bind`]),
 /// the federated forwarder runs from the start. It has to observe every local
@@ -208,7 +207,6 @@ pub(super) fn run_bound(
         let join = bridge::JoinRouter {
             socket: router,
             instance,
-            first: None,
         };
         return bridge::run_federated(&context, xsub, xpub, join, &config, &shutdown, metrics);
     }
@@ -231,14 +229,10 @@ pub(super) fn run_bound(
     let mut xsub = xsub;
     let mut xpub = xpub;
     let mut control = control;
-    let forwarder_metrics = metrics.clone();
-
-    // The proxy thread hands the sockets back so the federated forwarder can take over
-    // the same bus when another broker joins.
-    let (sockets, joined) = if let Some(metrics) = metrics {
+    let (mut capture, reader) = if let Some(metrics) = metrics {
         // Capture mirrors traffic to a side thread. High HWM so metrics never
         // back-pressure the C proxy (drops are OK — monitoring may under-count).
-        let mut capture = context
+        let capture = context
             .socket(SocketType::PAIR)
             .context("create proxy capture PAIR")?;
         capture.bind(&proxy_capture).context("bind proxy capture")?;
@@ -260,84 +254,31 @@ pub(super) fn run_bound(
         let capture_stop_flag = Arc::clone(&capture_stop);
         let metrics_join =
             thread::spawn(move || capture_metrics_loop(reader, metrics, capture_stop_flag));
-        let proxy = thread::spawn(move || {
-            if let Err(err) =
-                zmq::proxy_steerable_with_capture(&mut xsub, &mut xpub, &mut capture, &mut control)
-            {
-                log::warn!("message bus proxy stopped with error: {err}");
-            }
-            (xsub, xpub)
-        });
-
-        let joined = wait_for_join_or_shutdown(&shutdown, router.as_ref(), instance);
-        let _ = control_client.send(b"TERMINATE".as_ref(), 0);
-        let sockets = proxy
-            .join()
-            .map_err(|e| anyhow::anyhow!("message bus proxy thread: {e:?}"))?;
-        capture_stop.store(true, Ordering::Release);
-        let _ = metrics_join.join();
-        (sockets, joined)
+        (Some(capture), Some((capture_stop, metrics_join)))
     } else {
-        let proxy = thread::spawn(move || {
-            let _ = zmq::proxy_steerable(&mut xsub, &mut xpub, &mut control);
-            (xsub, xpub)
-        });
-
-        let joined = wait_for_join_or_shutdown(&shutdown, router.as_ref(), instance);
-        let _ = control_client.send(b"TERMINATE".as_ref(), 0);
-        let sockets = proxy
-            .join()
-            .map_err(|e| anyhow::anyhow!("message bus proxy thread: {e:?}"))?;
-        (sockets, joined)
+        (None, None)
     };
-
-    if let Some(first) = joined {
-        log::info!("message_bus: a broker joined; switching to the federated forwarder");
-        let (xsub, xpub) = sockets;
-        let join = bridge::JoinRouter {
-            socket: router,
-            instance,
-            first: Some(first),
-        };
-        return bridge::run_federated(
-            &context,
-            xsub,
-            xpub,
-            join,
-            &config,
-            &shutdown,
-            forwarder_metrics,
-        );
-    }
-    Ok(())
-}
-
-/// Answer endpoint probes without stopping the C proxy; hand the first HELLO to
-/// the forwarder when an actual broker joins.
-fn wait_for_join_or_shutdown(
-    shutdown: &AtomicBool,
-    router: Option<&Socket>,
-    instance: Option<uuid::Uuid>,
-) -> Option<Vec<Vec<u8>>> {
-    while !shutdown.load(Ordering::Acquire) {
-        match router {
-            Some(router) => {
-                if !router.poll(zmq::POLLIN, 50).is_ok_and(|n| n > 0) {
-                    continue;
-                }
-                let Ok(frames) = router.recv_multipart(zmq::DONTWAIT) else {
-                    continue;
-                };
-                if !super::federation::answer_probe(router, &frames, instance, FED_CHANNEL)
-                    && bridge::is_hello(&frames)
-                {
-                    return Some(frames);
-                }
+    let proxy = thread::spawn(move || {
+        let result = match capture.as_mut() {
+            Some(socket) => {
+                zmq::proxy_steerable_with_capture(&mut xsub, &mut xpub, socket, &mut control)
             }
-            None => thread::sleep(Duration::from_millis(50)),
+            None => zmq::proxy_steerable(&mut xsub, &mut xpub, &mut control),
+        };
+        if let Err(err) = result {
+            log::warn!("message bus proxy stopped with error: {err}");
         }
+    });
+    while !shutdown.load(Ordering::Acquire) {
+        thread::sleep(Duration::from_millis(50));
     }
-    None
+    let _ = control_client.send(b"TERMINATE".as_ref(), 0);
+    let result = proxy.join();
+    if let Some((stop, handle)) = reader {
+        stop.store(true, Ordering::Release);
+        let _ = handle.join();
+    }
+    result.map_err(|e| anyhow::anyhow!("message bus proxy thread: {e:?}"))
 }
 
 /// Side thread: read capture copies and update counters. Never on the forward path.

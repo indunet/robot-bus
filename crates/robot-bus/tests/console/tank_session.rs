@@ -48,10 +48,7 @@ fn test_broker_config(
             ..ActionBusConfig::default()
         },
         auto_peers: Vec::new(),
-        discovery: DiscoveryConfig {
-            enabled: false,
-            ..DiscoveryConfig::default()
-        },
+        discovery: DiscoveryConfig::default(),
         ws: WsConfig {
             listen: format!("127.0.0.1:{http}").parse().unwrap(),
             ..WsConfig::default()

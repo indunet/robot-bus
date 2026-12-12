@@ -70,7 +70,7 @@ fn joining_broker_reaches_running_broker_in_both_directions() {
 }
 
 #[test]
-fn joined_broker_is_a_plain_proxy_until_someone_joins() {
+fn local_subscriptions_survive_a_later_join() {
     let _guard = lock_brokers();
     let ports = alloc_message_broker_ports(2);
     let (a, b) = (&ports[0], &ports[1]);
@@ -88,9 +88,11 @@ fn joined_broker_is_a_plain_proxy_until_someone_joins() {
         a,
     ))
     .expect("broker a");
-    let sub_a = subscriber(&broker_a, "local/topic");
-    thread::sleep(Duration::from_millis(1500));
+    // A must learn about the subscription B accepted before the join.
+    let pub_a = publisher(&broker_a);
+    publish_until_received(&pub_a, "local/topic", &sub_b, b"from-a");
 
+    let sub_a = subscriber(&broker_a, "local/topic");
     publish_until_received(&pub_b, "local/topic", &sub_a, b"to-a");
     publish_until_received(&pub_b, "local/topic", &sub_b, b"still-local");
 

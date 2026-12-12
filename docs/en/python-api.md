@@ -57,7 +57,7 @@ Request `GET /api/v1/discover` on a known API base URL. The default `transport="
 ```python
 node = robot_bus.Node.discover(
     "talker", transport="tcp", api_url="http://127.0.0.1:15560")
-# Optional: broker_id=..., timeout=...; UDP multicast discovery has been removed
+# Optional arguments include broker_id and timeout.
 ```
 
 When multiple brokers are reachable, pass `broker_id=...` to filter.

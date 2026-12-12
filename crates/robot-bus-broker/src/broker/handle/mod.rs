@@ -399,8 +399,7 @@ impl RobotBusBroker {
 
         let advertise_host = explicit_advertise_host(&config.discovery).map(str::to_owned);
         let (workers, availability) = WorkerGauge::pair();
-        // Capture metrics only when the console will read them — otherwise keep
-        // the message bus on a plain proxy_steerable with zero monitoring overhead.
+        // Collect topic metrics only when the console will read them.
         // Worker counts live on `workers` either way.
         #[cfg(feature = "console-api")]
         let message_metrics = if config.console.enabled {

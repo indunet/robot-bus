@@ -3,16 +3,8 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
-use super::wire::MAX_GOALS;
-
-/// A goal waiting for an available worker.
-pub(super) struct PendingGoal {
-    pub(super) client_identity: Vec<u8>,
-    pub(super) action: Vec<u8>,
-    pub(super) goal_id: Vec<u8>,
-    pub(super) body: Vec<u8>,
-    pub(super) queued_at: Instant,
-}
+/// Soft cap on in-flight goals.
+const MAX_GOALS: usize = 1024;
 
 /// Tracks an in-flight goal so that CANCEL and worker-death can be routed.
 pub(crate) struct GoalEntry {
@@ -61,18 +53,18 @@ impl GoalTable {
 
     /// Whether a new goal `goal_id` can be tracked: not already in flight and below `MAX_GOALS`.
     pub(crate) fn can_accept(&self, goal_id: &[u8]) -> bool {
-        !self.goals.contains_key(goal_id) && self.goals.len() < MAX_GOALS
+        !self.contains(goal_id) && self.len() < MAX_GOALS
     }
 
-    #[allow(dead_code)]
-    pub fn insert(
+    #[cfg(test)]
+    pub(super) fn insert(
         &mut self,
         goal_id: Vec<u8>,
         client_identity: Vec<u8>,
         worker_identity: Vec<u8>,
         action: Vec<u8>,
     ) {
-        let _ = self.insert_full(
+        self.insert_full(
             goal_id,
             client_identity,
             worker_identity,
@@ -157,7 +149,7 @@ impl GoalTable {
     }
 
     /// Drop goals matching `pred`, returning them for reclaim.
-    pub(crate) fn drain_if(&mut self, mut pred: impl FnMut(&GoalEntry) -> bool) -> Vec<GoalEntry> {
+    fn drain_if(&mut self, mut pred: impl FnMut(&GoalEntry) -> bool) -> Vec<GoalEntry> {
         let ids: Vec<Vec<u8>> = self
             .goals
             .iter()

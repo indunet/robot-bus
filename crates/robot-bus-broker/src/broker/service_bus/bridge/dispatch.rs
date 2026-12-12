@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use super::super::broker::{
     ERR_CALL_TIMEOUT, ERR_NO_WORKER, ERR_WORKER_DIED, InFlightEntry, InFlightTable, WorkerRegistry,
-    build_client_reply, build_error_body, reclaim_worker_requests,
+    build_client_reply, build_error_body,
 };
 use super::protocol::CMD_FED_CALL;
 use super::remote::{
@@ -423,7 +423,24 @@ pub(super) fn reclaim_worker_inflight(
     worker_identity: &[u8],
     metrics: Option<&std::sync::Arc<crate::broker::service_bus::ServiceMetrics>>,
 ) -> Result<()> {
-    reclaim_worker_requests(frontend, in_flight, worker_identity, metrics)?;
+    for e in in_flight.evict_worker(worker_identity) {
+        if let Some(m) = metrics {
+            let name = String::from_utf8_lossy(&e.service);
+            m.record_error(&name);
+            m.record_worker_died(&name);
+        }
+        let err = build_error_body(ERR_WORKER_DIED, &e.service);
+        let reply = build_client_reply(
+            &e.client_identity,
+            &e.service,
+            &e.request_id,
+            &err,
+            e.has_req_delim,
+        );
+        frontend
+            .send_multipart(reply, 0)
+            .context("frontend send worker-died reply")?;
+    }
 
     let keys: Vec<Vec<u8>> = corr
         .iter()

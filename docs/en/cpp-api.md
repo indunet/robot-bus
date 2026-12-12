@@ -331,7 +331,7 @@ RobotBusDiscoverOpts d{};
 d.api_url = "http://127.0.0.1:15560";
 // Optional: broker_id / timeout_secs; nullptr / 0 → defaults
 auto node = robot_bus::Node::discover("talker", "tcp", &d);
-// RobotBusBrokerOptions.no_discovery / domain_id are soft labels, not UDP multicast
+// The broker returns domain_id as a label in GET /api/v1/discover.
 ```
 
 ## Local parameters

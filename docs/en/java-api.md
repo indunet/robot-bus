@@ -131,7 +131,7 @@ Request `GET /api/v1/discover` on a known API base URL to obtain connectable ZMQ
 Node node = Node.discover(
     "talker", "tcp", new DiscoverOpts("http://127.0.0.1:15560"));
 // Optional: brokerId, timeoutSecs; null / 0 → defaults
-// BrokerOptions.noDiscovery / domainId are soft labels for compatibility, not UDP multicast
+// The broker returns domainId as a label in GET /api/v1/discover.
 ```
 
 ### WebSocket RPC mode Node (client)

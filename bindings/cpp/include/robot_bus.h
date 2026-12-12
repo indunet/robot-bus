@@ -79,8 +79,8 @@ typedef struct RobotBusBrokerOptions {
   /** Peer action backends (`[id=]tcp://host:port`). Length: action_peer_count. */
   const char *const *action_peers;
   size_t action_peer_count;
-  /** When non-zero, compatibility no-op (UDP announce removed). */
-  int no_discovery;
+  /** Reserved for ABI compatibility. Set to zero. */
+  int reserved;
   /** Soft label returned in /api/v1/discover (default 0). */
   uint32_t domain_id;
   /** Host clients should connect to (NULL → inferred). */

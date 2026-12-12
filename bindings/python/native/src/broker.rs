@@ -65,7 +65,6 @@ impl PyRobotBusBroker {
         service_peers = None,
         action_peers = None,
         domain_id = 0,
-        no_discovery = false,
         advertise_host = None,
         peers = None,
     ))]
@@ -106,7 +105,6 @@ impl PyRobotBusBroker {
         service_peers: Option<Vec<String>>,
         action_peers: Option<Vec<String>>,
         domain_id: u32,
-        no_discovery: bool,
         advertise_host: Option<String>,
         peers: Option<Vec<String>>,
     ) -> PyResult<Self> {
@@ -229,9 +227,6 @@ impl PyRobotBusBroker {
             robot_bus::broker::apply_api_peers(&mut config, &peer_list).map_err(anyhow_err)?;
         }
 
-        if no_discovery {
-            config.discovery.enabled = false;
-        }
         config.discovery.domain_id = domain_id;
         if let Some(v) = advertise_host {
             if !v.is_empty() {

@@ -80,8 +80,6 @@ let mut node = Node::with_options("talker", opts);
 
 WebSocket 也可分两步发现：`discovery::wait(opts)?` → `ann.apply(NodeOptions::for_discovery("ws"))?`。
 
-UDP组播发现已移除。
-
 `Node::new` / `Node::tcp` **不会**阻塞等 broker。broker未启动时构造也不失败；会话在后台重试 HTTP discover。用 [`ConnectionState`](../../crates/robot-bus-core/src/runtime/session.rs) 和 `wait_for_broker`：
 
 ```rust
@@ -562,7 +560,7 @@ Rust WebSocket 服务端模块为 `robot_bus::ws`。Broker 监听配置使用 `r
 
 `CANCEL` / `TRAILER` / `PING` / `PONG`含义不变（`stream_id`；客户端用奇数 id）。Action cancel：WebSocket发显式 `CANCEL`帧并继续等到 `RESULT`，断连仍会提交 cancel。ZMQ transport由 GoalHandle发显式 `CANCEL`帧。均不表示服务端已确认。
 
-HTTP发现：`GET /api/v1/discover`（JSON）；历史 protobuf `BrokerAnnounce`仅作兼容编码辅助，UDP组播路径已移除。
+客户端通过 `GET /api/v1/discover` 获取 JSON 格式的 Broker 端点信息。
 
 ---
 

@@ -87,11 +87,6 @@ struct Forwarder {
 pub(super) struct JoinRouter {
     pub socket: Option<Socket>,
     pub instance: Option<uuid::Uuid>,
-    pub first: Option<Vec<Vec<u8>>>,
-}
-
-pub(super) fn is_hello(frames: &[Vec<u8>]) -> bool {
-    frames.len() >= 4 && frames[1] == CMD_HELLO
 }
 
 /// Run the federated forwarder until `shutdown` is set.
@@ -138,10 +133,6 @@ pub(super) fn run_federated(
     for peer in &config.peers {
         fwd.add_peer(context, peer, now)?;
     }
-    if let Some(first) = join.first {
-        fwd.on_hello(&first, now)?;
-    }
-
     log::info!(
         "message_bus federation forwarder running: broker_id={} peers={} joinable={}",
         fwd.id,

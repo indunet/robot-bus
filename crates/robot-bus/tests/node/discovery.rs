@@ -52,6 +52,9 @@ fn check_discover_tcp_pubsub(advertise_host: Option<&str>) {
         broker_id: Some("disco-test-broker".into()),
         timeout: Duration::from_secs(3),
     };
+    let resolved = discovery::wait(opts.clone()).expect("resolve broker over HTTP");
+    assert_eq!(resolved.domain_id, 7);
+    assert_eq!(resolved.api_url.as_deref(), Some(api_url.as_str()));
     let node_opts = NodeOptions::tcp()
         .discover(opts)
         .expect("discover + apply tcp");

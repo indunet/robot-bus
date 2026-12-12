@@ -20,16 +20,6 @@ pub(crate) fn extend_hops(hops: &str, broker_id: &str) -> String {
     }
 }
 
-/// A request waiting for an available worker.
-pub(super) struct PendingRequest {
-    pub(super) client_identity: Vec<u8>,
-    pub(super) service: Vec<u8>,
-    pub(super) request_id: Vec<u8>,
-    pub(super) body: Vec<u8>,
-    pub(super) has_req_delim: bool,
-    pub(super) queued_at: Instant,
-}
-
 /// Tracks a request that has been forwarded to a worker and is awaiting a reply.
 #[derive(Clone, Debug)]
 pub struct InFlightEntry {

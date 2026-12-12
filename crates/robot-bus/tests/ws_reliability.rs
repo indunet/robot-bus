@@ -43,7 +43,6 @@ impl BrokerChild {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_robot_bus_broker"));
         cmd.args([
             "--tcp-only",
-            "--no-discovery",
             "--no-tank",
             "--no-docs",
             "--advertise-host",

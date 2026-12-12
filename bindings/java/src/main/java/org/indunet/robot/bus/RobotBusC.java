@@ -458,7 +458,7 @@ interface RobotBusC extends Library {
         "servicePeerCount",
         "actionPeers",
         "actionPeerCount",
-        "noDiscovery",
+        "reserved",
         "domainId",
         "advertiseHost",
         "peers",
@@ -484,7 +484,7 @@ interface RobotBusC extends Library {
         public long servicePeerCount;
         public Pointer actionPeers;
         public long actionPeerCount;
-        public int noDiscovery;
+        public int reserved;
         public int domainId;
         public String advertiseHost;
         public Pointer peers;

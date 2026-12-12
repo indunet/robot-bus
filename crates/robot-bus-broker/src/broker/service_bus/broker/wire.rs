@@ -1,10 +1,5 @@
 //! Service-bus wire parse/build helpers.
 
-/// Worker control commands (UTF-8 bytes, never protobuf).
-pub(crate) const CMD_READY: &[u8] = b"READY";
-pub(crate) const CMD_HEARTBEAT: &[u8] = b"HEARTBEAT";
-pub(crate) const CMD_DISCONNECT: &[u8] = b"DISCONNECT";
-
 /// Error body prefix written when no worker is registered for a service.
 /// Wire convention: `b"NO_WORKER"` + `b'\0'` + service_name. End-side parses.
 pub const ERR_NO_WORKER: &[u8] = b"NO_WORKER";
@@ -15,11 +10,6 @@ pub const ERR_CALL_TIMEOUT: &[u8] = b"RPC_TIMEOUT";
 
 /// Error body prefix when an in-flight worker dies / disconnects before replying.
 pub const ERR_WORKER_DIED: &[u8] = b"WORKER_DIED";
-
-/// Cap poll timeout so the shutdown flag and pending-retry are responsive.
-pub(crate) const POLL_CAP_MS: i64 = 200;
-
-// ── Pure frame helpers (no sockets, unit-testable) ───────────────────────
 
 /// Extract the service_name from client→broker frames `[client_id][svc][req_id][body]`.
 pub fn parse_service_name(frames: &[Vec<u8>]) -> Option<&[u8]> {

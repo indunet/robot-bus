@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use super::BrokerAnnouncement;
 use super::config::{DEFAULT_API_DISCOVER_PATH, DiscoverOpts};
-use super::packet::BrokerAnnouncement;
 use crate::errors::{BusError, Result};
 use crate::robot_bus_interfaces::msg::v1::TcpPorts;
 

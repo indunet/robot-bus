@@ -3,24 +3,16 @@
 //! Publishers (PUB) connect to the XSUB side; subscribers (SUB) connect to the
 //! XPUB side. The proxy forwards multipart frames without parsing them.
 
+use robot_bus::broker::message_bus::{BusConfig, MessageMetrics, run_with_shutdown_ctx_bound};
 use robot_bus::transports::{BindAllOpts, bind_all, inproc_endpoint};
 use robot_bus::zmq_helpers::{self as zmq, Context as ZmqContext, SocketType};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-fn bind_ephemeral(ctx: &ZmqContext, ty: SocketType) -> (zmq::Socket, String) {
-    let sock = ctx.socket(ty).expect("create socket");
-    sock.bind("tcp://127.0.0.1:0").expect("bind ephemeral");
-    let endpoint = match sock.get_last_endpoint().expect("last_endpoint") {
-        Ok(s) => s,
-        Err(_) => panic!("endpoint not utf8"),
-    };
-    (sock, endpoint)
-}
-
-/// Spawn an in-process XSUB/XPUB proxy on ephemeral TCP ports.
 struct ProxyHandle {
-    control: zmq::Socket,
+    shutdown: Arc<AtomicBool>,
     handle: Option<thread::JoinHandle<()>>,
     xsub_ep: String,
     xpub_ep: String,
@@ -28,37 +20,35 @@ struct ProxyHandle {
 
 impl Drop for ProxyHandle {
     fn drop(&mut self) {
-        let _ = self.control.send(b"TERMINATE".as_ref(), 0);
+        self.shutdown.store(true, Ordering::Release);
         if let Some(h) = self.handle.take() {
-            let _ = h.join();
+            h.join().expect("standalone proxy stopped");
         }
     }
 }
 
-fn spawn_proxy() -> ProxyHandle {
-    let ctx = ZmqContext::new();
-    let (mut xsub, xsub_ep) = bind_ephemeral(&ctx, SocketType::XSUB);
-    let (mut xpub, xpub_ep) = bind_ephemeral(&ctx, SocketType::XPUB);
-    let mut control = ctx.socket(SocketType::PAIR).expect("create control PAIR");
-    control
-        .bind("inproc://message-bus-proxy-ctl")
-        .expect("bind control");
-    let control_client = ctx.socket(SocketType::PAIR).expect("create control client");
-    control_client
-        .connect("inproc://message-bus-proxy-ctl")
-        .expect("connect control");
-
-    for sock in [&xsub, &xpub] {
-        sock.set_linger(0).expect("set linger");
-    }
-
+/// Exercise the broker's standalone path, including its shutdown sequence.
+fn spawn_proxy(metrics: Option<Arc<MessageMetrics>>) -> ProxyHandle {
+    let config = BusConfig {
+        xsub_bind: "tcp://127.0.0.1:0".into(),
+        xpub_bind: "tcp://127.0.0.1:0".into(),
+        fed_bind: String::new(),
+        bind_all_transports: false,
+        ..BusConfig::default()
+    };
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let stop = shutdown.clone();
+    let (tx, rx) = mpsc::sync_channel(1);
     let handle = thread::spawn(move || {
-        let _ = zmq::proxy_steerable(&mut xsub, &mut xpub, &mut control);
+        run_with_shutdown_ctx_bound(ZmqContext::new(), config, stop, metrics, Some(tx))
+            .expect("run standalone proxy");
     });
-    thread::sleep(Duration::from_millis(50));
-
+    let (xsub_ep, xpub_ep, fed_ep) = rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("proxy binds");
+    assert!(fed_ep.is_empty());
     ProxyHandle {
-        control: control_client,
+        shutdown,
         handle: Some(handle),
         xsub_ep,
         xpub_ep,
@@ -87,7 +77,7 @@ fn wait_for_subscription() {
 
 #[test]
 fn e2e_forward_multipart() {
-    let proxy = spawn_proxy();
+    let proxy = spawn_proxy(None);
     let pub_sock = make_pub(&proxy.xsub_ep);
     let sub_sock = make_sub(&proxy.xpub_ep, "wireless.imu");
     wait_for_subscription();
@@ -104,8 +94,35 @@ fn e2e_forward_multipart() {
 }
 
 #[test]
+fn standalone_capture_preserves_opaque_multipart_and_counts_it_once() {
+    let metrics = MessageMetrics::new();
+    let proxy = spawn_proxy(Some(metrics.clone()));
+    let publisher = make_pub(&proxy.xsub_ep);
+    let subscriber = make_sub(&proxy.xpub_ep, "opaque");
+    subscriber.set_rcvtimeo(2000).unwrap();
+    wait_for_subscription();
+
+    let frames = [b"opaque".as_slice(), b"one", b"two", b"three"];
+    publisher.send_multipart(frames, 0).unwrap();
+    assert_eq!(subscriber.recv_multipart(0).unwrap(), frames);
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while metrics.snapshot().total_msgs == 0 && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    drop(proxy);
+    let snapshot = metrics.snapshot();
+    assert_eq!(snapshot.total_msgs, 1);
+    assert_eq!(snapshot.topics[0].name, "opaque");
+    assert_eq!(
+        snapshot.total_bytes,
+        frames.iter().map(|f| f.len() as u64).sum::<u64>()
+    );
+}
+
+#[test]
 fn topic_filter() {
-    let proxy = spawn_proxy();
+    let proxy = spawn_proxy(None);
     let pub_sock = make_pub(&proxy.xsub_ep);
     let sub_sock = make_sub(&proxy.xpub_ep, "wireless.imu");
     wait_for_subscription();
@@ -125,7 +142,7 @@ fn topic_filter() {
 
 #[test]
 fn multiple_messages_in_order() {
-    let proxy = spawn_proxy();
+    let proxy = spawn_proxy(None);
     let pub_sock = make_pub(&proxy.xsub_ep);
     let sub_sock = make_sub(&proxy.xpub_ep, "topic.v1");
     wait_for_subscription();

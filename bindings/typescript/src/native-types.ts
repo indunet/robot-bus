@@ -284,7 +284,6 @@ export interface BrokerStartOptions {
   actionPeers?: string[];
   peers?: string[];
   domainId?: number;
-  noDiscovery?: boolean;
   advertiseHost?: string;
 }
 

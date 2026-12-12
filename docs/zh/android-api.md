@@ -92,7 +92,7 @@ Android 使用同一套原生 Topic QoS。可通过 `qosDepth` 控制等待回�
 ```kotlin
 val node = Node.discover(
     "talker", "tcp", discoverOpts(apiUrl = "http://127.0.0.1:15560"))
-// 可选：brokerId、timeoutSecs；BrokerOptions 的 noDiscovery / domainId 非 UDP
+// 可选参数包括 brokerId 和 timeoutSecs。
 ```
 
 跨 broker（federation）：

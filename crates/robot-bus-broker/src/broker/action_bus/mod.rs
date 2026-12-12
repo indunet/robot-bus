@@ -3,10 +3,10 @@ mod broker;
 mod metrics;
 mod peer;
 mod ports;
+mod protocol;
 
 pub use broker::{
     WorkerRegistry, build_client_reply, build_error_body, build_worker_cancel, build_worker_goal,
-    run_loop,
 };
 pub use metrics::{ActionMetrics, ActionMetricsSnapshot, ActionSnapshot};
 pub use peer::ActionPeer;
@@ -45,7 +45,7 @@ pub struct ActionBusConfig {
     pub bind_opts: BindAllOpts,
     /// Stable id for hop-path loop prevention. Empty → random UUID at start.
     pub broker_id: String,
-    /// Static peers for action federation (empty → plain dual-ROUTER loop).
+    /// Static peers for action federation. Other brokers can also join at runtime.
     pub peers: Vec<ActionPeer>,
 }
 
