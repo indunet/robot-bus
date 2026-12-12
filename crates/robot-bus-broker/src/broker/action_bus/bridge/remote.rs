@@ -1,5 +1,6 @@
 //! Peer DEALER links and the RemoteActions routing table.
 
+use crate::broker::rpc_link::{self, RpcBackend};
 use crate::zmq::{self, Context as ZmqContext, Socket, SocketType};
 use anyhow::{Context, Result};
 use std::collections::HashMap;
@@ -53,17 +54,10 @@ impl PeerLink {
     }
 
     /// Send frames toward the peer without blocking.
-    pub(super) fn send(&self, backend: &Socket, frames: &[&[u8]]) -> bool {
+    pub(super) fn send(&self, backend: &RpcBackend, frames: &[&[u8]]) -> bool {
         match &self.kind {
-            LinkKind::Out(dealer) => dealer
-                .send_multipart(frames.iter().copied(), zmq::DONTWAIT)
-                .is_ok(),
-            LinkKind::In(identity) => backend
-                .send_multipart(
-                    std::iter::once(identity.as_slice()).chain(frames.iter().copied()),
-                    zmq::DONTWAIT,
-                )
-                .is_ok(),
+            LinkKind::Out(dealer) => rpc_link::send_from_dealer(dealer, self.join, frames),
+            LinkKind::In(identity) => backend.send_to(identity, frames, zmq::DONTWAIT).is_ok(),
         }
     }
 }

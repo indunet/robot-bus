@@ -1,5 +1,6 @@
 //! Goal dispatch, cancel, reply delivery, and pending-queue retry.
 
+use crate::broker::rpc_link::RpcBackend;
 use crate::zmq::{self, Socket};
 use anyhow::{Context, Result};
 use std::collections::{HashMap, VecDeque};
@@ -45,7 +46,7 @@ pub(super) fn select_remote<'a>(
 
 pub(super) fn dispatch_goal(
     frontend: &Socket,
-    backend: &Socket,
+    backend: &RpcBackend,
     peers: &mut [PeerLink],
     registry: &mut WorkerRegistry,
     remote: &mut RemoteActions,
@@ -103,6 +104,7 @@ pub(super) fn dispatch_goal(
             }
             let fwd = build_worker_goal(&worker_id, client_id, action, goal_id, body);
             backend
+                .socket
                 .send_multipart(fwd, 0)
                 .context("backend send goal")?;
             return Ok(());
@@ -173,7 +175,7 @@ pub(super) fn clone_reply(r: &GoalReply) -> GoalReply {
 
 pub(super) fn handle_cancel(
     frontend: &Socket,
-    backend: &Socket,
+    backend: &RpcBackend,
     peers: &mut [PeerLink],
     goals: &GoalTable,
     pending: &mut VecDeque<PendingGoal>,
@@ -221,6 +223,7 @@ pub(super) fn handle_cancel(
         } else if !entry.worker_identity.is_empty() {
             let fwd = build_worker_cancel(&entry.worker_identity, client_id, action, goal_id, body);
             backend
+                .socket
                 .send_multipart(fwd, 0)
                 .context("backend send cancel")?;
         }
@@ -246,7 +249,7 @@ pub(super) fn handle_cancel(
 
 pub(super) fn deliver_goal_reply(
     frontend: &Socket,
-    backend: &Socket,
+    backend: &RpcBackend,
     peers: &[PeerLink],
     registry: &mut WorkerRegistry,
     goals: &mut GoalTable,
@@ -268,13 +271,10 @@ pub(super) fn deliver_goal_reply(
         }
         GoalReply::FedBackend { identity } => {
             // Reply toward the peer that sent us the goal (via backend ROUTER).
-            let _ = backend.send_multipart(
-                [
-                    identity.as_slice(),
-                    action,
-                    goal_id,
-                    kind,
-                    b"", // hop unused on return
+            let _ = backend.send_to(
+                identity,
+                &[
+                    action, goal_id, kind, b"", // hop unused on return
                     body,
                 ],
                 zmq::DONTWAIT,
@@ -302,7 +302,7 @@ pub(super) fn deliver_goal_reply(
 
 pub(super) fn send_error_result(
     frontend: &Socket,
-    backend: &Socket,
+    backend: &RpcBackend,
     peers: &[PeerLink],
     reply: &GoalReply,
     client_id: &[u8],
@@ -319,15 +319,9 @@ pub(super) fn send_error_result(
                 .context("frontend send error result")?;
         }
         GoalReply::FedBackend { identity } => {
-            let _ = backend.send_multipart(
-                [
-                    identity.as_slice(),
-                    action,
-                    goal_id,
-                    KIND_RESULT,
-                    b"",
-                    err.as_slice(),
-                ],
+            let _ = backend.send_to(
+                identity,
+                &[action, goal_id, KIND_RESULT, b"", err.as_slice()],
                 zmq::DONTWAIT,
             );
         }
@@ -346,7 +340,7 @@ pub(super) fn send_error_result(
 /// gone from the table. A zero `goal_timeout` disables the limit.
 pub(super) fn expire_goals(
     frontend: &Socket,
-    backend: &Socket,
+    backend: &RpcBackend,
     peers: &[PeerLink],
     registry: &mut WorkerRegistry,
     goals: &mut GoalTable,
@@ -372,7 +366,7 @@ pub(super) fn expire_goals(
                 &e.goal_id,
                 b"",
             );
-            let _ = backend.send_multipart(cancel, zmq::DONTWAIT);
+            let _ = backend.socket.send_multipart(cancel, zmq::DONTWAIT);
         }
         send_error_result(
             frontend,
@@ -390,7 +384,7 @@ pub(super) fn expire_goals(
 
 pub(super) fn send_died_results(
     frontend: &Socket,
-    backend: &Socket,
+    backend: &RpcBackend,
     peers: &[PeerLink],
     dropped: Vec<GoalEntry>,
     metrics: Option<&std::sync::Arc<crate::broker::action_bus::ActionMetrics>>,
@@ -415,9 +409,9 @@ pub(super) fn send_died_results(
                     .context("frontend send worker-died")?;
             }
             GoalReply::FedBackend { identity } => {
-                let _ = backend.send_multipart(
-                    [
-                        identity.as_slice(),
+                let _ = backend.send_to(
+                    identity,
+                    &[
                         e.action.as_slice(),
                         e.goal_id.as_slice(),
                         KIND_RESULT,
@@ -446,7 +440,7 @@ pub(super) fn send_died_results(
 
 pub(super) fn retry_pending(
     frontend: &Socket,
-    backend: &Socket,
+    backend: &RpcBackend,
     peers: &mut [PeerLink],
     pending: &mut VecDeque<PendingGoal>,
     registry: &mut WorkerRegistry,
@@ -488,6 +482,7 @@ pub(super) fn retry_pending(
                     &req.body,
                 );
                 backend
+                    .socket
                     .send_multipart(fwd, 0)
                     .context("backend send pending goal")?;
                 dispatched = true;

@@ -77,6 +77,90 @@ fn joining_broker_calls_and_is_called_in_both_directions() {
     broker_b.stop().expect("stop b");
 }
 
+/// Keep both brokers and the worker alive, but interrupt their TCP connection.
+/// While the relay is paused a new connection cannot finish the ZMTP handshake.
+#[test]
+fn offline_call_is_not_replayed_after_reconnect() {
+    use robot_bus::errors::BusError;
+    use std::net::{Shutdown, TcpListener, TcpStream};
+
+    let _guard = lock_brokers();
+    let ports = alloc_service_broker_ports(2);
+    let (a, b) = (&ports[0], &ports[1]);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let relay = || {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let incoming = loop {
+            match listener.accept() {
+                Ok((s, _)) => break s,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(
+                        Instant::now() < deadline,
+                        "federation DEALER did not connect"
+                    );
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(e) => panic!("relay accept: {e}"),
+            }
+        };
+        incoming.set_nonblocking(false).unwrap();
+        let outgoing = TcpStream::connect(("127.0.0.1", b.svc_be)).unwrap();
+        let copy = |from: &TcpStream, to: &TcpStream| {
+            let mut reader = from.try_clone().unwrap();
+            let mut writer = to.try_clone().unwrap();
+            thread::spawn(move || {
+                let _ = std::io::copy(&mut reader, &mut writer);
+            })
+        };
+        let forward = copy(&incoming, &outgoing);
+        let reverse = copy(&outgoing, &incoming);
+        move || {
+            let _ = incoming.shutdown(Shutdown::Both);
+            let _ = outgoing.shutdown(Shutdown::Both);
+            forward.join().unwrap();
+            reverse.join().unwrap();
+        }
+    };
+
+    let mut peer = join_peer("broker-b", b);
+    peer.backend = format!("tcp://{}", listener.local_addr().unwrap());
+    let mut cfg = config("broker-a", vec![peer], a);
+    // Keep the route alive and rule out the broker's own pending queue.
+    cfg.service.heartbeat_timeout_ms = 15_000;
+    cfg.service.max_pending = 0;
+    let broker_b = RobotBusBroker::start(config("broker-b", vec![], b)).unwrap();
+    let broker_a = RobotBusBroker::start(cfg).unwrap();
+    let disconnect = relay();
+    let hits = Arc::new(AtomicUsize::new(0));
+    let counter = hits.clone();
+    let worker = WorkerThread::spawn_service(
+        "svc.b",
+        Arc::new(move |body| {
+            if body == b"expired" {
+                counter.fetch_add(1, Ordering::SeqCst);
+            }
+            body.to_vec()
+        }),
+        connect_addr(&broker_b.service.backend_bind),
+    )
+    .unwrap();
+    assert_eq!(call_until(&client(&broker_a), "svc.b", b"warm"), b"warm");
+    disconnect();
+    thread::sleep(Duration::from_millis(250));
+    let result =
+        client(&broker_a).call("svc.b", b"expired", None, Some(Duration::from_millis(200)));
+    assert!(matches!(result, Err(BusError::Timeout(_))), "{result:?}");
+
+    let close = relay();
+    assert_eq!(call_until(&client(&broker_a), "svc.b", b"fresh"), b"fresh");
+    close();
+    worker.stop();
+    broker_a.stop().unwrap();
+    broker_b.stop().unwrap();
+    assert_eq!(hits.load(Ordering::SeqCst), 0, "offline call was replayed");
+}
+
 #[test]
 fn configuring_both_sides_serves_each_call_once() {
     let _guard = lock_brokers();

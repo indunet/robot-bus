@@ -1,5 +1,6 @@
 //! Request dispatch, reply delivery, and pending / corr-id bookkeeping.
 
+use crate::broker::rpc_link::RpcBackend;
 use crate::zmq::Socket;
 use anyhow::{Context, Result};
 use std::collections::{HashMap, VecDeque};
@@ -7,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use super::super::broker::{
     ERR_CALL_TIMEOUT, ERR_NO_WORKER, ERR_WORKER_DIED, InFlightEntry, InFlightTable, WorkerRegistry,
-    build_client_reply, build_error_body, build_worker_forward, reclaim_worker_requests,
+    build_client_reply, build_error_body, reclaim_worker_requests,
 };
 use super::protocol::CMD_FED_CALL;
 use super::remote::{
@@ -28,7 +29,7 @@ fn clone_reply_target(t: &ReplyTarget) -> ReplyTarget {
 
 fn send_error_to_target(
     frontend: &Socket,
-    backend: &Socket,
+    backend: &RpcBackend,
     peers: &[PeerLink],
     target: &ReplyTarget,
     original_client_id: &[u8],
@@ -53,7 +54,7 @@ fn send_error_to_target(
 /// Hand a request to the chosen worker: a local / peer-DEALER worker through the backend
 /// ROUTER, or a service behind our own joining link through that link's DEALER.
 fn forward_to_worker(
-    backend: &Socket,
+    backend: &RpcBackend,
     peers: &[PeerLink],
     worker_id: &[u8],
     client_id: &[u8],
@@ -68,15 +69,14 @@ fn forward_to_worker(
         }
         return Ok(());
     }
-    let fwd = build_worker_forward(worker_id, client_id, svc, req_id, body);
     backend
-        .send_multipart(fwd, 0)
+        .send_to(worker_id, &[client_id, svc, req_id, body], 0)
         .context("backend send forward")
 }
 
 pub(super) fn dispatch_request(
     frontend: &Socket,
-    backend: &Socket,
+    backend: &RpcBackend,
     peers: &[PeerLink],
     registry: &mut WorkerRegistry,
     pending: &mut VecDeque<PendingRequest>,
@@ -175,7 +175,7 @@ pub(super) fn dispatch_request(
 
 pub(super) fn deliver_reply(
     frontend: &Socket,
-    backend: &Socket,
+    backend: &RpcBackend,
     peers: &[PeerLink],
     worker_id: &[u8],
     corr: &mut HashMap<Vec<u8>, CorrEntry>,
@@ -226,7 +226,7 @@ pub(super) fn deliver_reply(
 
 pub(super) fn retry_pending(
     frontend: &Socket,
-    backend: &Socket,
+    backend: &RpcBackend,
     peers: &[PeerLink],
     pending: &mut VecDeque<PendingRequest>,
     registry: &mut WorkerRegistry,
@@ -338,7 +338,7 @@ pub(super) fn retry_pending(
 /// because the entry is gone. A zero `call_timeout` disables the limit.
 pub(super) fn expire_calls(
     frontend: &Socket,
-    backend: &Socket,
+    backend: &RpcBackend,
     peers: &[PeerLink],
     registry: &mut WorkerRegistry,
     corr: &mut HashMap<Vec<u8>, CorrEntry>,
@@ -416,7 +416,7 @@ pub(super) fn forget_link_refs(
 /// Reclaim corr + local in-flight entries for a dead worker identity.
 pub(super) fn reclaim_worker_inflight(
     frontend: &Socket,
-    backend: &Socket,
+    backend: &RpcBackend,
     peers: &[PeerLink],
     corr: &mut HashMap<Vec<u8>, CorrEntry>,
     in_flight: &mut InFlightTable,

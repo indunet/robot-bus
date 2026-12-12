@@ -1,6 +1,6 @@
 //! Peer advertisement sync and federation heartbeats.
 
-use crate::zmq::Socket;
+use crate::broker::rpc_link::RpcBackend;
 use anyhow::Result;
 use std::collections::HashMap;
 
@@ -10,7 +10,7 @@ use super::remote::{LinkKind, PeerLink};
 
 pub(super) fn sync_all_advertisements(
     peers: &mut [PeerLink],
-    backend: &Socket,
+    backend: &RpcBackend,
     registry: &WorkerRegistry,
     broker_id: &str,
 ) -> Result<()> {
@@ -25,7 +25,7 @@ pub(super) fn sync_all_advertisements(
 
 fn sync_peer_advertisement(
     link: &mut PeerLink,
-    backend: &Socket,
+    backend: &RpcBackend,
     snapshot: &[(String, String, String, String)],
     broker_id: &str,
 ) -> Result<()> {
@@ -95,7 +95,7 @@ fn sync_peer_advertisement(
 /// Legacy links send one `HEARTBEAT` per service. Joining links re-send the whole
 /// `READY_FED` set instead: it doubles as heartbeat and heals state the peer lost
 /// (restart, dropped frames) without any further handshake.
-pub(super) fn send_peer_heartbeats(peers: &[PeerLink], backend: &Socket) -> Result<()> {
+pub(super) fn send_peer_heartbeats(peers: &[PeerLink], backend: &RpcBackend) -> Result<()> {
     for link in peers {
         if !link.enabled() {
             continue;

@@ -17,6 +17,7 @@ mod dispatch;
 mod protocol;
 mod remote;
 
+use crate::broker::rpc_link::{self, RpcBackend};
 use crate::zmq::{self, Context as ZmqContext, Socket};
 use anyhow::{Context, Result};
 use std::collections::{HashMap, VecDeque};
@@ -102,9 +103,10 @@ pub fn run_federated(
         peers.len()
     );
 
+    let mut backend = RpcBackend::new(backend);
     let mut st = State {
         broker_id,
-        epoch: Uuid::new_v4().simple().to_string(),
+        epoch: rpc_link::epoch(),
         instance,
         registry: WorkerRegistry::new(),
         pending: VecDeque::new(),
@@ -127,7 +129,7 @@ pub fn run_federated(
         }
 
         let now = Instant::now();
-        st.send_joins(&backend, now, join_interval);
+        st.send_joins(now, join_interval);
 
         let sweep_in = next_sweep.saturating_duration_since(now);
         let timeout_ms = (sweep_in.as_millis() as i64).min(POLL_CAP_MS).max(0);
@@ -141,7 +143,7 @@ pub fn run_federated(
             .collect();
         let mut items = Vec::with_capacity(2 + out_links.len());
         items.push(frontend.as_poll_item(zmq::POLLIN));
-        items.push(backend.as_poll_item(zmq::POLLIN));
+        items.push(backend.socket.as_poll_item(zmq::POLLIN));
         for &i in &out_links {
             if let Some(dealer) = st.peers[i].dealer() {
                 items.push(dealer.as_poll_item(zmq::POLLIN));
@@ -158,7 +160,7 @@ pub fn run_federated(
             st.handle_frontend(&frontend, &backend, metrics)?;
         }
         if backend_ready {
-            st.handle_backend(&backend, &frontend, metrics)?;
+            st.handle_backend(&mut backend, &frontend, metrics)?;
         }
         for (slot, ready) in peer_ready.into_iter().enumerate() {
             if ready {
@@ -168,6 +170,7 @@ pub fn run_federated(
 
         if Instant::now() >= next_sweep {
             let now = Instant::now();
+            backend.expire(now, st.timeout);
             st.sweep(&frontend, &backend, now, pending_timeout, metrics)?;
             next_sweep = now + Duration::from_millis(config.heartbeat_interval_ms);
         }
@@ -185,24 +188,32 @@ impl State {
         self.workers.set(WorkerKind::Service, name, count);
     }
 
-    /// Announce ourselves on every joining link.
-    fn send_joins(&mut self, backend: &Socket, now: Instant, interval: Duration) {
+    /// Refresh the join or, on static links, the single-frame capability.
+    fn send_joins(&mut self, now: Instant, interval: Duration) {
         for link in &mut self.peers {
-            if link.join && link.dealer().is_some() && now >= link.next_join {
-                link.next_join = now + interval;
-                link.send(backend, &[CMD_JOIN, self.epoch.as_bytes()]);
+            let LinkKind::Out(dealer) = &link.kind else {
+                continue;
+            };
+            if now < link.next_join {
+                continue;
+            }
+            link.next_join = now + interval;
+            if link.join {
+                let _ = dealer.send_multipart([CMD_JOIN, self.epoch.as_bytes()], zmq::DONTWAIT);
+            } else {
+                rpc_link::announce(dealer);
             }
         }
     }
 
-    fn sync(&mut self, backend: &Socket) -> Result<()> {
+    fn sync(&mut self, backend: &RpcBackend) -> Result<()> {
         sync_all_advertisements(&mut self.peers, backend, &self.registry, &self.broker_id)
     }
 
     fn handle_frontend(
         &mut self,
         frontend: &Socket,
-        backend: &Socket,
+        backend: &RpcBackend,
         metrics: Option<&Arc<ServiceMetrics>>,
     ) -> Result<()> {
         let frames = match frontend.recv_multipart(zmq::DONTWAIT) {
@@ -269,7 +280,7 @@ impl State {
         &mut self,
         peer_idx: usize,
         frontend: &Socket,
-        backend: &Socket,
+        backend: &RpcBackend,
         client_id: &[u8],
         svc: &[u8],
         req_id: &[u8],
@@ -329,18 +340,14 @@ impl State {
         &mut self,
         peer_idx: usize,
         frontend: &Socket,
-        backend: &Socket,
+        backend: &RpcBackend,
         metrics: Option<&Arc<ServiceMetrics>>,
     ) -> Result<()> {
-        let frames = {
-            let Some(dealer) = self.peers[peer_idx].dealer() else {
-                return Ok(());
-            };
-            match dealer.recv_multipart(zmq::DONTWAIT) {
-                Ok(f) => f,
-                Err(zmq::Error::EAGAIN) => return Ok(()),
-                Err(e) => return Err(e).context("peer dealer recv_multipart"),
-            }
+        let Some(dealer) = self.peers[peer_idx].dealer() else {
+            return Ok(());
+        };
+        let Some(frames) = rpc_link::recv(dealer)? else {
+            return Ok(());
         };
         let now = Instant::now();
         let Some(first) = frames.first() else {
@@ -423,7 +430,7 @@ impl State {
         frames: &[Vec<u8>],
         now: Instant,
         frontend: &Socket,
-        backend: &Socket,
+        backend: &RpcBackend,
         metrics: Option<&Arc<ServiceMetrics>>,
     ) -> Result<()> {
         if frames.len() < 3 || !self.peers[peer_idx].join {
@@ -470,7 +477,7 @@ impl State {
         &mut self,
         peer_idx: usize,
         frontend: &Socket,
-        backend: &Socket,
+        backend: &RpcBackend,
         metrics: Option<&Arc<ServiceMetrics>>,
     ) -> Result<()> {
         let Some(link_id) = self.peers[peer_idx].link_identity() else {
@@ -499,7 +506,7 @@ impl State {
         origin: String,
         hop: String,
         now: Instant,
-        backend: &Socket,
+        backend: &RpcBackend,
     ) -> Result<()> {
         let Some(via) = remote::parse_link_broker_id(link_id) else {
             return Ok(());
@@ -522,17 +529,17 @@ impl State {
 
     fn handle_backend(
         &mut self,
-        backend: &Socket,
+        backend: &mut RpcBackend,
         frontend: &Socket,
         metrics: Option<&Arc<ServiceMetrics>>,
     ) -> Result<()> {
-        let frames = match backend.recv_multipart(zmq::DONTWAIT) {
+        let frames = match backend.socket.recv_multipart(zmq::DONTWAIT) {
             Ok(f) => f,
             Err(zmq::Error::EAGAIN) => return Ok(()),
             Err(e) => return Err(e).context("backend recv_multipart"),
         };
         if crate::broker::federation::answer_probe(
-            backend,
+            &backend.socket,
             &frames,
             self.instance,
             super::ports::BACKEND_CHANNEL,
@@ -541,6 +548,7 @@ impl State {
         }
         let worker_id = frames.first().map(|v| v.as_slice()).unwrap_or(&[]);
         let now = Instant::now();
+        backend.observe(&frames, now);
 
         match frames.len() {
             3 if frames[1] == CMD_JOIN => {
@@ -723,7 +731,7 @@ impl State {
     /// `JOIN epoch` from a broker that joins us.
     fn handle_join(
         &mut self,
-        backend: &Socket,
+        backend: &RpcBackend,
         identity: &[u8],
         epoch: &[u8],
         now: Instant,
@@ -735,9 +743,9 @@ impl State {
 
         // Both brokers configured each other: the link belongs to the smaller id.
         if self.broker_id.as_str() < via.as_str() && find_join_link(&self.peers, &via).is_some() {
-            let _ = backend.send_multipart(
-                [
-                    identity,
+            let _ = backend.send_to(
+                identity,
+                &[
                     CMD_JOIN_ACK,
                     self.broker_id.as_bytes(),
                     self.epoch.as_bytes(),
@@ -763,9 +771,9 @@ impl State {
                 (self.add_in_link(identity, via, Some(epoch), now), true)
             }
         };
-        let _ = backend.send_multipart(
-            [
-                identity,
+        let _ = backend.send_to(
+            identity,
+            &[
                 CMD_JOIN_ACK,
                 self.broker_id.as_bytes(),
                 self.epoch.as_bytes(),
@@ -784,7 +792,7 @@ impl State {
     fn sweep(
         &mut self,
         frontend: &Socket,
-        backend: &Socket,
+        backend: &RpcBackend,
         now: Instant,
         pending_timeout: Duration,
         metrics: Option<&Arc<ServiceMetrics>>,

@@ -7,6 +7,7 @@ pub mod handle;
 pub mod message_bus;
 mod metric_names;
 pub mod parse_config;
+mod rpc_link;
 pub mod service_bus;
 
 pub use crate::discovery::DiscoveryConfig;
