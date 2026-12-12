@@ -135,7 +135,7 @@ fn handle_client_message(
     pending: &mut VecDeque<PendingGoal>,
     metrics: Option<&Arc<ActionMetrics>>,
 ) -> Result<()> {
-    let frames = match frontend.recv_multipart(0) {
+    let frames = match frontend.recv_multipart(zmq::DONTWAIT) {
         Ok(f) => f,
         Err(zmq::Error::EAGAIN) => return Ok(()),
         Err(e) => return Err(e).context("frontend recv_multipart"),
@@ -278,7 +278,7 @@ fn handle_worker_message(
     goals: &mut GoalTable,
     metrics: Option<&Arc<ActionMetrics>>,
 ) -> Result<()> {
-    let frames = match backend.recv_multipart(0) {
+    let frames = match backend.recv_multipart(zmq::DONTWAIT) {
         Ok(f) => f,
         Err(zmq::Error::EAGAIN) => return Ok(()),
         Err(e) => return Err(e).context("backend recv_multipart"),

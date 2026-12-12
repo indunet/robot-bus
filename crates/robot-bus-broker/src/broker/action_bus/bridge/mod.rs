@@ -213,7 +213,7 @@ impl State {
         backend: &Socket,
         metrics: Option<&Arc<ActionMetrics>>,
     ) -> Result<()> {
-        let frames = match frontend.recv_multipart(0) {
+        let frames = match frontend.recv_multipart(zmq::DONTWAIT) {
             Ok(f) => f,
             Err(zmq::Error::EAGAIN) => return Ok(()),
             Err(e) => return Err(e).context("frontend recv_multipart"),
@@ -363,7 +363,7 @@ impl State {
             let Some(dealer) = self.peers[peer_idx].dealer() else {
                 return Ok(());
             };
-            match dealer.recv_multipart(0) {
+            match dealer.recv_multipart(zmq::DONTWAIT) {
                 Ok(f) => f,
                 Err(zmq::Error::EAGAIN) => return Ok(()),
                 Err(e) => return Err(e).context("peer dealer recv_multipart"),
@@ -525,7 +525,7 @@ impl State {
         frontend: &Socket,
         metrics: Option<&Arc<ActionMetrics>>,
     ) -> Result<()> {
-        let frames = match backend.recv_multipart(0) {
+        let frames = match backend.recv_multipart(zmq::DONTWAIT) {
             Ok(f) => f,
             Err(zmq::Error::EAGAIN) => return Ok(()),
             Err(e) => return Err(e).context("backend recv_multipart"),

@@ -20,6 +20,11 @@ pub struct Error(c_int);
 
 impl Error {
     pub const EAGAIN: Self = Self(libc::EAGAIN);
+    /// A multipart message was cut off because the peer disconnected.
+    ///
+    /// Bundled libzmq reports this instead of aborting the process. See
+    /// `patch_libzmq_torn_multipart` in the crate build script.
+    pub const ECONNRESET: Self = Self(libc::ECONNRESET);
     pub const EFAULT: Self = Self(libc::EFAULT);
     pub const EINTR: Self = Self(libc::EINTR);
     const EINVAL: Self = Self(libc::EINVAL);
@@ -220,11 +225,25 @@ impl Socket {
     }
 
     pub fn recv_multipart(&self, flags: c_int) -> Result<Vec<Vec<u8>>> {
+        // A peer that dies between frames makes libzmq return one ECONNRESET
+        // for that message. Skip it and read the next complete one. The bound
+        // stops a peer that tears every message from spinning the caller.
+        for _ in 0..32 {
+            match self.recv_one_multipart(flags) {
+                Err(Error::ECONNRESET) => continue,
+                other => return other,
+            }
+        }
+        Err(Error::ECONNRESET)
+    }
+
+    fn recv_one_multipart(&self, flags: c_int) -> Result<Vec<Vec<u8>>> {
         let mut parts = Vec::new();
         loop {
             let message = self.recv(flags)?;
+            let more = message.has_more();
             parts.push(message.as_bytes().to_vec());
-            if !message.has_more() {
+            if !more {
                 return Ok(parts);
             }
         }
@@ -232,16 +251,38 @@ impl Socket {
 
     /// Receive the topic and payload without copying, draining any extra parts.
     pub fn recv_topic(&self, flags: c_int) -> Result<Option<(Message, Message)>> {
-        let topic = self.recv(flags)?;
-        if !topic.has_more() {
-            return Ok(None);
+        for _ in 0..32 {
+            let topic = match self.recv(flags) {
+                Err(Error::ECONNRESET) => continue,
+                Err(err) => return Err(err),
+                Ok(message) => message,
+            };
+            if !topic.has_more() {
+                return Ok(None);
+            }
+            let payload = match self.recv(flags) {
+                Err(Error::ECONNRESET) => continue,
+                Err(err) => return Err(err),
+                Ok(message) => message,
+            };
+            let mut more = payload.has_more();
+            let mut torn = false;
+            while more {
+                match self.recv(flags) {
+                    Err(Error::ECONNRESET) => {
+                        torn = true;
+                        break;
+                    }
+                    Err(err) => return Err(err),
+                    Ok(message) => more = message.has_more(),
+                }
+            }
+            if torn {
+                continue;
+            }
+            return Ok(Some((topic, payload)));
         }
-        let payload = self.recv(flags)?;
-        let mut more = payload.has_more();
-        while more {
-            more = self.recv(flags)?.has_more();
-        }
-        Ok(Some((topic, payload)))
+        Err(Error::ECONNRESET)
     }
 
     fn recv(&self, flags: c_int) -> Result<Message> {

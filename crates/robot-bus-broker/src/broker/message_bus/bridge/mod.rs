@@ -14,6 +14,7 @@
 //! `/robot_bus` console / status topics stay local: never sent to peers, never accepted
 //! from peers, never part of the demand sent to peers.
 
+mod dedup;
 mod link;
 
 use crate::zmq::{self, Context as ZmqContext, Socket, SocketType};
@@ -23,6 +24,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
+use self::dedup::{Dedup, epoch_tag, hop_id, parse_stamp};
 use self::link::{
     CMD_DATA, CMD_HELLO, CMD_RESYNC, CMD_SET, CMD_SUB, CMD_UNSUB, CMD_WELCOME, DEFER,
     FULL_SYNC_INTERVAL, HELLO_INTERVAL, LINK_TIMEOUT, Link, Side, topic_wanted,
@@ -57,6 +59,12 @@ enum Source {
 struct Forwarder {
     id: String,
     epoch: String,
+    /// `epoch` shortened for origin stamps (see [`dedup`]).
+    epoch_tag: String,
+    /// Counter for the stamps this broker puts on messages it originates.
+    next_seq: u64,
+    /// Drops the second copy of a message that arrived over two paths.
+    dedup: Dedup,
     xsub: Socket,
     xpub: Socket,
     /// Federation ROUTER (joining brokers connect here). `None`: joins disabled.
@@ -105,9 +113,13 @@ pub(super) fn run_federated(
     xpub.set_xpub_verbose(true)
         .context("enable XPUB verbose subscriptions")?;
 
+    let epoch = uuid::Uuid::new_v4().simple().to_string();
     let mut fwd = Forwarder {
         id,
-        epoch: uuid::Uuid::new_v4().simple().to_string(),
+        epoch_tag: epoch_tag(&epoch),
+        epoch,
+        next_seq: 0,
+        dedup: Dedup::default(),
         xsub,
         xpub,
         router: join.socket,
@@ -257,15 +269,34 @@ impl Forwarder {
     fn route(&mut self, topic: &[u8], payload: &[u8], hops: &str, src: Source) -> Result<()> {
         let topic_str = std::str::from_utf8(topic).unwrap_or("");
         let federate = should_federate(topic_str);
-        if src != Source::Local && (!federate || hop_contains(hops, &self.id)) {
-            return Ok(());
+        if src != Source::Local {
+            if !federate || hop_contains(hops, &self.id) {
+                return Ok(());
+            }
+            // The same message can arrive over two paths (brokers linked in a cycle).
+            // Only the first copy is delivered and relayed; the broker on the other path
+            // has already seen it, so every broker that wants it still gets one copy.
+            if let Some(stamp) = parse_stamp(hops)
+                && self.dedup.is_duplicate(&stamp, Instant::now())
+            {
+                log::trace!(
+                    "federation: dropped duplicate of {}#{} on {topic_str}",
+                    stamp.origin,
+                    stamp.seq
+                );
+                return Ok(());
+            }
         }
         deliver_local(&self.xpub, topic, payload, topic_str, self.metrics.as_ref())?;
         if !federate || (self.legacy.is_empty() && self.links.is_empty()) {
             return Ok(());
         }
 
-        let out_hops = extend_hops(hops, &self.id);
+        let out_hops = if src == Source::Local {
+            self.originate()
+        } else {
+            extend_hops(hops, &self.id)
+        };
         if !self.legacy.is_empty() && topic_wanted(&self.client_demand, topic_str) {
             push_to_legacy(&self.legacy, topic, out_hops.as_bytes(), payload);
         }
@@ -281,6 +312,13 @@ impl Forwarder {
             }
         }
         Ok(())
+    }
+
+    /// Hop path for a message this broker publishes to its peers: its own id, stamped with
+    /// a per-start epoch and a sequence number so receivers can drop duplicates.
+    fn originate(&mut self) -> String {
+        self.next_seq += 1;
+        format!("{}#{}#{}", self.id, self.epoch_tag, self.next_seq)
     }
 
     // ── demand ───────────────────────────────────────────────────────────
@@ -776,8 +814,9 @@ fn should_federate(topic: &str) -> bool {
     !console_topics::is_reserved_name(logical)
 }
 
+/// Whether `broker_id` is on the path. The first element may carry an origin stamp.
 fn hop_contains(hops: &str, broker_id: &str) -> bool {
-    !broker_id.is_empty() && hops.split(HOP_SEP).any(|h| h == broker_id)
+    !broker_id.is_empty() && hops.split(HOP_SEP).any(|h| hop_id(h) == broker_id)
 }
 
 fn extend_hops(hops: &str, broker_id: &str) -> String {
@@ -802,14 +841,25 @@ mod hop_tests {
     }
 
     #[test]
-    fn topic_prefix_match() {
+    fn stamped_origin_still_counts_as_a_hop() {
+        // The origin's id is what loop prevention looks for, stamp or not.
+        assert!(hop_contains("a#0a1b2c3d#7,b", "a"));
+        assert!(hop_contains("a#0a1b2c3d#7,b", "b"));
+        assert!(!hop_contains("a#0a1b2c3d#7,b", "a#0a1b2c3d#7"));
+        assert!(!hop_contains("a#0a1b2c3d#7", "c"));
+        assert_eq!(extend_hops("a#0a1b2c3d#7", "b"), "a#0a1b2c3d#7,b");
+    }
+
+    #[test]
+    fn federation_demand_uses_the_node_filter_rule() {
         let mut s = HashSet::new();
         assert!(!topic_wanted(&s, "robot/pose"));
         s.insert("robot/".to_string());
         assert!(topic_wanted(&s, "robot/pose"));
         assert!(!topic_wanted(&s, "other"));
+        // An empty filter selects nothing, as for native nodes and WebSocket clients.
         s.insert(String::new());
-        assert!(topic_wanted(&s, "other"));
+        assert!(!topic_wanted(&s, "other"));
     }
 
     #[test]

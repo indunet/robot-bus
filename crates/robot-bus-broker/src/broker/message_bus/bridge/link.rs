@@ -126,13 +126,72 @@ impl Link {
     }
 }
 
-/// Prefix match with ZMQ SUB semantics (`""` matches everything).
+/// Whether any subscription filter in `demand` selects `topic`.
+///
+/// Uses the same rule as native nodes and the WebSocket fan-out
+/// ([`robot_bus_core::message_bus::topic_filter_matches`]): a filter is an exact topic
+/// name, or a namespace when it ends in `/`. It is not a raw prefix, so a peer that
+/// subscribes to `/imu` does not receive `/imu_raw`. ZeroMQ SUB sockets do match raw
+/// prefixes, so brokers keep subscribing upstream by prefix, but nothing crosses a
+/// federation link unless the filter really selects it.
 pub(super) fn topic_wanted(demand: &HashSet<String>, topic: &str) -> bool {
     if demand.is_empty() {
         return false;
     }
-    if demand.contains("") || demand.contains(topic) {
-        return true;
+    demand.contains(topic)
+        || demand
+            .iter()
+            .any(|filter| robot_bus_core::message_bus::topic_filter_matches(filter, topic))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::topic_wanted;
+    use std::collections::HashSet;
+
+    fn demand(filters: &[&str]) -> HashSet<String> {
+        filters.iter().map(|f| f.to_string()).collect()
     }
-    demand.iter().any(|prefix| topic.starts_with(prefix))
+
+    #[test]
+    fn exact_filter_does_not_match_longer_names() {
+        let d = demand(&["/imu"]);
+        assert!(topic_wanted(&d, "/imu"));
+        assert!(!topic_wanted(&d, "/imu_raw"));
+        assert!(!topic_wanted(&d, "/imu/data"));
+    }
+
+    #[test]
+    fn trailing_slash_filter_is_a_namespace() {
+        let d = demand(&["/robot/"]);
+        assert!(topic_wanted(&d, "/robot/pose"));
+        assert!(!topic_wanted(&d, "/robot"));
+        assert!(!topic_wanted(&d, "/robot_2/pose"));
+        assert!(topic_wanted(&demand(&["/"]), "/anything"));
+    }
+
+    #[test]
+    fn empty_demand_and_empty_filter_select_nothing() {
+        assert!(!topic_wanted(&demand(&[]), "/imu"));
+        assert!(!topic_wanted(&demand(&[""]), "/imu"));
+    }
+
+    #[test]
+    fn any_filter_may_select() {
+        let d = demand(&["/a", "/b/"]);
+        assert!(topic_wanted(&d, "/a"));
+        assert!(topic_wanted(&d, "/b/c"));
+        assert!(!topic_wanted(&d, "/c"));
+    }
+
+    #[test]
+    fn transient_local_private_topics_match_their_own_filters() {
+        // Retained-state filters are full topic names, so they match exactly.
+        let live = "\0rbus-state-v1/live//imu\0";
+        let replay = "\0rbus-state-v1/replay//imu\0abcd";
+        let d = demand(&[live, replay]);
+        assert!(topic_wanted(&d, live));
+        assert!(topic_wanted(&d, replay));
+        assert!(!topic_wanted(&d, "\0rbus-state-v1/replay//imu\0other"));
+    }
 }

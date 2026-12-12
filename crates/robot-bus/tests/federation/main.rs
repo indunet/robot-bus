@@ -11,3 +11,4 @@ mod join_services;
 mod join_topics;
 mod message_bus_federation;
 mod service_bus_federation;
+mod triangle;
