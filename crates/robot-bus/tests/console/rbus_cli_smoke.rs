@@ -108,8 +108,7 @@ fn rbus_lists_and_status() {
         WorkerThread::spawn_service("svc.rbus", svc_handler, &broker.service.backend_bind)
             .expect("service worker");
 
-    let act_handler: Arc<dyn Fn(&[u8]) -> Vec<(String, Vec<u8>)> + Send + Sync> =
-        Arc::new(|body| vec![("RESULT".into(), [b"done:", body].concat())]);
+    let act_handler: robot_bus::ActionGoalHandler = Arc::new(|body, _| [b"done:", body].concat());
     let act_worker =
         WorkerThread::spawn_action("act.rbus", act_handler, &broker.action.backend_bind)
             .expect("action worker");

@@ -73,7 +73,7 @@ pub trait Action: Send + Sync + 'static {
     type Result: WireMessage + Default;
 }
 
-/// Typed action execution outcome (maps to FEEDBACK* then RESULT on the wire).
+/// Feedback and result collected by the typed client’s `send_goal_and_wait` helper.
 pub struct ActionOutcome<A: Action> {
     pub feedbacks: Vec<A::Feedback>,
     pub result: A::Result,

@@ -1,9 +1,12 @@
 //! Registration types for sockets managed by [`super::Executor`].
 
 use std::collections::HashMap;
+use std::marker::PhantomData;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+use crate::typed::{Action, WireMessage};
 
 use crate::zmq::{Context, DONTWAIT, Socket, SocketType};
 use uuid::Uuid;
@@ -14,10 +17,9 @@ use crate::zmq_helpers::{HighWaterMark, apply_action_options_with, apply_rpc_opt
 
 pub type MessageCallback = Arc<dyn Fn(&[u8]) + Send + Sync>;
 pub type ServiceHandler = Arc<dyn Fn(&[u8]) -> Vec<u8> + Send + Sync>;
-pub type ActionGoalHandler = Arc<dyn Fn(&[u8]) -> Vec<(String, Vec<u8>)> + Send + Sync>;
 /// Live action handler: may call [`ActionGoalContext::publish_feedback`] before returning
 /// the RESULT body. Poll [`ActionGoalContext::cancel_requested`] to honor CANCEL.
-pub type ActionGoalLiveHandler = Arc<dyn Fn(&[u8], &ActionGoalContext) -> Vec<u8> + Send + Sync>;
+pub type ActionGoalHandler = Arc<dyn Fn(&[u8], &ActionGoalContext) -> Vec<u8> + Send + Sync>;
 
 /// Per-goal context for a live action server handler.
 #[derive(Clone)]
@@ -53,19 +55,32 @@ impl ActionGoalContext {
     }
 }
 
-/// Wrap a batch handler so FEEDBACK/RESULT are emitted after it returns.
-pub fn wrap_batch_action_handler(handler: ActionGoalHandler) -> ActionGoalLiveHandler {
-    Arc::new(move |body, ctx| {
-        let mut result = Vec::new();
-        for (phase, chunk) in handler(body) {
-            if phase.eq_ignore_ascii_case("FEEDBACK") {
-                ctx.publish_feedback(&chunk);
-            } else if phase.eq_ignore_ascii_case("RESULT") {
-                result = chunk;
-            }
+/// Typed view of [`ActionGoalContext`] for one action's feedback message.
+pub struct TypedActionGoalContext<'a, A: Action> {
+    inner: &'a ActionGoalContext,
+    _marker: PhantomData<A>,
+}
+
+impl<'a, A: Action> TypedActionGoalContext<'a, A> {
+    pub fn new(inner: &'a ActionGoalContext) -> Self {
+        Self {
+            inner,
+            _marker: PhantomData,
         }
-        result
-    })
+    }
+
+    pub fn goal_id(&self) -> &str {
+        self.inner.goal_id()
+    }
+
+    pub fn cancel_requested(&self) -> bool {
+        self.inner.cancel_requested()
+    }
+
+    /// Publish one feedback message immediately, before the handler returns.
+    pub fn publish_feedback(&self, feedback: &A::Feedback) {
+        self.inner.publish_feedback(&feedback.to_wire());
+    }
 }
 
 pub enum RegistrationKind {
@@ -143,7 +158,7 @@ pub struct ActionRegistration {
     pub id: u64,
     pub socket: Socket,
     pub action_name: String,
-    pub handler: ActionGoalLiveHandler,
+    pub handler: ActionGoalHandler,
     pub inflight: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
     pub callback_group: CallbackGroup,
     pub identity: Vec<u8>,
@@ -157,30 +172,6 @@ impl ActionRegistration {
         context: &Context,
         action_name: &str,
         handler: ActionGoalHandler,
-        callback_group: CallbackGroup,
-        endpoint: &str,
-        identity: Option<&str>,
-        heartbeat_interval_ms: u64,
-        hwm: HighWaterMark,
-    ) -> crate::errors::Result<Self> {
-        Self::create_live(
-            id,
-            context,
-            action_name,
-            wrap_batch_action_handler(handler),
-            callback_group,
-            endpoint,
-            identity,
-            heartbeat_interval_ms,
-            hwm,
-        )
-    }
-
-    pub fn create_live(
-        id: u64,
-        context: &Context,
-        action_name: &str,
-        handler: ActionGoalLiveHandler,
         callback_group: CallbackGroup,
         endpoint: &str,
         identity: Option<&str>,

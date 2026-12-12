@@ -198,12 +198,8 @@ fn echo_server(
     let executor = MultiThreadedExecutor::new(2);
     executor.add_node(&mut node).unwrap();
     node.create_service_raw(SERVICE, on_request, None).unwrap();
-    node.create_action_server_raw(
-        ACTION,
-        Arc::new(|payload| vec![("RESULT".into(), payload.to_vec())]),
-        None,
-    )
-    .unwrap();
+    node.create_action_server_raw(ACTION, Arc::new(|payload, _| payload.to_vec()), None)
+        .unwrap();
     executor.start().unwrap();
     (node, executor)
 }

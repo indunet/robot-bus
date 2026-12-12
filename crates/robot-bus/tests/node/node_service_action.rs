@@ -12,7 +12,7 @@ use robot_bus::example_interfaces::action::v1::{
     Fibonacci, FibonacciFeedback, FibonacciGoal, FibonacciResult,
 };
 use robot_bus::std_srvs::srv::v1::{SetBool, SetBoolRequest, SetBoolResponse};
-use robot_bus::{ActionOutcome, Node, NodeOptions, SingleThreadedExecutor};
+use robot_bus::{Node, NodeOptions, SingleThreadedExecutor};
 
 fn node_options_from_broker(broker: &RobotBusBroker) -> NodeOptions {
     NodeOptions {
@@ -121,11 +121,9 @@ fn node_action_client_goal_raw() {
         server
             .create_action_server_raw(
                 "demo",
-                Arc::new(|body| {
-                    vec![
-                        ("FEEDBACK".into(), b"step-1".to_vec()),
-                        ("RESULT".into(), [b"done:", body].concat()),
-                    ]
+                Arc::new(|body, ctx| {
+                    ctx.publish_feedback(b"step-1");
+                    [b"done:", body].concat()
                 }),
                 None,
             )
@@ -187,7 +185,7 @@ fn node_action_live_feedback_arrives_before_result() {
         executor.add_node(&mut server).expect("add server");
 
         server
-            .create_action_server_raw_live(
+            .create_action_server_raw(
                 "stream",
                 Arc::new(|_body, ctx| {
                     ctx.publish_feedback(b"fb0");
@@ -199,7 +197,7 @@ fn node_action_live_feedback_arrives_before_result() {
                 }),
                 None,
             )
-            .expect("create_action_server_raw_live");
+            .expect("create_action_server_raw");
 
         let client = client_node
             .create_action_client_raw("stream")
@@ -257,7 +255,7 @@ fn node_action_cancel_interrupts_inflight_goal() {
         let took_cancel = Arc::new(AtomicBool::new(false));
         let took_cancel_h = Arc::clone(&took_cancel);
         server
-            .create_action_server_raw_live(
+            .create_action_server_raw(
                 "cancellable",
                 Arc::new(move |_body, ctx| {
                     ctx.publish_feedback(b"started");
@@ -272,7 +270,7 @@ fn node_action_cancel_interrupts_inflight_goal() {
                 }),
                 None,
             )
-            .expect("create_action_server_raw_live");
+            .expect("create_action_server_raw");
 
         let client = client_node
             .create_action_client_raw("cancellable")
@@ -334,27 +332,22 @@ fn node_action_client_fibonacci_typed() {
         server
             .create_action_server::<Fibonacci, _>(
                 "fibonacci",
-                |goal: FibonacciGoal| {
-                    let order = goal.order.max(0) as usize;
-                    let mut seq = Vec::with_capacity(order);
-                    for i in 0..order {
-                        if i < 2 {
-                            seq.push(i as i32);
-                        } else {
-                            seq.push(seq[i - 1] + seq[i - 2]);
+                |goal: FibonacciGoal, ctx| {
+                    let mut seq = Vec::new();
+                    for i in 0..goal.order.max(0) as usize {
+                        if ctx.cancel_requested() {
+                            break;
                         }
+                        seq.push(if i < 2 {
+                            i as i32
+                        } else {
+                            seq[i - 1] + seq[i - 2]
+                        });
+                        ctx.publish_feedback(&FibonacciFeedback {
+                            sequence: seq.clone(),
+                        });
                     }
-                    let feedback_seq = if seq.len() > 1 {
-                        seq[..seq.len() - 1].to_vec()
-                    } else {
-                        seq.clone()
-                    };
-                    ActionOutcome {
-                        feedbacks: vec![FibonacciFeedback {
-                            sequence: feedback_seq,
-                        }],
-                        result: FibonacciResult { sequence: seq },
-                    }
+                    FibonacciResult { sequence: seq }
                 },
                 None,
             )
@@ -363,23 +356,32 @@ fn node_action_client_fibonacci_typed() {
         let client = client_node
             .create_action_client::<Fibonacci>("fibonacci")
             .expect("create_action_client");
-        let handle = executor.shutdown_handle().expect("shutdown handle");
+        let raw = client_node.create_action_client_raw("fibonacci").unwrap();
+        executor.start().expect("start");
+        thread::sleep(Duration::from_millis(150));
+        let timeout = Some(Duration::from_secs(5));
+        let outcome = client
+            .send_goal_and_wait(&FibonacciGoal { order: 5 }, None, timeout)
+            .expect("send_goal");
+        assert_eq!(outcome.result.sequence, vec![0, 1, 1, 2, 3]);
+        assert_eq!(outcome.feedbacks.len(), 5);
+        for (index, feedback) in outcome.feedbacks.iter().enumerate() {
+            assert_eq!(feedback.sequence, outcome.result.sequence[..=index]);
+        }
 
-        thread::spawn(move || {
-            thread::sleep(Duration::from_millis(150));
-            let outcome = client
-                .send_goal_and_wait(
-                    &FibonacciGoal { order: 5 },
-                    None,
-                    Some(Duration::from_secs(10)),
-                )
-                .expect("send_goal");
-            assert_eq!(outcome.result.sequence, vec![0, 1, 1, 2, 3]);
-            assert!(!outcome.feedbacks.is_empty());
-            handle.shutdown();
-        });
-
-        executor.spin().expect("spin");
+        // A malformed goal must not decode as an empty, successful FibonacciResult.
+        let err = raw
+            .send_goal(&[0xff], None, timeout, None)
+            .unwrap()
+            .wait_result()
+            .unwrap_err();
+        assert!(matches!(err, robot_bus::BusError::ActionAborted(_)));
+        let empty = client
+            .send_goal(&FibonacciGoal { order: 0 }, None, timeout, None)
+            .unwrap();
+        assert!(empty.wait_result().unwrap().sequence.is_empty());
+        executor.stop().expect("stop");
+        executor.wait().expect("wait");
     }
 
     broker.stop().expect("stop broker");
@@ -415,12 +417,7 @@ fn node_service_action_qos_keep_last_maps_to_hwm() {
         );
 
         server
-            .create_action_server_raw_with_qos(
-                "fib",
-                qos,
-                Arc::new(|_| vec![("RESULT".into(), Vec::new())]),
-                None,
-            )
+            .create_action_server_raw_with_qos("fib", qos, Arc::new(|_, _| Vec::new()), None)
             .expect("create_action_server_raw_with_qos");
         assert_eq!(
             server.action_hwm().expect("server default action hwm"),

@@ -8,6 +8,17 @@ export interface TopicMessage {
   payload: Buffer;
 }
 
+export interface ActionGoalContext<Feedback = Buffer> {
+  goalId(): string;
+  cancelRequested(): boolean;
+  publishFeedback(body: Feedback): void;
+}
+
+export type ActionHandler<Goal = Buffer, Feedback = Buffer, Result = Buffer> = (
+  goal: Goal,
+  context: ActionGoalContext<Feedback>,
+) => Result | Promise<Result>;
+
 export interface ActionEvent {
   kind: string;
   body: Buffer;
@@ -166,7 +177,7 @@ export declare class Node {
   createClient(serviceName: string, qosDepth?: number): ServiceClient;
   createActionServer(
     actionName: string,
-    handler: (payload: Buffer) => Array<{ phase: string; body: Buffer }>,
+    handler: ActionHandler,
     callbackGroup?: JsCallbackGroup,
     qosDepth?: number,
   ): ActionServerHandle;

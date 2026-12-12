@@ -9,9 +9,7 @@ use crate::runtime::executors::ExecutorHandle;
 use crate::runtime::node::NodeOptions;
 use crate::runtime::qos::QosProfile;
 use crate::runtime::queues::ActionMessageCallback;
-use crate::runtime::registrations::{
-    ActionGoalHandler, ActionGoalLiveHandler, MessageCallback, ServiceHandler,
-};
+use crate::runtime::registrations::{ActionGoalHandler, MessageCallback, ServiceHandler};
 use crate::runtime::retained_topic::is_internal_topic;
 use crate::runtime::session::BrokerSession;
 use crate::runtime::timers::{SubscriptionHandle, TimerCallback, TimerHandle};
@@ -269,17 +267,6 @@ impl NodeBackend for WsBackend {
         _core: &mut NodeCore,
         _action_name: &str,
         _handler: ActionGoalHandler,
-        _callback_group: Option<&CallbackGroup>,
-        _hwm: Option<HighWaterMark>,
-    ) -> Result<NodeActionServer> {
-        Err(ws_mode_unsupported("create_action_server"))
-    }
-
-    fn create_action_server_live(
-        &mut self,
-        _core: &mut NodeCore,
-        _action_name: &str,
-        _handler: ActionGoalLiveHandler,
         _callback_group: Option<&CallbackGroup>,
         _hwm: Option<HighWaterMark>,
     ) -> Result<NodeActionServer> {

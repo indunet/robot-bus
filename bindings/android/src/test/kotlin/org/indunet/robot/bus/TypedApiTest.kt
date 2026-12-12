@@ -1,6 +1,9 @@
 package org.indunet.robot.bus
 
 import java.util.concurrent.atomic.AtomicReference
+import org.indunet.robot.bus.example_interfaces.action.v1.FibonacciFeedback
+import org.indunet.robot.bus.example_interfaces.action.v1.FibonacciGoal
+import org.indunet.robot.bus.example_interfaces.action.v1.FibonacciResult
 import org.indunet.robot.bus.geometry_msgs.msg.v1.Vector3
 import org.indunet.robot.bus.sensor_msgs.msg.v1.Imu
 import org.junit.Assert.assertEquals
@@ -16,24 +19,30 @@ class TypedApiTest {
                 bus.makeNode("action-client").use { clientNode ->
                     server.createActionServer(
                         "/demo",
-                        ActionHandler { body ->
-                            listOf(
-                                ActionPhase("FEEDBACK", "step".toByteArray()),
-                                ActionPhase("RESULT", "done:${body.decodeToString()}".toByteArray()),
-                            )
+                        { goal, ctx ->
+                            ctx.publishFeedback(FibonacciFeedback.newBuilder().addSequence(0).build())
+                            FibonacciResult.newBuilder().addSequence(goal.order).build()
                         },
+                        FibonacciGoal::class.java,
+                        FibonacciFeedback::class.java,
+                        FibonacciResult::class.java,
                     )
                     server.start()
                     Thread.sleep(200)
 
-                    val feedback = AtomicReference<String?>()
-                    clientNode.createActionClient("/demo").use { client ->
-                        client.sendGoal("fly".toByteArray()) { message ->
-                            feedback.set(message.body.decodeToString())
+                    val feedback = AtomicReference<FibonacciFeedback>()
+                    clientNode.createActionClient(
+                        "/demo",
+                        FibonacciGoal::class.java,
+                        FibonacciFeedback::class.java,
+                        FibonacciResult::class.java,
+                    ).use { client ->
+                        client.sendGoal(FibonacciGoal.newBuilder().setOrder(5).build()) {
+                            feedback.set(it)
                         }.use { goal ->
                             assertTrue(goal.goalId().isNotEmpty())
-                            assertEquals("done:fly", goal.result(3.0).body.decodeToString())
-                            assertEquals("step", feedback.get())
+                            assertEquals(listOf(5), goal.result(3.0).sequenceList)
+                            assertEquals(listOf(0), feedback.get().sequenceList)
                         }
                     }
                     server.shutdown()

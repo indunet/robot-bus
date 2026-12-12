@@ -211,9 +211,9 @@ def _run_clients(
         missing_elapsed = time.monotonic() - started
         assert missing_elapsed < 1.2, missing_elapsed
 
-        def on_slow(_goal):
+        def on_slow(_goal, _ctx):
             time.sleep(1.2)
-            return [("RESULT", FibonacciResult(sequence=[1, 1, 2]))]
+            return FibonacciResult(sequence=[1, 1, 2])
 
         node.create_action_server(bus_slow, on_slow, **types)
         caller = _ros_child("--ros-client", ros_from)

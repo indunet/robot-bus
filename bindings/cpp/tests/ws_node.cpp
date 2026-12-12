@@ -63,9 +63,10 @@ int main() {
       (void)svc;
     });
     expect_not_supported("create_action_server", [&] {
-      auto act = node.create_action_server("/act", [](robot_bus::BytesView) {
-        return std::vector<std::pair<std::string, std::vector<uint8_t>>>{};
-      });
+      auto act = node.create_action_server(
+          "/act", [](robot_bus::BytesView, const robot_bus::ActionGoalContext &) {
+            return std::vector<uint8_t>{};
+          });
       (void)act;
     });
   }
@@ -154,17 +155,16 @@ int main() {
     const std::string ws_url = "http://" + bus.api_listen;
 
     auto server = bus.make_node("act_server");
-    auto act = server.create_action_server("act.cpp_grpc_demo", [](robot_bus::BytesView body) {
-      std::vector<std::pair<std::string, std::vector<uint8_t>>> phases;
-      phases.emplace_back("FEEDBACK", std::vector<uint8_t>{'s', 't', 'e', 'p', '-', '1'});
-      phases.emplace_back("FEEDBACK", std::vector<uint8_t>{'s', 't', 'e', 'p', '-', '2'});
-      std::vector<uint8_t> result;
-      const char *prefix = "done:";
-      result.insert(result.end(), prefix, prefix + 5);
-      result.insert(result.end(), body.data, body.data + body.size);
-      phases.emplace_back("RESULT", std::move(result));
-      return phases;
-    });
+    auto act = server.create_action_server(
+        "act.cpp_grpc_demo", [](robot_bus::BytesView body, const robot_bus::ActionGoalContext &ctx) {
+          ctx.publish_feedback(std::vector<uint8_t>{'s', 't', 'e', 'p', '-', '1'});
+          ctx.publish_feedback(std::vector<uint8_t>{'s', 't', 'e', 'p', '-', '2'});
+          std::vector<uint8_t> result;
+          const char *prefix = "done:";
+          result.insert(result.end(), prefix, prefix + 5);
+          result.insert(result.end(), body.data, body.data + body.size);
+          return result;
+        });
     server.start();
     sleep_ms(200);
 

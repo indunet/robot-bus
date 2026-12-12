@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <future>
 #include <string>
 #include <thread>
 #include <utility>
@@ -55,15 +56,23 @@ int main() {
 
   {
     auto server = Node::inproc_with_context(ctx, "inproc-action-server");
-    auto act = server.create_action_server("/inproc/action", [](BytesView body) {
-      const std::string payload = bytes_to_string(body);
-      const std::string fb = "step:" + payload;
-      const std::string res = "done:" + payload;
-      std::vector<std::pair<std::string, std::vector<uint8_t>>> phases;
-      phases.emplace_back("FEEDBACK", std::vector<uint8_t>(fb.begin(), fb.end()));
-      phases.emplace_back("RESULT", std::vector<uint8_t>(res.begin(), res.end()));
-      return phases;
-    });
+    auto act = server.create_action_server(
+        "/inproc/action", [](BytesView body, const ActionGoalContext &ctx) {
+          const std::string payload = bytes_to_string(body);
+          if (payload == "fail") throw std::runtime_error("handler failure");
+          if (payload == "cancel") {
+            ctx.publish_feedback(ctx.goal_id());
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+            while (!ctx.cancel_requested() && std::chrono::steady_clock::now() < deadline) {
+              std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            return std::vector<uint8_t>{static_cast<uint8_t>(ctx.cancel_requested())};
+          }
+          const std::string fb = "step:" + payload;
+          const std::string res = "done:" + payload;
+          ctx.publish_feedback(fb);
+          return std::vector<uint8_t>(res.begin(), res.end());
+        });
     server.start();
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
 
@@ -83,6 +92,26 @@ int main() {
     ROBOT_BUS_CHECK(bytes_to_string(result_message.body) == "done:move");
     ROBOT_BUS_CHECK(feedback.size() == 1);
     ROBOT_BUS_CHECK(feedback[0] == "step:move");
+
+    std::promise<std::string> started;
+    auto first = started.get_future();
+    auto cancel_goal = client.send_goal(
+        std::string("cancel"),
+        [&](const ActionMessage &message) { started.set_value(bytes_to_string(message.body)); },
+        "cpp-cancel", 3.0);
+    ROBOT_BUS_CHECK(first.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
+    ROBOT_BUS_CHECK(first.get() == "cpp-cancel");
+    cancel_goal.cancel();
+    ROBOT_BUS_CHECK(cancel_goal.wait_result(3.0).body == std::vector<uint8_t>{1});
+
+    auto failed = client.send_goal(std::string("fail"), {}, nullptr, 3.0);
+    bool aborted = false;
+    try {
+      (void)failed.wait_result(3.0);
+    } catch (const std::exception &e) {
+      aborted = std::string(e.what()).find("handler failed") != std::string::npos;
+    }
+    ROBOT_BUS_CHECK(aborted);
 
     server.shutdown();
     server.wait();

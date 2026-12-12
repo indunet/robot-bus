@@ -57,18 +57,10 @@ class InprocContextTest {
 
                         server.createActionServer(
                             "/inproc/action",
-                            ActionHandler { body ->
+                            ActionHandler { body, ctx ->
                                 val payload = String(body, StandardCharsets.UTF_8)
-                                listOf(
-                                    ActionPhase(
-                                        "FEEDBACK",
-                                        "step:$payload".toByteArray(StandardCharsets.UTF_8),
-                                    ),
-                                    ActionPhase(
-                                        "RESULT",
-                                        "done:$payload".toByteArray(StandardCharsets.UTF_8),
-                                    ),
-                                )
+                                ctx.publishFeedback("step:$payload".toByteArray(StandardCharsets.UTF_8))
+                                "done:$payload".toByteArray(StandardCharsets.UTF_8)
                             },
                         )
                         server.start()

@@ -146,11 +146,9 @@ pub(super) fn assert_bidirectional(broker_a: &RobotBusBroker, broker_b: &RobotBu
         workers.push(
             WorkerThread::spawn_action(
                 &format!("act.{tag}"),
-                Arc::new(move |body| {
-                    vec![
-                        ("FEEDBACK".into(), b"fb".to_vec()),
-                        ("RESULT".into(), [prefix.as_slice(), body].concat()),
-                    ]
+                Arc::new(move |body, ctx| {
+                    ctx.publish_feedback(b"fb");
+                    [prefix.as_slice(), body].concat()
                 }),
                 &broker.action.backend_bind,
             )

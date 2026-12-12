@@ -6,9 +6,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::support::{LatencyStats, ScenarioResult};
+use robot_bus::RobotBusBroker;
 use robot_bus::worker_thread::WorkerThread;
 use robot_bus::{HighWaterMark, Node, Publisher, QosProfile, Subscriber};
-use robot_bus::{RobotBusBroker};
 
 use crate::pacing::{TrialReceiver, WARMUP, make_payload, measure_pubsub, msg_hwm, rpc_warmup};
 
@@ -179,11 +179,9 @@ pub fn bench_ws_action(broker: &RobotBusBroker, url: &str, n: usize) -> Scenario
     let scenario = "action SendGoal";
     let name = "perf.ws.act";
 
-    let handler: Arc<dyn Fn(&[u8]) -> Vec<(String, Vec<u8>)> + Send + Sync> = Arc::new(|body| {
-        vec![
-            ("FEEDBACK".into(), b"f".to_vec()),
-            ("RESULT".into(), body.to_vec()),
-        ]
+    let handler: robot_bus::ActionGoalHandler = Arc::new(|body, ctx| {
+        ctx.publish_feedback(b"f");
+        body.to_vec()
     });
     let worker = match WorkerThread::spawn_action(name, handler, &broker.action.backend_bind) {
         Ok(w) => w,

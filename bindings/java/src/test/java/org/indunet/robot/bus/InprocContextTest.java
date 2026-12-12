@@ -3,11 +3,15 @@ package org.indunet.robot.bus;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.LockSupport;
 import org.junit.jupiter.api.Test;
 
 /** Same-process inproc requires a shared {@link Context} with the embedded broker. */
@@ -54,16 +58,22 @@ class InprocContextTest {
 
             server.createActionServer(
                     "/inproc/action",
-                    body ->
-                            List.of(
-                                    new ActionPhase(
-                                            "FEEDBACK",
-                                            ("step:" + new String(body, StandardCharsets.UTF_8))
-                                                    .getBytes(StandardCharsets.UTF_8)),
-                                    new ActionPhase(
-                                            "RESULT",
-                                            ("done:" + new String(body, StandardCharsets.UTF_8))
-                                                    .getBytes(StandardCharsets.UTF_8))));
+                    (body, goalContext) -> {
+                        String payload = new String(body, StandardCharsets.UTF_8);
+                        if (payload.equals("fail")) {
+                            throw new IllegalStateException("handler failure");
+                        }
+                        if (payload.equals("cancel")) {
+                            goalContext.publishFeedback(goalContext.goalId().getBytes(StandardCharsets.UTF_8));
+                            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+                            while (!goalContext.cancelRequested() && System.nanoTime() < deadline) {
+                                LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(5));
+                            }
+                            return new byte[] {(byte) (goalContext.cancelRequested() ? 1 : 0)};
+                        }
+                        goalContext.publishFeedback(("step:" + payload).getBytes(StandardCharsets.UTF_8));
+                        return ("done:" + payload).getBytes(StandardCharsets.UTF_8);
+                    });
             server.start();
             Thread.sleep(100);
 
@@ -85,6 +95,22 @@ class InprocContextTest {
                         "done:move",
                         new String(goal.result(3.0).getBody(), StandardCharsets.UTF_8));
                 assertEquals(List.of("step:move"), feedback);
+            }
+
+            CompletableFuture<String> started = new CompletableFuture<>();
+            try (ActionClient action = clientNode.createActionClient("/inproc/action");
+                    ActionGoalHandle goal = action.sendGoal(
+                            "cancel".getBytes(StandardCharsets.UTF_8), "java-cancel", 3.0,
+                            message -> started.complete(new String(message.getBody(), StandardCharsets.UTF_8)))) {
+                assertEquals("java-cancel", started.get(2, TimeUnit.SECONDS));
+                goal.cancel();
+                assertEquals(1, goal.result(3.0).getBody()[0]);
+            }
+            try (ActionClient action = clientNode.createActionClient("/inproc/action");
+                    ActionGoalHandle goal = action.sendGoal(
+                            "fail".getBytes(StandardCharsets.UTF_8), null, 3.0, null)) {
+                RobotBusException failure = assertThrows(RobotBusException.class, () -> goal.result(3.0));
+                assertTrue(failure.getMessage().contains("handler failed"), failure.getMessage());
             }
 
             server.shutdown();

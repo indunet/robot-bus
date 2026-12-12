@@ -187,9 +187,37 @@ Opcodes: `1=Subscribe`, `2=Publish`, `3=Call`, `4=SendGoal`, `5=SubscribeWithPol
 
 The Node session contract (`connection_state` / `wait_for_broker` / auto-reconnect) is transport-agnostic; the browser client implements that contract over WebSocket.
 
+## Streaming action servers on Node.js
+
+`createActionServer` calls the handler with a goal and a per-goal context. Use `ctx.goalId()` to identify the goal, publish updates with `ctx.publishFeedback()` and poll `ctx.cancelRequested()` to stop cooperatively. Return a single result or a Promise of one. Use asynchronous waits during long tasks so the event loop can process feedback and cancellation. A thrown error or rejected Promise rejects the client's `result()`.
+
+Pass the goal, feedback and result message types in that order for typed actions. Omit all three to use `Buffer` for each payload. Browsers and WebSocket nodes support action clients only.
+
+```ts
+import { Node } from "robot-bus";
+import { setImmediate } from "node:timers/promises";
+import { FibonacciGoal, FibonacciFeedback, FibonacciResult } from "robot-bus/example_interfaces/action/v1/fibonacci.js";
+
+const server = new Node("fibonacci_server");
+server.createActionServer(
+  "/examples/fibonacci",
+  async (goal, ctx) => {
+    const sequence: number[] = [];
+    for (let i = 0; i < goal.order && !ctx.cancelRequested(); i++) {
+      sequence.push(i < 2 ? i : sequence[i - 1] + sequence[i - 2]);
+      ctx.publishFeedback({ sequence });
+      await setImmediate();
+    }
+    return { sequence };
+  },
+  FibonacciGoal, FibonacciFeedback, FibonacciResult,
+);
+server.start();
+```
+
 ## Action GoalHandle
 
-Action clients on Node.js (ZMQ) and in the browser (WebSocket RPC) share the same ROS 2–style semantics: `sendGoal` returns a `GoalHandle` immediately, feedback is delivered to the callback in real time, and result is waited on independently.
+In Node.js and the browser, `sendGoal` returns a `GoalHandle` immediately. The client receives feedback through a callback and waits for the result independently.
 
 ```ts
 const action = node.createActionClient("/navigate");

@@ -915,7 +915,6 @@ class Ros2Bridge:
                 route["bus_action"],
                 on_bus,
                 qos_depth=route["bus_qos"].hwm,
-                streaming=True,
             )
         )
         self._keep_alive.append(ros_client)

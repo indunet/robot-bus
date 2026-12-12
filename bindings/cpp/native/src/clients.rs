@@ -9,12 +9,12 @@ use std::time::Duration;
 
 use robot_bus::action_bus::ActionKind;
 use robot_bus::runtime::{
-    ActionGoalContext, CallbackGroup, CallbackGroupType, NodeActionClientRaw as RustNodeActionClient,
-    NodeActionServer as RustNodeActionServer, NodeService as RustNodeService,
-    NodeServiceClientRaw as RustNodeServiceClient, RawActionFeedbackCallback,
-    RawGoalHandle as RustActionGoalHandle, ShutdownHandle as RustShutdownHandle,
-    SubscriptionHandle as RustSubscriptionHandle, TimerHandle as RustTimerHandle,
-    TopicPublisherRaw as RustTopicPublisher,
+    ActionGoalContext, CallbackGroup, CallbackGroupType,
+    NodeActionClientRaw as RustNodeActionClient, NodeActionServer as RustNodeActionServer,
+    NodeService as RustNodeService, NodeServiceClientRaw as RustNodeServiceClient,
+    RawActionFeedbackCallback, RawGoalHandle as RustActionGoalHandle,
+    ShutdownHandle as RustShutdownHandle, SubscriptionHandle as RustSubscriptionHandle,
+    TimerHandle as RustTimerHandle, TopicPublisherRaw as RustTopicPublisher,
 };
 
 use crate::ffi::{
@@ -593,15 +593,6 @@ pub type RobotBusServiceHandler = Option<
         user: *mut c_void,
     ) -> c_int,
 >;
-pub type RobotBusActionHandler = Option<
-    unsafe extern "C" fn(
-        data: *const u8,
-        len: usize,
-        out_phases: *mut *mut RobotBusActionPhase,
-        out_count: *mut usize,
-        user: *mut c_void,
-    ) -> c_int,
->;
 pub type RobotBusActionLiveHandler = Option<
     unsafe extern "C" fn(
         data: *const u8,
@@ -615,48 +606,6 @@ pub type RobotBusActionLiveHandler = Option<
 
 pub(crate) struct RobotBusActionGoalContext {
     pub(crate) inner: ActionGoalContext,
-}
-
-#[repr(C)]
-pub(crate) struct RobotBusActionPhase {
-    pub phase: *mut c_char,
-    pub body: *mut u8,
-    pub body_len: usize,
-}
-
-/// Allocate `count` zeroed [`RobotBusActionPhase`] slots (pair with handler return /
-/// [`robot_bus_action_phases_free`]).
-#[unsafe(no_mangle)]
-pub extern "C" fn robot_bus_alloc_action_phases(count: usize) -> *mut RobotBusActionPhase {
-    if count == 0 {
-        return ptr::null_mut();
-    }
-    let mut v = Vec::with_capacity(count);
-    for _ in 0..count {
-        v.push(RobotBusActionPhase {
-            phase: ptr::null_mut(),
-            body: ptr::null_mut(),
-            body_len: 0,
-        });
-    }
-    let ptr = v.as_mut_ptr();
-    std::mem::forget(v);
-    ptr
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn robot_bus_action_phases_free(phases: *mut RobotBusActionPhase, count: usize) {
-    if phases.is_null() || count == 0 {
-        return;
-    }
-    unsafe {
-        let slice = slice::from_raw_parts_mut(phases, count);
-        for p in slice.iter_mut() {
-            robot_bus_free_string(p.phase);
-            robot_bus_free_bytes(p.body, p.body_len);
-        }
-        drop(Vec::from_raw_parts(phases, count, count));
-    }
 }
 
 #[unsafe(no_mangle)]

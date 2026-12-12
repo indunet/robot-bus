@@ -96,16 +96,10 @@ class TypedApiTest {
                 Node clientNode = bus.makeNode("typed-act-client")) {
             server.createActionServer(
                     "/fibonacci",
-                    goal ->
-                            List.of(
-                                    new TypedActionPhase(
-                                            "FEEDBACK",
-                                            FibonacciFeedback.newBuilder().addSequence(0).build()),
-                                    new TypedActionPhase(
-                                            "RESULT",
-                                            FibonacciResult.newBuilder()
-                                                    .addSequence(goal.getOrder())
-                                                    .build())),
+                    (goal, ctx) -> {
+                        ctx.publishFeedback(FibonacciFeedback.newBuilder().addSequence(0).build());
+                        return FibonacciResult.newBuilder().addSequence(goal.getOrder()).build();
+                    },
                     FibonacciGoal.class,
                     FibonacciFeedback.class,
                     FibonacciResult.class);

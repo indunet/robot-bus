@@ -243,7 +243,11 @@ node.create_action_server("navigate", on_goal, callback_group=group)
 
 与 topic / timer一样挂在 Node上。可传 protobuf类型做自动编解码，或省略走 raw bytes。Action client采用 ROS2风格 `GoalHandle`：`send_goal`立即返回，feedback到达时实时调用回调，result由 handle独立等待。
 
-Python typed Action 服务端接收单个 `goal` 参数，返回 `[("FEEDBACK", message), ("RESULT", message)]`；反馈在处理函数返回后发出。需要执行中反馈或取消检查时，使用 raw bytes 的 `streaming=True` 接口：`handler(payload, context) -> bytes`，不要同时传 typed 类型参数。
+Python Action 服务端统一使用流式接口 `handler(goal, ctx) -> result`。注册时同时指定 `goal_type`、`feedback_type` 和 `result_type`，即可直接使用 protobuf 消息。通过 `ctx.goal_id()` 获取当前目标 ID，执行中每次调用 `ctx.publish_feedback(feedback)` 就发送一条反馈，最后直接返回一个 Result。即使不需要反馈，处理函数也要接收 `ctx`。
+
+取消是协作式的。客户端调用 `goal.cancel()` 发出请求；服务端应在各步之间检查 `ctx.cancel_requested()`，自行停止工作、清理资源并返回 Result。检查频率决定了任务能多快响应，长时间阻塞的操作不会被自动打断。
+
+省略三种类型时，处理函数签名为 `handler(payload: bytes, ctx) -> bytes`，反馈也使用 bytes。若处理函数抛出未捕获的异常，服务端打印错误，客户端 `goal.result()` 抛出 `RuntimeError`，不会把空消息当作成功结果。
 
 以下两个程序分别运行，均需先启动 broker。先启动服务端回调循环，再在主线程等待结果；仅把 `spin()` 放在阻塞调用之后无法推进服务端。
 
@@ -295,14 +299,16 @@ api_url = os.environ.get("ROBOT_BUS_API_URL", "http://127.0.0.1:15560")
 server = robot_bus.Node.discover("worker", transport="tcp", api_url=api_url)
 client = robot_bus.Node.discover("caller", transport="tcp", api_url=api_url)
 
-def on_fibonacci(goal: FibonacciGoal):
+def on_fibonacci(
+    goal: FibonacciGoal, ctx: robot_bus.TypedActionGoalContext[FibonacciFeedback]
+) -> FibonacciResult:
     seq = []
     for i in range(max(0, goal.order)):
+        if ctx.cancel_requested():
+            break
         seq.append(i if i < 2 else seq[-1] + seq[-2])
-    return [
-        ("FEEDBACK", FibonacciFeedback(sequence=seq[:-1])),
-        ("RESULT", FibonacciResult(sequence=seq)),
-    ]
+        ctx.publish_feedback(FibonacciFeedback(sequence=seq))
+    return FibonacciResult(sequence=seq)
 
 try:
     server.create_action_server(
@@ -332,8 +338,9 @@ finally:
     server.wait()
 ```
 
-预期输出包含：`result: [0, 1, 1, 2, 3]`。
+预期依次收到 5 条反馈，最后输出 `result: [0, 1, 1, 2, 3]`。
 
+要观察长任务，启动 broker 和 [Python 示例服务端](../../examples/action_fibonacci/python/server.py)，再运行 `python examples/action_fibonacci/python/client.py --order 30`。服务端每秒反馈一次，约每 50 毫秒检查一次取消请求。客户端加 `--cancel-after 3` 可在收到第 3 条反馈时请求取消，服务端返回已完成的部分序列。
 
 完整可运行程序：[`examples/service_set_bool/`](../../examples/service_set_bool/)、[`examples/action_fibonacci/`](../../examples/action_fibonacci/)。
 
@@ -499,7 +506,7 @@ print(robot_bus.__version__)
 | `create_subscription(..., msg_type=, callback_group=, qos_depth=, transient_local=)` | typed：`callback(Message)`；省略类型：`callback(bytes)`；WS：`qos_depth`为服务端订阅队列深度 |
 | `create_service(..., request_type=, response_type=, qos_depth=)` | typed：`handler(Request) -> Response`；否则 raw bytes；`qos_depth>0` → KeepLast DEALER HWM |
 | `create_client(..., request_type=, response_type=, qos_depth=)` | typed → `TypedServiceClient`；`service_is_ready` / `wait_for_service`（console workers）；`qos_depth>0` → KeepLast DEALER HWM |
-| `create_action_server(..., goal_type=, feedback_type=, result_type=, qos_depth=)` | typed `handler(goal)` 返回 phase/message 列表，返回后发送反馈与结果；实时 raw handler 使用 `streaming=True` 且不传 typed 类型；`qos_depth>0` → KeepLast DEALER HWM |
+| `create_action_server(..., goal_type=, feedback_type=, result_type=, qos_depth=)` | `handler(goal, ctx)` 执行中发送反馈、检查取消，返回单个结果。支持 protobuf 或 bytes；`qos_depth>0` → KeepLast DEALER HWM |
 | `create_action_client(..., goal_type=, feedback_type=, result_type=, qos_depth=)` | typed → `TypedActionClient`；`wait_for_action_server`；`send_goal` → GoalHandle；`qos_depth>0` → KeepLast DEALER HWM |
 | `ActionGoalHandle` / `TypedActionGoalHandle` | goal标识、action名称、阻塞等待 result与 best-effort cancel |
 | `Publisher(endpoint=None)` | 低层连 XSUB（不经 Node） |

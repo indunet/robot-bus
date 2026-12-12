@@ -1,12 +1,12 @@
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use crate::errors::Result;
+use crate::errors::{BusError, Result, rpc_error_body};
 use crate::runtime::callback_group::CallbackGroup;
 use crate::runtime::qos::QosProfile;
 use crate::runtime::queues::ActionMessageCallback;
-use crate::runtime::registrations::{ActionGoalHandler, ActionGoalLiveHandler};
-use crate::typed::{Action, ActionOutcome, WireMessage};
+use crate::runtime::registrations::{ActionGoalHandler, TypedActionGoalContext};
+use crate::typed::{Action, WireMessage};
 use crate::zmq_helpers::HighWaterMark;
 
 use super::super::Node;
@@ -14,7 +14,10 @@ use super::super::action_clients::{NodeActionClient, NodeActionClientRaw, NodeAc
 use super::super::backend::NodeBackend;
 
 impl Node {
-    /// Register a typed action server (ROS 2–style `create_action_server`).
+    /// Register a typed streaming action server.
+    ///
+    /// `handler(goal, ctx)` publishes feedback with `ctx.publish_feedback` and
+    /// returns one result. Poll `ctx.cancel_requested` to stop cooperatively.
     pub fn create_action_server<A, F>(
         &mut self,
         action_name: &str,
@@ -23,27 +26,12 @@ impl Node {
     ) -> Result<NodeActionServer>
     where
         A: Action,
-        F: Fn(A::Goal) -> ActionOutcome<A> + Send + Sync + 'static,
+        F: Fn(A::Goal, &TypedActionGoalContext<A>) -> A::Result + Send + Sync + 'static,
     {
-        let cb: ActionGoalHandler = Arc::new(move |body| match A::Goal::from_wire(body) {
-            Ok(goal) => {
-                let outcome = handler(goal);
-                let mut replies = Vec::with_capacity(outcome.feedbacks.len() + 1);
-                for fb in outcome.feedbacks {
-                    replies.push(("FEEDBACK".into(), fb.to_wire()));
-                }
-                replies.push(("RESULT".into(), outcome.result.to_wire()));
-                replies
-            }
-            Err(err) => {
-                log::warn!("typed action goal decode failed: {err}");
-                vec![("RESULT".into(), Vec::new())]
-            }
-        });
-        self.create_action_server_raw(action_name, cb, callback_group)
+        self.create_action_server_with_qos_inner(action_name, handler, callback_group, None)
     }
 
-    /// Register a typed action server with KeepLast depth → DEALER HWM.
+    /// Register a typed streaming action server with KeepLast depth → DEALER HWM.
     pub fn create_action_server_with_qos<A, F>(
         &mut self,
         action_name: &str,
@@ -53,27 +41,42 @@ impl Node {
     ) -> Result<NodeActionServer>
     where
         A: Action,
-        F: Fn(A::Goal) -> ActionOutcome<A> + Send + Sync + 'static,
+        F: Fn(A::Goal, &TypedActionGoalContext<A>) -> A::Result + Send + Sync + 'static,
     {
-        let cb: ActionGoalHandler = Arc::new(move |body| match A::Goal::from_wire(body) {
+        self.create_action_server_with_qos_inner(
+            action_name,
+            handler,
+            callback_group,
+            Some(qos.to_hwm()),
+        )
+    }
+
+    fn create_action_server_with_qos_inner<A, F>(
+        &mut self,
+        action_name: &str,
+        handler: F,
+        callback_group: Option<&CallbackGroup>,
+        hwm: Option<HighWaterMark>,
+    ) -> Result<NodeActionServer>
+    where
+        A: Action,
+        F: Fn(A::Goal, &TypedActionGoalContext<A>) -> A::Result + Send + Sync + 'static,
+    {
+        let cb: ActionGoalHandler = Arc::new(move |body, ctx| match A::Goal::from_wire(body) {
             Ok(goal) => {
-                let outcome = handler(goal);
-                let mut replies = Vec::with_capacity(outcome.feedbacks.len() + 1);
-                for fb in outcome.feedbacks {
-                    replies.push(("FEEDBACK".into(), fb.to_wire()));
-                }
-                replies.push(("RESULT".into(), outcome.result.to_wire()));
-                replies
+                let typed = TypedActionGoalContext::<A>::new(ctx);
+                handler(goal, &typed).to_wire()
             }
             Err(err) => {
                 log::warn!("typed action goal decode failed: {err}");
-                vec![("RESULT".into(), Vec::new())]
+                rpc_error_body(&BusError::ActionAborted("action goal decode failed".into()))
             }
         });
-        self.create_action_server_raw_with_qos(action_name, qos, cb, callback_group)
+        self.create_action_server_raw_inner(action_name, cb, callback_group, hwm)
     }
 
-    /// Register a raw-bytes action server.
+    /// Register a streaming raw-bytes server. The handler publishes feedback
+    /// through the goal context and returns only the final result bytes.
     pub fn create_action_server_raw(
         &mut self,
         action_name: &str,
@@ -108,53 +111,6 @@ impl Node {
     ) -> Result<NodeActionServer> {
         self.backend
             .create_action_server(&mut self.core, action_name, handler, callback_group, hwm)
-    }
-
-    /// Register a live action server: handler may publish FEEDBACK and poll CANCEL.
-    pub fn create_action_server_raw_live(
-        &mut self,
-        action_name: &str,
-        handler: ActionGoalLiveHandler,
-        callback_group: Option<&CallbackGroup>,
-    ) -> Result<NodeActionServer> {
-        self.create_action_server_raw_live_with_qos_inner(
-            action_name,
-            handler,
-            callback_group,
-            None,
-        )
-    }
-
-    /// Live action server with KeepLast depth → DEALER HWM.
-    pub fn create_action_server_raw_live_with_qos(
-        &mut self,
-        action_name: &str,
-        qos: QosProfile,
-        handler: ActionGoalLiveHandler,
-        callback_group: Option<&CallbackGroup>,
-    ) -> Result<NodeActionServer> {
-        self.create_action_server_raw_live_with_qos_inner(
-            action_name,
-            handler,
-            callback_group,
-            Some(qos.to_hwm()),
-        )
-    }
-
-    fn create_action_server_raw_live_with_qos_inner(
-        &mut self,
-        action_name: &str,
-        handler: ActionGoalLiveHandler,
-        callback_group: Option<&CallbackGroup>,
-        hwm: Option<HighWaterMark>,
-    ) -> Result<NodeActionServer> {
-        self.backend.create_action_server_live(
-            &mut self.core,
-            action_name,
-            handler,
-            callback_group,
-            hwm,
-        )
     }
 
     /// Destroy an action server created by [`create_action_server`](Self::create_action_server).

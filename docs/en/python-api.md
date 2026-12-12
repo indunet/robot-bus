@@ -243,7 +243,11 @@ By default, without `callback_group`, the node’s mutually exclusive group is u
 
 Same as topic / timer: attached to the Node. Pass protobuf types for automatic encode/decode, or omit for raw bytes. The action client uses ROS 2–style `GoalHandle`: `send_goal` returns immediately, the feedback callback runs as feedback arrives, and `result` is waited on independently via the handle.
 
-Python typed Action servers take one `goal` argument and return `[("FEEDBACK", message), ("RESULT", message)]`; feedback is emitted after the handler returns. For feedback or cancellation checks during execution, use the raw bytes `streaming=True` API: `handler(payload, context) -> bytes`, without typed message arguments.
+Python action servers always use the streaming interface `handler(goal, ctx) -> result`. Set `goal_type`, `feedback_type` and `result_type` together to work directly with protobuf messages. Use `ctx.goal_id()` to identify the goal, publish each update with `ctx.publish_feedback(feedback)` and return a single Result. Accept `ctx` even if you don't need to send feedback.
+
+Cancellation is cooperative. The client calls `goal.cancel()` to request it. Check `ctx.cancel_requested()` between steps, stop work, clean up and return a Result. How often you check determines how quickly you can react; cancellation does not interrupt blocking operations.
+
+Omit all three types to use `handler(payload: bytes, ctx) -> bytes` with raw bytes for feedback as well. If a handler raises an uncaught exception, the server prints the error and the client's `goal.result()` raises `RuntimeError` instead of returning an empty message as a successful result.
 
 Run the following programs separately with a broker already running. Start the server callback loop before waiting for results on the main thread; putting `spin()` after a blocking call cannot drive the server.
 
@@ -295,14 +299,16 @@ api_url = os.environ.get("ROBOT_BUS_API_URL", "http://127.0.0.1:15560")
 server = robot_bus.Node.discover("worker", transport="tcp", api_url=api_url)
 client = robot_bus.Node.discover("caller", transport="tcp", api_url=api_url)
 
-def on_fibonacci(goal: FibonacciGoal):
+def on_fibonacci(
+    goal: FibonacciGoal, ctx: robot_bus.TypedActionGoalContext[FibonacciFeedback]
+) -> FibonacciResult:
     seq = []
     for i in range(max(0, goal.order)):
+        if ctx.cancel_requested():
+            break
         seq.append(i if i < 2 else seq[-1] + seq[-2])
-    return [
-        ("FEEDBACK", FibonacciFeedback(sequence=seq[:-1])),
-        ("RESULT", FibonacciResult(sequence=seq)),
-    ]
+        ctx.publish_feedback(FibonacciFeedback(sequence=seq))
+    return FibonacciResult(sequence=seq)
 
 try:
     server.create_action_server(
@@ -332,8 +338,9 @@ finally:
     server.wait()
 ```
 
-Expected output includes: `result: [0, 1, 1, 2, 3]`.
+Expect five feedback updates followed by `result: [0, 1, 1, 2, 3]`.
 
+For a longer task, start the broker and the [Python example server](../../examples/action_fibonacci/python/server.py), then run `python examples/action_fibonacci/python/client.py --order 30`. The server reports progress once per second and checks for cancellation about every 50 ms. Add `--cancel-after 3` to request cancellation after the third update and receive the partial sequence.
 
 Full runnable programs: [`examples/service_set_bool/`](../../examples/service_set_bool/), [`examples/action_fibonacci/`](../../examples/action_fibonacci/).
 
@@ -499,7 +506,7 @@ print(robot_bus.__version__)
 | `create_subscription(..., msg_type=, callback_group=, qos_depth=, transient_local=)` | typed: `callback(Message)`; omit type: `callback(bytes)`; WS: `qos_depth` sizes the server subscribe queue |
 | `create_service(..., request_type=, response_type=, qos_depth=)` | typed: `handler(Request) -> Response`; otherwise raw bytes; `qos_depth>0` → KeepLast DEALER HWM |
 | `create_client(..., request_type=, response_type=, qos_depth=)` | typed → `TypedServiceClient`; `service_is_ready` / `wait_for_service` (console workers); `qos_depth>0` → KeepLast DEALER HWM |
-| `create_action_server(..., goal_type=, feedback_type=, result_type=, qos_depth=)` | typed `handler(goal)` returns phase/message pairs, emitted after return; live raw handlers use `streaming=True` without typed arguments; `qos_depth>0` → KeepLast DEALER HWM |
+| `create_action_server(..., goal_type=, feedback_type=, result_type=, qos_depth=)` | `handler(goal, ctx)` publishes feedback, checks cancellation and returns one result. Supports protobuf or bytes; `qos_depth>0` → KeepLast DEALER HWM |
 | `create_action_client(..., goal_type=, feedback_type=, result_type=, qos_depth=)` | typed → `TypedActionClient`; `wait_for_action_server`; `send_goal` → GoalHandle; `qos_depth>0` → KeepLast DEALER HWM |
 | `ActionGoalHandle` / `TypedActionGoalHandle` | Goal id, action name, blocking wait for result, best-effort cancel |
 | `Publisher(endpoint=None)` | Low-level XSUB connection (without Node) |

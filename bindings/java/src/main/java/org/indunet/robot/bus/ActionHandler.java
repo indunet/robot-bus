@@ -1,9 +1,7 @@
 package org.indunet.robot.bus;
 
-import java.util.List;
-
-/** Handler for action goals; returns phases to publish. */
+/** Streaming action handler. Publish feedback through the context and return the result bytes. */
 @FunctionalInterface
 public interface ActionHandler {
-    List<ActionPhase> handle(byte[] body);
+    byte[] handle(byte[] body, ActionGoalContext context);
 }

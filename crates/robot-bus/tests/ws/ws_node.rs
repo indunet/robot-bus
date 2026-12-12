@@ -212,12 +212,10 @@ fn ws_node_action_client_streams_feedback_then_result() {
     let (_guard, broker) = start_bus();
     let url = ws_url(&broker);
 
-    let handler: Arc<dyn Fn(&[u8]) -> Vec<(String, Vec<u8>)> + Send + Sync> = Arc::new(|body| {
-        vec![
-            ("FEEDBACK".into(), b"step-1".to_vec()),
-            ("FEEDBACK".into(), b"step-2".to_vec()),
-            ("RESULT".into(), [b"done:", body].concat()),
-        ]
+    let handler: robot_bus::ActionGoalHandler = Arc::new(|body, ctx| {
+        ctx.publish_feedback(b"step-1");
+        ctx.publish_feedback(b"step-2");
+        [b"done:", body].concat()
     });
     let worker =
         WorkerThread::spawn_action("act.ws_node_demo", handler, &broker.action.backend_bind)
@@ -292,12 +290,8 @@ fn ws_node_rejects_service_and_action_server() {
             .is_err()
     );
     assert!(
-        node.create_action_server_raw(
-            "/act",
-            Arc::new(|_| vec![("RESULT".into(), Vec::new())]),
-            None
-        )
-        .is_err()
+        node.create_action_server_raw("/act", Arc::new(|_, _| Vec::new()), None)
+            .is_err()
     );
 }
 

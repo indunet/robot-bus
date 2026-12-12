@@ -132,20 +132,39 @@ describe("inproc shared Context", () => {
 
     const server = native.Node.inprocWithContext(ctx, "inproc-action-server");
     try {
-      server.createActionServer("/inproc/action", (...args: Array<Buffer | null>) => {
-        const payload = args.at(-1);
+      // @ts-expect-error The batch branch exercises a legacy JavaScript caller.
+      server.createActionServer("/inproc/action", (payload, context) => {
         assert.ok(payload);
-        if (payload.length === 1) {
-          return [
-            { phase: "FEEDBACK", body: Buffer.from([payload[0] + 1]) },
-            { phase: "RESULT", body: Buffer.from([payload[0] + 2]) },
-          ];
-        }
-        return [
-          { phase: "FEEDBACK", body: Buffer.from(`step:${payload.toString()}`) },
-          { phase: "RESULT", body: Buffer.from(`done:${payload.toString()}`) },
-        ];
+        if (payload.toString() === "batch") return [{ phase: "RESULT", body: payload }];
+        if (payload.toString() === "fail") throw new Error("handler failure");
+        context.publishFeedback(Buffer.from(`step:${payload.toString()}`));
+        return Buffer.from(`done:${payload.toString()}`);
       });
+      const { Node } = await import("../src/index.node.js");
+      const byteType = {
+        typeName: "test.Byte",
+        create: (value: Partial<{ value: number }> = {}) => ({
+          value: value.value ?? 0,
+        }),
+        toBinary: (value: { value: number }) => new Uint8Array([value.value]),
+        fromBinary: (bytes: Uint8Array) => ({ value: bytes[0] }),
+      };
+      new Node(server).createActionServer(
+        "/inproc/typed",
+        async (goal, ctx) => {
+          ctx.publishFeedback({ value: goal.value + 1 });
+          if (goal.value === 10) {
+            const deadline = Date.now() + 2000;
+            while (!ctx.cancelRequested() && Date.now() < deadline) await sleep(5);
+            return { value: ctx.cancelRequested() && ctx.goalId() === "cancel-me" ? 1 : 0 };
+          }
+          if (goal.value === 20) throw new Error("async handler failure");
+          return { value: goal.value + 2 };
+        },
+        byteType,
+        byteType,
+        byteType,
+      );
       server.start();
       await sleep(150);
 
@@ -168,18 +187,9 @@ describe("inproc shared Context", () => {
       assert.equal(result.body.toString(), "done:fly");
       assert.deepEqual(feedback, ["step:fly"]);
 
-      const { Node } = await import("../src/index.node.js");
-      const byteType = {
-        typeName: "test.Byte",
-        create: (value: Partial<{ value: number }> = {}) => ({
-          value: value.value ?? 0,
-        }),
-        toBinary: (value: { value: number }) => new Uint8Array([value.value]),
-        fromBinary: (bytes: Uint8Array) => ({ value: bytes[0] }),
-      };
       const typedFeedback: number[] = [];
       const typedClient = new Node(clientNode).createActionClient(
-        "/inproc/action",
+        "/inproc/typed",
         byteType,
         byteType,
         byteType,
@@ -191,6 +201,22 @@ describe("inproc shared Context", () => {
       const typedResult = await typedHandle.result();
       assert.deepEqual(typedFeedback, [8]);
       assert.deepEqual(typedResult, { value: 9 });
+
+      const cancel = typedClient.sendGoal({ value: 10 }, {
+        goalId: "cancel-me",
+        timeoutSeconds: 4,
+        onFeedback: () => cancel.cancel(),
+      });
+      assert.deepEqual(await cancel.result(), { value: 1 });
+
+      for (const invalid of ["batch", "fail"]) {
+        await assert.rejects(
+          client.sendGoal(Buffer.from(invalid), { timeoutSeconds: 3 }).result(),
+          /action handler failed/,
+        );
+      }
+      await assert.rejects(typedClient.sendGoal({ value: 20 }, { timeoutSeconds: 3 }).result(),
+        /action handler failed/);
     } finally {
       server.stop();
       server.wait();

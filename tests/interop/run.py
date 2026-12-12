@@ -356,7 +356,7 @@ def scenario_python_act_cpp_client(robot_bus, broker) -> None:
 
     server = robot_bus.Node("py_act_server", **_node_kwargs(broker))
 
-    def on_fib(goal: FibonacciGoal):
+    def on_fib(goal: FibonacciGoal, ctx) -> FibonacciResult:
         order = max(int(goal.order), 0)
         seq: list[int] = []
         for i in range(order):
@@ -364,11 +364,15 @@ def scenario_python_act_cpp_client(robot_bus, broker) -> None:
                 seq.append(i)
             else:
                 seq.append(seq[i - 1] + seq[i - 2])
-        feedback = seq[:-1] if len(seq) > 1 else list(seq)
-        return [
-            ("FEEDBACK", FibonacciFeedback(sequence=feedback)),
-            ("RESULT", FibonacciResult(sequence=seq)),
-        ]
+            ctx.publish_feedback(FibonacciFeedback(sequence=seq))
+            if ctx.goal_id() == "cpp-cancel":
+                deadline = time.monotonic() + 5
+                while not ctx.cancel_requested() and time.monotonic() < deadline:
+                    time.sleep(0.005)
+                if not ctx.cancel_requested():
+                    raise TimeoutError("C++ client did not cancel after the first feedback")
+                break
+        return FibonacciResult(sequence=seq)
 
     server.create_action_server(
         ACTION,

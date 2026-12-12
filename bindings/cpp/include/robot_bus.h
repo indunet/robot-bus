@@ -45,12 +45,6 @@ typedef struct RobotBusActionMessage {
   char *action_name;
 } RobotBusActionMessage;
 
-typedef struct RobotBusActionPhase {
-  char *phase;
-  uint8_t *body;
-  size_t body_len;
-} RobotBusActionPhase;
-
 typedef struct RobotBusNodeOptions {
   const char *host;
   const char *transport;
@@ -154,9 +148,8 @@ typedef void (*RobotBusMsgCallback)(const uint8_t *data, size_t len, void *user)
 typedef void (*RobotBusTimerCallback)(void *user);
 typedef int (*RobotBusServiceHandler)(const uint8_t *data, size_t len, uint8_t **out_data,
                                       size_t *out_len, void *user);
-typedef int (*RobotBusActionHandler)(const uint8_t *data, size_t len,
-                                     RobotBusActionPhase **out_phases, size_t *out_count,
-                                     void *user);
+/** ctx is borrowed for the call. Publish feedback through ctx and return one result
+ * allocated with robot_bus_alloc_bytes (NULL for zero bytes). Nonzero status aborts the goal. */
 typedef int (*RobotBusActionLiveHandler)(const uint8_t *data, size_t len,
                                          RobotBusActionGoalContext *ctx, uint8_t **out_result,
                                          size_t *out_len, void *user);
@@ -173,9 +166,7 @@ ROBOT_BUS_API void robot_bus_free_string(char *s);
 ROBOT_BUS_API void robot_bus_free_bytes(uint8_t *data, size_t len);
 ROBOT_BUS_API uint8_t *robot_bus_alloc_bytes(size_t len);
 ROBOT_BUS_API char *robot_bus_dup_string(const char *s);
-ROBOT_BUS_API RobotBusActionPhase *robot_bus_alloc_action_phases(size_t count);
 ROBOT_BUS_API void robot_bus_action_messages_free(RobotBusActionMessage *msgs, size_t count);
-ROBOT_BUS_API void robot_bus_action_phases_free(RobotBusActionPhase *phases, size_t count);
 
 ROBOT_BUS_API int robot_bus_message_xsub_endpoint(const char *host, const char *transport,
                                                   char **out);
@@ -329,13 +320,6 @@ ROBOT_BUS_API RobotBusServiceClient *robot_bus_node_create_client_with_qos(Robot
                                                                           const char *service_name,
                                                                           int32_t depth);
 /** Returns opaque handle (NULL on error). */
-ROBOT_BUS_API RobotBusActionServerHandle *robot_bus_node_create_action_server(
-    RobotBusNode *n, const char *action_name, RobotBusActionHandler handler, void *user,
-    const RobotBusCallbackGroup *group);
-/** depth <= 0 keeps default action HWM; depth > 0 maps to KeepLast depth. */
-ROBOT_BUS_API RobotBusActionServerHandle *robot_bus_node_create_action_server_with_qos(
-    RobotBusNode *n, const char *action_name, RobotBusActionHandler handler, void *user,
-    const RobotBusCallbackGroup *group, int32_t depth);
 ROBOT_BUS_API RobotBusActionServerHandle *robot_bus_node_create_action_server_live(
     RobotBusNode *n, const char *action_name, RobotBusActionLiveHandler handler, void *user,
     const RobotBusCallbackGroup *group);

@@ -1,24 +1,21 @@
 //! Node entity creation (pub/sub/timer/service/action) C ABI.
 
-use std::ffi::CStr;
 use std::os::raw::{c_char, c_int, c_void};
 use std::ptr;
 use std::sync::Arc;
 use std::time::Duration;
 
 use robot_bus::runtime::{
-    ActionGoalHandler, ActionGoalLiveHandler, CallbackGroupType, QosProfile, ServiceHandler,
-    TimerCallback,
+    ActionGoalHandler, CallbackGroupType, QosProfile, ServiceHandler, TimerCallback,
 };
 
 use crate::clients::{
-    RobotBusActionClient, RobotBusActionGoalContext, RobotBusActionHandler,
-    RobotBusActionLiveHandler, RobotBusActionPhase, RobotBusActionServerHandle,
-    RobotBusCallbackGroup, RobotBusMsgCallback, RobotBusServiceClient, RobotBusServiceHandle,
-    RobotBusServiceHandler, RobotBusSubscriptionHandle, RobotBusTimerCallback, RobotBusTimerHandle,
-    RobotBusTopicPublisher,
+    RobotBusActionClient, RobotBusActionGoalContext, RobotBusActionLiveHandler,
+    RobotBusActionServerHandle, RobotBusCallbackGroup, RobotBusMsgCallback, RobotBusServiceClient,
+    RobotBusServiceHandle, RobotBusServiceHandler, RobotBusSubscriptionHandle,
+    RobotBusTimerCallback, RobotBusTimerHandle, RobotBusTopicPublisher,
 };
-use crate::ffi::{bus_err, clear_error, cstr_req, err, ok, robot_bus_free_string, set_error};
+use crate::ffi::{bus_err, clear_error, cstr_req, err, ok, set_error};
 use crate::node::RobotBusNode;
 
 fn topic_qos(depth: i32, transient_local: c_int) -> Option<QosProfile> {
@@ -404,104 +401,6 @@ pub extern "C" fn robot_bus_node_create_client_with_qos(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn robot_bus_node_create_action_server(
-    n: *mut RobotBusNode,
-    action_name: *const c_char,
-    handler: RobotBusActionHandler,
-    user: *mut c_void,
-    group: *const RobotBusCallbackGroup,
-) -> *mut RobotBusActionServerHandle {
-    robot_bus_node_create_action_server_with_qos(n, action_name, handler, user, group, 0)
-}
-
-/** `depth <= 0` keeps the node action HWM; `depth > 0` maps to KeepLast. */
-#[unsafe(no_mangle)]
-pub extern "C" fn robot_bus_node_create_action_server_with_qos(
-    n: *mut RobotBusNode,
-    action_name: *const c_char,
-    handler: RobotBusActionHandler,
-    user: *mut c_void,
-    group: *const RobotBusCallbackGroup,
-    depth: i32,
-) -> *mut RobotBusActionServerHandle {
-    if n.is_null() {
-        set_error("null node");
-        return ptr::null_mut();
-    }
-    let Some(handler_fn) = handler else {
-        set_error("null handler");
-        return ptr::null_mut();
-    };
-    let action_name = match cstr_req(action_name) {
-        Ok(s) => s,
-        Err(_) => return ptr::null_mut(),
-    };
-    let user = user as usize;
-    let cb: ActionGoalHandler = Arc::new(move |payload| {
-        let mut out_phases: *mut RobotBusActionPhase = ptr::null_mut();
-        let mut out_count: usize = 0;
-        let rc = unsafe {
-            handler_fn(
-                payload.as_ptr(),
-                payload.len(),
-                &mut out_phases,
-                &mut out_count,
-                user as *mut c_void,
-            )
-        };
-        if rc != 0 || out_phases.is_null() || out_count == 0 {
-            return Vec::new();
-        }
-        let phases = unsafe { Vec::from_raw_parts(out_phases, out_count, out_count) };
-        phases
-            .into_iter()
-            .map(|p| {
-                let phase = if p.phase.is_null() {
-                    String::new()
-                } else {
-                    unsafe { CStr::from_ptr(p.phase) }
-                        .to_string_lossy()
-                        .into_owned()
-                };
-                let body = if p.body.is_null() || p.body_len == 0 {
-                    Vec::new()
-                } else {
-                    unsafe { Vec::from_raw_parts(p.body, p.body_len, p.body_len) }
-                };
-                robot_bus_free_string(p.phase);
-                (phase, body)
-            })
-            .collect()
-    });
-    let group = if group.is_null() {
-        None
-    } else {
-        Some(&unsafe { &*group }.inner)
-    };
-    match if depth > 0 {
-        unsafe { &mut *n }.inner.create_action_server_raw_with_qos(
-            action_name,
-            QosProfile::keep_last(depth),
-            cb,
-            group,
-        )
-    } else {
-        unsafe { &mut *n }
-            .inner
-            .create_action_server_raw(action_name, cb, group)
-    } {
-        Ok(inner) => {
-            clear_error();
-            Box::into_raw(Box::new(RobotBusActionServerHandle { inner }))
-        }
-        Err(e) => {
-            set_error(e.to_string());
-            ptr::null_mut()
-        }
-    }
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn robot_bus_node_create_action_server_live(
     n: *mut RobotBusNode,
     action_name: *const c_char,
@@ -535,7 +434,7 @@ pub extern "C" fn robot_bus_node_create_action_server_live_with_qos(
         Err(_) => return ptr::null_mut(),
     };
     let user = user as usize;
-    let cb: ActionGoalLiveHandler = Arc::new(move |payload, ctx| {
+    let cb: ActionGoalHandler = Arc::new(move |payload, ctx| {
         let mut wrapped = RobotBusActionGoalContext { inner: ctx.clone() };
         let mut out_data: *mut u8 = ptr::null_mut();
         let mut out_len: usize = 0;
@@ -549,7 +448,12 @@ pub extern "C" fn robot_bus_node_create_action_server_live_with_qos(
                 user as *mut c_void,
             )
         };
-        if rc != 0 || out_data.is_null() {
+        if rc != 0 || (out_len != 0 && out_data.is_null()) {
+            return robot_bus::errors::rpc_error_body(&robot_bus::BusError::ActionAborted(
+                "action handler failed".into(),
+            ));
+        }
+        if out_data.is_null() {
             return Vec::new();
         }
         unsafe { Vec::from_raw_parts(out_data, out_len, out_len) }
@@ -560,18 +464,16 @@ pub extern "C" fn robot_bus_node_create_action_server_live_with_qos(
         Some(&unsafe { &*group }.inner)
     };
     match if depth > 0 {
-        unsafe { &mut *n }
-            .inner
-            .create_action_server_raw_live_with_qos(
-                action_name,
-                QosProfile::keep_last(depth),
-                cb,
-                group,
-            )
+        unsafe { &mut *n }.inner.create_action_server_raw_with_qos(
+            action_name,
+            QosProfile::keep_last(depth),
+            cb,
+            group,
+        )
     } else {
         unsafe { &mut *n }
             .inner
-            .create_action_server_raw_live(action_name, cb, group)
+            .create_action_server_raw(action_name, cb, group)
     } {
         Ok(inner) => {
             clear_error();

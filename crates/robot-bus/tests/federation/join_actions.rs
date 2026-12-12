@@ -218,18 +218,18 @@ fn configuring_both_sides_runs_each_goal_once() {
     let (ha, hb) = (hits_a.clone(), hits_b.clone());
     let w_a = WorkerThread::spawn_action(
         "act.a",
-        Arc::new(move |body| {
+        Arc::new(move |body, _| {
             ha.fetch_add(1, Ordering::SeqCst);
-            vec![("RESULT".into(), [b"a:", body].concat())]
+            [b"a:", body].concat()
         }),
         &connect_addr(&broker_a.action.backend_bind),
     )
     .expect("worker a");
     let w_b = WorkerThread::spawn_action(
         "act.b",
-        Arc::new(move |body| {
+        Arc::new(move |body, _| {
             hb.fetch_add(1, Ordering::SeqCst);
-            vec![("RESULT".into(), [b"b:", body].concat())]
+            [b"b:", body].concat()
         }),
         &connect_addr(&broker_b.action.backend_bind),
     )

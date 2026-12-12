@@ -25,7 +25,7 @@ use robot_bus::ActionKind;
 use robot_bus::action_bus::ActionMessage;
 use robot_bus::errors::{BusError, Result, rpc_error_body};
 use robot_bus::runtime::{
-    ActionGoalLiveHandler, MessageCallback, QosProfile, RawActionFeedbackCallback, ServiceHandler,
+    ActionGoalHandler, MessageCallback, QosProfile, RawActionFeedbackCallback, ServiceHandler,
     TopicPublisherRaw,
 };
 use robot_bus::runtime::{CallbackGroup, WorkerPool};
@@ -469,7 +469,7 @@ where
             ctx.ros_entities.push(Box::new(Arc::clone(&ros_client)));
             let accept_timeout = ctx.accept_timeout;
             let result_timeout = ctx.result_timeout;
-            let handler: ActionGoalLiveHandler = Arc::new(move |body, ctx| {
+            let handler: ActionGoalHandler = Arc::new(move |body, ctx| {
                 health.rpc_start();
                 let result = decode_proto(body, "action goal")
                     .and_then(|goal| mapper.bus_goal_to_ros(&goal))
@@ -486,7 +486,7 @@ where
                 health.rpc_finish(result.as_ref().err());
                 result.unwrap_or_else(|e| rpc_error_body(&e))
             });
-            let _ = ctx.bus_node.create_action_server_raw_live_with_qos(
+            let _ = ctx.bus_node.create_action_server_raw_with_qos(
                 ctx.bus_action,
                 QosProfile::keep_last(ctx.bus_qos.hwm()),
                 handler,

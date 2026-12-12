@@ -26,11 +26,7 @@ interface RobotBusC extends Library {
 
     Pointer robot_bus_dup_string(String s);
 
-    Pointer robot_bus_alloc_action_phases(long count);
-
     void robot_bus_action_messages_free(Pointer msgs, long count);
-
-    void robot_bus_action_phases_free(Pointer phases, long count);
 
     int robot_bus_message_xsub_endpoint(String host, String transport, PointerByReference out);
 
@@ -212,11 +208,19 @@ interface RobotBusC extends Library {
 
     Pointer robot_bus_node_create_client_with_qos(Pointer n, String serviceName, int depth);
 
-    Pointer robot_bus_node_create_action_server(
-            Pointer n, String actionName, ActionCb handler, Pointer user, Pointer group);
+    Pointer robot_bus_node_create_action_server_live_with_qos(
+            Pointer n,
+            String actionName,
+            ActionLiveCb handler,
+            Pointer user,
+            Pointer group,
+            int depth);
 
-    Pointer robot_bus_node_create_action_server_with_qos(
-            Pointer n, String actionName, ActionCb handler, Pointer user, Pointer group, int depth);
+    int robot_bus_action_goal_context_cancel_requested(Pointer ctx);
+
+    void robot_bus_action_goal_context_publish_feedback(Pointer ctx, byte[] data, long len);
+
+    Pointer robot_bus_action_goal_context_goal_id(Pointer ctx);
 
     int robot_bus_node_destroy_action_server(Pointer n, Pointer handle);
 
@@ -359,12 +363,13 @@ interface RobotBusC extends Library {
                 Pointer user);
     }
 
-    interface ActionCb extends Callback {
+    interface ActionLiveCb extends Callback {
         int invoke(
                 Pointer data,
                 long len,
-                PointerByReference outPhases,
-                LongByReference outCount,
+                Pointer ctx,
+                PointerByReference outData,
+                LongByReference outLen,
                 Pointer user);
     }
 
@@ -531,22 +536,6 @@ interface RobotBusC extends Library {
         }
 
         public ActionMessageStruct(Pointer p) {
-            super(p);
-            read();
-        }
-    }
-
-    @Structure.FieldOrder({"phase", "body", "bodyLen"})
-    class ActionPhaseStruct extends Structure {
-        public Pointer phase;
-        public Pointer body;
-        public long bodyLen;
-
-        public ActionPhaseStruct() {
-            super();
-        }
-
-        public ActionPhaseStruct(Pointer p) {
             super(p);
             read();
         }

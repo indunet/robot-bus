@@ -437,7 +437,7 @@ fn service_bus_nav_msgs_set_map_and_get_plan() {
 fn action_bus_pose2d_goal_proto() {
     let (_guard, broker) = start_bus();
 
-    let handler: Arc<dyn Fn(&[u8]) -> Vec<(String, Vec<u8>)> + Send + Sync> = Arc::new(|body| {
+    let handler: robot_bus::ActionGoalHandler = Arc::new(|body, ctx| {
         let goal = Pose2D::decode(body).expect("decode Pose2D goal");
         let progress = Int32 { data: 50 }.encode_to_vec();
         let result = Pose2D {
@@ -446,7 +446,8 @@ fn action_bus_pose2d_goal_proto() {
             theta: goal.theta + 0.1,
         }
         .encode_to_vec();
-        vec![("FEEDBACK".into(), progress), ("RESULT".into(), result)]
+        ctx.publish_feedback(&progress);
+        result
     });
     let worker = WorkerThread::spawn_action("act.goto", handler, &broker.action.backend_bind)
         .expect("worker");

@@ -152,14 +152,14 @@ Node node = Node.ws("web-client");
 
 ### Service / Action (typed)
 
+Action handlers take `(goal, ctx)`, publish updates with `ctx.publishFeedback(...)`, poll `ctx.cancelRequested()` and return a single result. Raw handlers use `byte[]` and `ActionGoalContext`. Typed handlers receive a `TypedActionGoalContext<Feedback>`. Use the context only during the handler call.
+
 ```java
-import org.indunet.robot.bus.TypedActionPhase;
 import org.indunet.robot.bus.example_interfaces.action.v1.FibonacciFeedback;
 import org.indunet.robot.bus.example_interfaces.action.v1.FibonacciGoal;
 import org.indunet.robot.bus.example_interfaces.action.v1.FibonacciResult;
 import org.indunet.robot.bus.std_srvs.srv.v1.SetBoolRequest;
 import org.indunet.robot.bus.std_srvs.srv.v1.SetBoolResponse;
-import java.util.List;
 
 node.createService(
     "/set_bool",
@@ -175,12 +175,14 @@ var svc = node.createClient("/set_bool", SetBoolRequest.class, SetBoolResponse.c
 
 node.createActionServer(
     "/fibonacci",
-    goal -> {
-      // return FEEDBACK / RESULT etc. phases
-      return List.of(
-          new TypedActionPhase(
-              "RESULT",
-              FibonacciResult.newBuilder().addSequence(goal.getOrder()).build()));
+    (goal, ctx) -> {
+      var result = FibonacciResult.newBuilder();
+      for (int i = 0; i < goal.getOrder() && !ctx.cancelRequested(); i++) {
+        result.addSequence(i < 2 ? i : result.getSequence(i - 1) + result.getSequence(i - 2));
+        ctx.publishFeedback(FibonacciFeedback.newBuilder()
+            .addAllSequence(result.getSequenceList()).build());
+      }
+      return result.build();
     },
     FibonacciGoal.class,
     FibonacciFeedback.class,
@@ -189,7 +191,11 @@ node.createActionServer(
 var act =
     node.createActionClient(
         "/fibonacci", FibonacciGoal.class, FibonacciFeedback.class, FibonacciResult.class);
-// List<TypedActionMessage> events = act.sendGoal(FibonacciGoal.newBuilder().setOrder(5).build(), null, 10.0);
+node.start();
+try (var handle = act.sendGoal(FibonacciGoal.newBuilder().setOrder(5).build(),
+                               null, 10.0, feedback -> System.out.println(feedback.getSequenceList()))) {
+    FibonacciResult result = handle.result(10.0);
+}
 ```
 
 ### Executor / callback group

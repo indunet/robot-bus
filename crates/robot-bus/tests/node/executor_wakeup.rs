@@ -54,12 +54,10 @@ fn action_result_is_sent_without_waiting_for_poll_timeout() {
     executor
         .register_action(
             "wake.action",
-            Arc::new(|body| {
+            Arc::new(|body, ctx| {
                 thread::sleep(HANDLER_WORK);
-                vec![
-                    ("FEEDBACK".into(), b"f".to_vec()),
-                    ("RESULT".into(), body.to_vec()),
-                ]
+                ctx.publish_feedback(b"f");
+                body.to_vec()
             }),
             CallbackGroup::mutually_exclusive(),
             Some(&broker.action_backend),

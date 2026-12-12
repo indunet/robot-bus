@@ -401,24 +401,29 @@ Raw bytes: `create_service_raw` / `create_client_raw`. KeepLast: `create_service
 
 ## Action bus
 
-Also on `Node`: typed `create_action_server` / `create_action_client` → `server_node.spin()`. The client uses a ROS 2–style `GoalHandle`: `send_goal` returns immediately, feedback callbacks run as feedback arrives, and the handle waits for the result independently.
+Use `Node::create_action_server::<A, _>` to register `handler(goal, ctx) -> A::Result`. Publish updates with `ctx.publish_feedback(&feedback)`, check `ctx.cancel_requested()` while working and return one result. See the [Fibonacci server](../../examples/action_fibonacci/rust/server.rs).
+
+On the client, `send_goal` returns a `GoalHandle` immediately. The callback receives updates as they arrive. Call `wait_result()` to wait for the final result.
 
 ```rust
+use std::sync::Arc;
 use std::time::Duration;
 use robot_bus::example_interfaces::action::v1::{Fibonacci, FibonacciGoal};
 use robot_bus::Node;
 
 fn main() -> robot_bus::Result<()> {
     let mut node = Node::new("act_client");
-    let client = node.create_action_client::<Fibonacci>("fibonacci")?;
+    let client = node.create_action_client::<Fibonacci>("/examples/fibonacci")?;
     let goal = client.send_goal(
         &FibonacciGoal { order: 5 },
-        |feedback| println!("feedback: {:?}", feedback.sequence),
+        None,
+        Some(Duration::from_secs(10)),
+        Some(Arc::new(|feedback| println!("feedback: {:?}", feedback.sequence))),
     )?; // GoalHandle returns immediately
 
     // Callable from other control paths; this is a best-effort request, not server confirmation.
     // goal.cancel()?;
-    let result = goal.result(Some(Duration::from_secs(10)))?;
+    let result = goal.wait_result()?;
     assert_eq!(result.sequence, vec![0, 1, 1, 2, 3]);
     Ok(())
 }
@@ -426,7 +431,7 @@ fn main() -> robot_bus::Result<()> {
 
 Full runnable programs: [`examples/service_set_bool/`](../../examples/service_set_bool/), [`examples/action_fibonacci/`](../../examples/action_fibonacci/).
 
-Raw bytes: `create_action_server_raw` / `create_action_client_raw`. KeepLast: `create_action_server_with_qos` / `create_action_client_with_qos` (and `*_raw_with_qos`). ZMQ `cancel()` sends an explicit `CANCEL` frame; gRPC `cancel()` cancels the corresponding server stream—neither guarantees “server acknowledged cancel”.
+Raw servers registered through `create_action_server_raw`, `Executor::register_action` or a standalone `ActionWorker` use `ActionGoalHandler`. It takes `&[u8]` and `&ActionGoalContext` and returns one `Vec<u8>`. If you drive a worker with `serve_once`, keep polling during the goal to deliver feedback and receive cancellation. Both typed and raw Node APIs have `_with_qos` variants. Cancellation is best effort. The handler decides when to stop.
 
 ---
 
@@ -525,12 +530,15 @@ let client = node.create_client_raw("svc.echo")?;
 let reply = client.call(b"ping", Some(Duration::from_secs(2)))?;
 
 let action = node.create_action_client_raw("act.navigate")?;
-let goal = action.send_goal(b"goal", |feedback| {
-    println!("feedback: {} bytes", feedback.len());
-})?;
-let result = goal.result(Some(Duration::from_secs(10)))?;
+let goal = action.send_goal(
+    b"goal",
+    None,
+    Some(Duration::from_secs(10)),
+    Some(Arc::new(|feedback| println!("feedback: {} bytes", feedback.body.len()))),
+)?;
+let result = goal.wait_result()?;
 
-// Subscriptions and action feedback callbacks need spin; result waits independently
+// Drive subscription callbacks.
 node.spin()?;
 ```
 

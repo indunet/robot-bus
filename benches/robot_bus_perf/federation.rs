@@ -361,11 +361,9 @@ fn bench_fed_action(
     let name = "perf.federation.act";
     let worker = match WorkerThread::spawn_action(
         name,
-        Arc::new(|body| {
-            vec![
-                ("FEEDBACK".into(), b"f".to_vec()),
-                ("RESULT".into(), body.to_vec()),
-            ]
+        Arc::new(|body, ctx| {
+            ctx.publish_feedback(b"f");
+            body.to_vec()
         }),
         &connect_addr(&broker_b.action.backend_bind),
     ) {

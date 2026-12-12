@@ -7,7 +7,6 @@ import com.sun.jna.Structure;
 import com.sun.jna.ptr.LongByReference;
 import com.sun.jna.ptr.PointerByReference;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
@@ -17,7 +16,8 @@ public final class Node implements AutoCloseable {
     private final CopyOnWriteArrayList<RobotBusC.MsgCb> msgCallbacks = new CopyOnWriteArrayList<>();
     private final CopyOnWriteArrayList<RobotBusC.TimerCb> timerCallbacks = new CopyOnWriteArrayList<>();
     private final CopyOnWriteArrayList<RobotBusC.ServiceCb> serviceHandlers = new CopyOnWriteArrayList<>();
-    private final CopyOnWriteArrayList<RobotBusC.ActionCb> actionHandlers = new CopyOnWriteArrayList<>();
+    private final CopyOnWriteArrayList<RobotBusC.ActionLiveCb> actionHandlers =
+            new CopyOnWriteArrayList<>();
 
     public Node(String name) {
         this(name, null);
@@ -416,61 +416,45 @@ public final class Node implements AutoCloseable {
     /** {@code qosDepth <= 0} keeps the default action HWM; {@code qosDepth > 0} sets KeepLast depth. */
     public ActionServerHandle createActionServer(
             String actionName, ActionHandler handler, CallbackGroup group, int qosDepth) {
-        RobotBusC.ActionCb cb =
-                (data, len, outPhases, outCount, user) -> {
+        RobotBusC.ActionLiveCb cb =
+                (data, len, ctx, outData, outLen, user) -> {
+                    ActionGoalContext context = new ActionGoalContext(ctx);
                     try {
                         byte[] body =
                                 (data != null && len > 0)
                                         ? data.getByteArray(0, (int) len)
                                         : new byte[0];
-                        List<ActionPhase> phases = handler.handle(body);
-                        outCount.setValue(phases.size());
-                        if (phases.isEmpty()) {
-                            outPhases.setValue(null);
-                            return 0;
+                        byte[] result = handler.handle(body, context);
+                        if (result == null) {
+                            throw new IllegalArgumentException("action result cannot be null");
                         }
-                        Pointer arr =
-                                RobotBusC.Holder.INSTANCE.robot_bus_alloc_action_phases(phases.size());
-                        if (arr == null) {
-                            outPhases.setValue(null);
-                            outCount.setValue(0);
-                            return -1;
-                        }
-                        long stride = new RobotBusC.ActionPhaseStruct().size();
-                        for (int i = 0; i < phases.size(); i++) {
-                            ActionPhase phase = phases.get(i);
-                            RobotBusC.ActionPhaseStruct item =
-                                    new RobotBusC.ActionPhaseStruct(arr.share(i * stride));
-                            item.phase = RobotBusC.Holder.INSTANCE.robot_bus_dup_string(phase.getPhase());
-                            item.bodyLen = phase.getBody().length;
-                            item.body = NativeUtils.allocReplyBytes(phase.getBody());
-                            item.write();
-                        }
-                        outPhases.setValue(arr);
+                        outLen.setValue(result.length);
+                        outData.setValue(NativeUtils.allocReplyBytes(result));
                         return 0;
                     } catch (Exception e) {
-                        outPhases.setValue(null);
-                        outCount.setValue(0);
+                        outData.setValue(null);
+                        outLen.setValue(0);
                         return -1;
+                    } finally {
+                        context.invalidate();
                     }
                 };
         actionHandlers.add(cb);
         return new ActionServerHandle(
                 ptr,
                 Errors.checkPtr(
-                        RobotBusC.Holder.INSTANCE.robot_bus_node_create_action_server_with_qos(
+                        RobotBusC.Holder.INSTANCE.robot_bus_node_create_action_server_live_with_qos(
                                 ptr, actionName, cb, null, group != null ? group.raw() : null, qosDepth),
                         "create_action_server"));
     }
 
     /**
-     * Typed action server: handler receives a goal message and returns {@link TypedActionPhase}
-     * list (typically FEEDBACK / RESULT).
+     * Typed streaming action server. Publish feedback through the context and return one result.
      */
     public <Goal extends MessageLite, Feedback extends MessageLite, Result extends MessageLite>
             ActionServerHandle createActionServer(
                     String actionName,
-                    TypedActionHandler<Goal> handler,
+                    TypedActionHandler<Goal, Feedback, Result> handler,
                     Class<Goal> goalType,
                     Class<Feedback> feedbackType,
                     Class<Result> resultType) {
@@ -480,7 +464,7 @@ public final class Node implements AutoCloseable {
     public <Goal extends MessageLite, Feedback extends MessageLite, Result extends MessageLite>
             ActionServerHandle createActionServer(
                     String actionName,
-                    TypedActionHandler<Goal> handler,
+                    TypedActionHandler<Goal, Feedback, Result> handler,
                     Class<Goal> goalType,
                     Class<Feedback> feedbackType,
                     Class<Result> resultType,
@@ -488,37 +472,20 @@ public final class Node implements AutoCloseable {
         ProtoCodec.requireMessageType(goalType, "goalType");
         ProtoCodec.requireMessageType(feedbackType, "feedbackType");
         ProtoCodec.requireMessageType(resultType, "resultType");
-        @SuppressWarnings("unchecked")
-        Class<Goal> goalT = (Class<Goal>) goalType;
         return createActionServer(
                 actionName,
-                payload -> {
-                    Goal goal = ProtoCodec.tryParse(goalT, payload);
-                    if (goal == null) {
-                        return Collections.singletonList(new ActionPhase("RESULT", new byte[0]));
+                (payload, context) -> {
+                    Goal goal = ProtoCodec.parse(goalType, payload);
+                    Result result =
+                            handler.handle(goal, new TypedActionGoalContext<>(context, feedbackType));
+                    if (!resultType.isInstance(result)) {
+                        throw new IllegalArgumentException(
+                                "RESULT must be "
+                                        + resultType.getSimpleName()
+                                        + ", got "
+                                        + (result == null ? "null" : result.getClass().getSimpleName()));
                     }
-                    List<TypedActionPhase> replies = handler.handle(goal);
-                    List<ActionPhase> out = new ArrayList<>(replies.size());
-                    for (TypedActionPhase phase : replies) {
-                        String phaseU = phase.getPhase() != null ? phase.getPhase().toUpperCase() : "";
-                        MessageLite body = phase.getBody();
-                        if ("FEEDBACK".equals(phaseU) && !feedbackType.isInstance(body)) {
-                            throw new IllegalArgumentException(
-                                    "FEEDBACK must be "
-                                            + feedbackType.getSimpleName()
-                                            + ", got "
-                                            + body.getClass().getSimpleName());
-                        }
-                        if ("RESULT".equals(phaseU) && !resultType.isInstance(body)) {
-                            throw new IllegalArgumentException(
-                                    "RESULT must be "
-                                            + resultType.getSimpleName()
-                                            + ", got "
-                                            + body.getClass().getSimpleName());
-                        }
-                        out.add(new ActionPhase(phase.getPhase(), ProtoCodec.encode(body)));
-                    }
-                    return out;
+                    return ProtoCodec.encode(result);
                 },
                 group);
     }

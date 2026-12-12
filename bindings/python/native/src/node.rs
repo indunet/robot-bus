@@ -6,6 +6,7 @@ use std::time::Duration;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyType};
 
+use robot_bus::errors::{BusError, rpc_error_body};
 use robot_bus::runtime::{
     ActionGoalContext, ActionGoalHandler, Node as RustNode, NodeOptions as RustNodeOptions,
     QosProfile,
@@ -500,88 +501,41 @@ impl PyNode {
         Ok(PyNodeServiceClient { inner })
     }
 
-    /// Register an action server (ROS 2–style `create_action_server`).
-    ///
-    /// Batch (`streaming=False`, default): `handler(payload: bytes) -> list[tuple[str, bytes]]`
-    /// where each tuple is `(phase, body)` and `phase` is typically `"FEEDBACK"` / `"RESULT"`.
-    ///
-    /// Streaming (`streaming=True`): `handler(payload: bytes, ctx: ActionGoalContext) -> bytes`
-    /// (RESULT body). Call `ctx.publish_feedback` during the goal; poll `ctx.cancel_requested`.
-    #[pyo3(signature = (action_name, handler, callback_group=None, qos_depth=None, streaming=false))]
+    /// Register `handler(payload: bytes, ctx: ActionGoalContext) -> bytes`.
+    /// Publish feedback and poll for cancellation before returning the result body.
+    #[pyo3(signature = (action_name, handler, callback_group=None, qos_depth=None))]
     fn create_action_server(
         slf: &Bound<'_, Self>,
         action_name: &str,
         handler: Py<PyAny>,
         callback_group: Option<&PyCallbackGroup>,
         qos_depth: Option<i32>,
-        streaming: bool,
     ) -> PyResult<PyActionServerHandle> {
-        use robot_bus::runtime::ActionGoalLiveHandler;
+        let cb: ActionGoalHandler = Arc::new(move |payload, ctx| {
+            Python::with_gil(|py| {
+                Py::new(py, PyActionGoalContext { inner: ctx.clone() })
+                    .and_then(|py_ctx| handler.call1(py, (PyBytes::new(py, payload), py_ctx)))
+                    .and_then(|obj| obj.extract::<Vec<u8>>(py))
+                    .unwrap_or_else(|err| {
+                        // Empty bytes are a valid protobuf result, not an error.
+                        err.print(py);
+                        rpc_error_body(&BusError::ActionAborted(
+                            "Python action handler failed".into(),
+                        ))
+                    })
+            })
+        });
         let handle = {
             let mut this = slf.borrow_mut();
             let group = callback_group.map(|g| &g.inner);
-            if streaming {
-                let cb: ActionGoalLiveHandler = Arc::new(move |payload, ctx| {
-                    Python::with_gil(|py| {
-                        let py_ctx = match Py::new(py, PyActionGoalContext { inner: ctx.clone() }) {
-                            Ok(obj) => obj,
-                            Err(err) => {
-                                err.print(py);
-                                return Vec::new();
-                            }
-                        };
-                        let args = (PyBytes::new(py, payload), py_ctx);
-                        match handler.call1(py, args) {
-                            Ok(obj) => obj.extract::<Vec<u8>>(py).unwrap_or_else(|err| {
-                                err.print(py);
-                                Vec::new()
-                            }),
-                            Err(err) => {
-                                err.print(py);
-                                Vec::new()
-                            }
-                        }
-                    })
-                });
-                match qos_depth.filter(|d| *d > 0) {
-                    Some(depth) => this.inner.create_action_server_raw_live_with_qos(
-                        action_name,
-                        QosProfile::keep_last(depth),
-                        cb,
-                        group,
-                    ),
-                    None => this
-                        .inner
-                        .create_action_server_raw_live(action_name, cb, group),
-                }
-            } else {
-                let cb: ActionGoalHandler = Arc::new(move |payload| {
-                    Python::with_gil(|py| {
-                        let args = (PyBytes::new(py, payload),);
-                        match handler.call1(py, args) {
-                            Ok(obj) => match obj.extract::<Vec<(String, Vec<u8>)>>(py) {
-                                Ok(replies) => replies,
-                                Err(err) => {
-                                    err.print(py);
-                                    Vec::new()
-                                }
-                            },
-                            Err(err) => {
-                                err.print(py);
-                                Vec::new()
-                            }
-                        }
-                    })
-                });
-                match qos_depth.filter(|d| *d > 0) {
-                    Some(depth) => this.inner.create_action_server_raw_with_qos(
-                        action_name,
-                        QosProfile::keep_last(depth),
-                        cb,
-                        group,
-                    ),
-                    None => this.inner.create_action_server_raw(action_name, cb, group),
-                }
+            match qos_depth.filter(|d| *d > 0) {
+                Some(depth) => this.inner.create_action_server_raw_with_qos(
+                    action_name,
+                    QosProfile::keep_last(depth),
+                    cb,
+                    group,
+                ),
+                None => this.inner.create_action_server_raw(action_name, cb, group),
             }
             .map_err(bus_err)?
         };
@@ -633,8 +587,9 @@ impl PyNode {
         self.inner.wait_for_message(topic, timeout).map_err(bus_err)
     }
 
-    fn spin(&mut self) -> PyResult<()> {
-        self.inner.spin().map_err(bus_err)
+    fn spin(&mut self, py: Python<'_>) -> PyResult<()> {
+        // Action handlers run on workers that need the GIL even for a single-threaded node.
+        py.allow_threads(|| self.inner.spin()).map_err(bus_err)
     }
 
     /// Drive the executor on a background thread (ZMQ nodes).

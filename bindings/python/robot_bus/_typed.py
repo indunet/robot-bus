@@ -8,7 +8,7 @@ SerializeToString / ParseFromString around the native raw API.
 from __future__ import annotations
 
 import logging
-from typing import Any, Callable, Optional, Type, TypeVar
+from typing import Any, Callable, Generic, Optional, Type, TypeVar
 
 from google.protobuf.message import Message
 
@@ -145,6 +145,37 @@ class TypedServiceClient:
             f"TypedServiceClient(service_name={self.service_name!r}, "
             f"request={self._request_type.__name__}, "
             f"response={self._response_type.__name__})"
+        )
+
+
+def _encode_action_reply(phase: str, body: Message, expected: Type[Message]) -> bytes:
+    if not isinstance(body, expected):
+        raise TypeError(
+            f"{phase} must be {expected.__name__}, got {type(body).__name__}"
+        )
+    return _encode(body)
+
+
+class TypedActionGoalContext(Generic[MsgT]):
+    """Server-side context for one streaming goal, valid during the handler."""
+
+    __slots__ = ("_inner", "_feedback_type")
+
+    def __init__(self, inner: Any, feedback_type: Type[MsgT]) -> None:
+        self._inner = inner
+        self._feedback_type = feedback_type
+
+    def goal_id(self) -> str:
+        return self._inner.goal_id()
+
+    def cancel_requested(self) -> bool:
+        """Check whether the client has requested cancellation of this goal."""
+        return self._inner.cancel_requested()
+
+    def publish_feedback(self, feedback: MsgT) -> None:
+        """Send a typed progress update without waiting for the handler to return."""
+        self._inner.publish_feedback(
+            _encode_action_reply("FEEDBACK", feedback, self._feedback_type)
         )
 
 
@@ -456,15 +487,20 @@ def install_typed_node_api(Node: Any) -> None:
     def create_action_server(
         self,
         action_name: str,
-        handler: Callable[..., Any],
+        handler: Callable[[Any, Any], Any],
         callback_group: Any = None,
         qos_depth: Any = None,
-        streaming: bool = False,
         *,
         goal_type: Any = None,
         feedback_type: Any = None,
         result_type: Any = None,
     ):
+        """Register a streaming action server with ``handler(goal, ctx) -> result``.
+
+        Call ``ctx.publish_feedback(msg)`` and poll ``ctx.cancel_requested()``
+        while working, then return one result. Specify all three protobuf
+        types for typed messages or omit them for raw bytes.
+        """
         types = _action_types(
             goal_type,
             feedback_type,
@@ -472,50 +508,22 @@ def install_typed_node_api(Node: Any) -> None:
             what="create_action_server",
         )
 
-        def _raw_act(cb: Callable[..., Any]):
-            kwargs: dict = {}
-            if qos_depth is not None:
-                kwargs["qos_depth"] = qos_depth
-            if streaming:
-                kwargs["streaming"] = True
-            return _raw_create_action_server(
-                self, action_name, cb, callback_group, **kwargs
-            )
-
         if types is None:
-            return _raw_act(handler)
+            return _raw_create_action_server(
+                self, action_name, handler, callback_group, qos_depth
+            )
         goal_t, fb_t, res_t = types
 
-        def _wrapped(payload: bytes):
+        def _wrapped(payload: bytes, context: Any) -> bytes:
             goal = _decode(goal_t, payload)
             if goal is None:
-                return [("RESULT", b"")]
-            replies = handler(goal)
-            out = []
-            for phase, body in replies:
-                phase_u = phase.upper() if isinstance(phase, str) else phase
-                if phase_u == "FEEDBACK":
-                    if not isinstance(body, fb_t):
-                        raise TypeError(
-                            f"FEEDBACK must be {fb_t.__name__}, "
-                            f"got {type(body).__name__}"
-                        )
-                elif phase_u == "RESULT":
-                    if not isinstance(body, res_t):
-                        raise TypeError(
-                            f"RESULT must be {res_t.__name__}, "
-                            f"got {type(body).__name__}"
-                        )
-                else:
-                    if not isinstance(body, Message):
-                        raise TypeError(
-                            f"action reply body must be a Message, "
-                            f"got {type(body).__name__}"
-                        )
-                out.append((phase, _encode(body)))
-            return out
+                raise ValueError(f"action {action_name!r} goal decode failed")
+            result = handler(goal, TypedActionGoalContext(context, fb_t))
+            return _encode_action_reply("RESULT", result, res_t)
 
-        return _raw_act(_wrapped)
+        return _raw_create_action_server(
+            self, action_name, _wrapped, callback_group, qos_depth
+        )
 
     def create_action_client(
         self,

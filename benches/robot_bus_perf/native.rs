@@ -385,11 +385,9 @@ where
     let name = name.to_string();
     if let Err(err) = server.create_action_server_raw(
         &name,
-        Arc::new(|body| {
-            vec![
-                ("FEEDBACK".into(), b"f".to_vec()),
-                ("RESULT".into(), body.to_vec()),
-            ]
+        Arc::new(|body, ctx| {
+            ctx.publish_feedback(b"f");
+            body.to_vec()
         }),
         None,
     ) {

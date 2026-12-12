@@ -376,6 +376,8 @@ pub.publish(imu);
 
 Full runnable programs: [`examples/topic_imu/`](../../examples/topic_imu/), [`examples/service_set_bool/`](../../examples/service_set_bool/), [`examples/action_fibonacci/`](../../examples/action_fibonacci/).
 
+Use `robot_bus::create_action_server<Goal, Feedback, Result>` for typed actions. Its handler takes `const Goal&` and `const robot_bus::TypedActionGoalContext<Feedback>&` and returns one `Result`. The raw `Node::create_action_server` handler takes `BytesView` and `const ActionGoalContext&` and returns `std::vector<uint8_t>`. Both publish updates with `ctx.publish_feedback(...)` and check `ctx.cancel_requested()` while working. Use the context only during the handler call.
+
 Native subscriptions use `qos_depth` for their pending queue and drop the oldest sample on overflow. Native publishers and RPC use the depth for socket HWM. Pass `true` as the final argument on both native topic methods to enable `transient_local`.
 
 ```cpp

@@ -401,24 +401,29 @@ Raw bytes：`create_service_raw` / `create_client_raw`。KeepLast：`create_serv
 
 ## Action bus
 
-同样挂在 Node上：typed `create_action_server` / `create_action_client` → `server_node.spin()`。客户端采用 ROS2风格 `GoalHandle`：`send_goal`立即返回，feedback到达时实时调用回调，result由 handle独立等待。
+使用 `Node::create_action_server::<A, _>` 注册处理函数 `handler(goal, ctx) -> A::Result`。在执行过程中调用 `ctx.publish_feedback(&feedback)` 发送进度，通过 `ctx.cancel_requested()` 检查取消请求。最后只返回一个结果。完整示例见 [Fibonacci 服务端](../../examples/action_fibonacci/rust/server.rs)。
+
+客户端的 `send_goal` 会立即返回 `GoalHandle`。反馈通过回调实时送达，调用 `wait_result()` 等待最终结果。
 
 ```rust
+use std::sync::Arc;
 use std::time::Duration;
 use robot_bus::example_interfaces::action::v1::{Fibonacci, FibonacciGoal};
 use robot_bus::Node;
 
 fn main() -> robot_bus::Result<()> {
     let mut node = Node::new("act_client");
-    let client = node.create_action_client::<Fibonacci>("fibonacci")?;
+    let client = node.create_action_client::<Fibonacci>("/examples/fibonacci")?;
     let goal = client.send_goal(
         &FibonacciGoal { order: 5 },
-        |feedback| println!("feedback: {:?}", feedback.sequence),
+        None,
+        Some(Duration::from_secs(10)),
+        Some(Arc::new(|feedback| println!("feedback: {:?}", feedback.sequence))),
     )?; // GoalHandle立即返回
 
     // 可从其它控制路径调用；这是 best-effort请求，不代表服务端已确认。
     // goal.cancel()?;
-    let result = goal.result(Some(Duration::from_secs(10)))?;
+    let result = goal.wait_result()?;
     assert_eq!(result.sequence, vec![0, 1, 1, 2, 3]);
     Ok(())
 }
@@ -426,7 +431,7 @@ fn main() -> robot_bus::Result<()> {
 
 完整可运行程序：[`examples/service_set_bool/`](../../examples/service_set_bool/)、[`examples/action_fibonacci/`](../../examples/action_fibonacci/)。
 
-Raw bytes：`create_action_server_raw` / `create_action_client_raw`。KeepLast：`create_action_server_with_qos` / `create_action_client_with_qos`（以及 `*_raw_with_qos`）。ZMQ的 `cancel()`发送显式 `CANCEL`帧；gRPC的 `cancel()`取消对应的 server stream，两者都不提供“服务端已确认取消”的保证。
+原始字节接口 `create_action_server_raw`、`Executor::register_action` 和独立的 `ActionWorker` 均使用 `ActionGoalHandler`。处理函数接收 `&[u8]` 和 `&ActionGoalContext`，返回单个 `Vec<u8>`。手动调用 `serve_once` 时，请在目标执行期间持续轮询，以便发送反馈并接收取消。强类型和原始字节接口都支持 `_with_qos`。取消是尽力而为的请求，服务端自行决定何时停止。
 
 ---
 
@@ -525,12 +530,15 @@ let client = node.create_client_raw("svc.echo")?;
 let reply = client.call(b"ping", Some(Duration::from_secs(2)))?;
 
 let action = node.create_action_client_raw("act.navigate")?;
-let goal = action.send_goal(b"goal", |feedback| {
-    println!("feedback: {} bytes", feedback.len());
-})?;
-let result = goal.result(Some(Duration::from_secs(10)))?;
+let goal = action.send_goal(
+    b"goal",
+    None,
+    Some(Duration::from_secs(10)),
+    Some(Arc::new(|feedback| println!("feedback: {} bytes", feedback.body.len()))),
+)?;
+let result = goal.wait_result()?;
 
-// 订阅与 action feedback回调需要 spin；result独立等待
+// 处理订阅回调。
 node.spin()?;
 ```
 

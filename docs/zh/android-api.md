@@ -8,6 +8,8 @@ Package: `org.indunet.robot.bus`
 
 AAR 直接编译 [`bindings/java`](../../bindings/java/src/main/java/org/indunet/robot/bus) 的源码，不依赖 `org.indunet:robot-bus` 这个 JAR。不要在同一个应用里同时依赖 JAR 和 AAR，两个包里的类会重复。
 
+Android 和 Java 共用[流式 Action 服务端](java-api.md)。Kotlin 处理函数接收 `goal, ctx`，通过 `ctx.publishFeedback(...)` 发送反馈，用 `ctx.cancelRequested()` 检查取消请求，最后返回一个结果。
+
 ```bash
 # Maven Central (when published)
 # implementation("org.indunet:robot-bus-android:3.5.1")

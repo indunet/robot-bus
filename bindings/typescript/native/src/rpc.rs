@@ -25,12 +25,6 @@ pub struct ActionEvent {
     pub action_name: String,
 }
 
-#[napi(object)]
-pub struct ActionPhaseReply {
-    pub phase: String,
-    pub body: Buffer,
-}
-
 pub(crate) fn action_event(message: robot_bus::action_bus::ActionMessage) -> ActionEvent {
     ActionEvent {
         kind: action_kind_str(message.kind).to_string(),

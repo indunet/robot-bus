@@ -41,7 +41,7 @@ fn action_client_receives_bridge_failures_as_errors() {
     };
     let mut server = Node::with_options("bridge_error_server", options.clone());
     server
-        .create_action_server_raw_live("bridge_outcome", Arc::new(|body, _| body.to_vec()), None)
+        .create_action_server_raw("bridge_outcome", Arc::new(|body, _| body.to_vec()), None)
         .unwrap();
     let mut client_node = Node::with_options("bridge_error_client", options);
     let client = client_node

@@ -114,7 +114,7 @@ describe("WsNode capability guards", () => {
   it("rejects service / action servers", () => {
     const node = WsNode.ws("test");
     assert.throws(() => node.createService("/s", () => new Uint8Array()), /not available/);
-    assert.throws(() => node.createActionServer("/a", () => []), /not available/);
+    assert.throws(() => node.createActionServer("/a", (goal: Uint8Array, _ctx: unknown) => goal), /not available/);
   });
 
   it("createPublisher returns raw and typed publishers", () => {

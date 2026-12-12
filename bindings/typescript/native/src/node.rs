@@ -9,8 +9,8 @@ use napi::threadsafe_function::{ErrorStrategy, ThreadsafeFunction, ThreadsafeFun
 use napi_derive::napi;
 use robot_bus::discovery::DiscoverOpts as RustDiscoverOpts;
 use robot_bus::runtime::{
-    ActionGoalHandler, Context as RustContext, Node as RustNode, NodeOptions as RustNodeOptions,
-    Parameter, QosProfile, ServiceHandler, TimerCallback,
+    ActionGoalContext, ActionGoalHandler, Context as RustContext, Node as RustNode,
+    NodeOptions as RustNodeOptions, Parameter, QosProfile, ServiceHandler, TimerCallback,
 };
 
 use crate::handles::{
@@ -18,7 +18,7 @@ use crate::handles::{
     SubscriptionHandle, TimerHandle,
 };
 use crate::message::TopicPublisher;
-use crate::rpc::{ActionClient, ActionPhaseReply, ServiceClient};
+use crate::rpc::{ActionClient, ServiceClient};
 use crate::util::{bus_err, node_options, parameter_to_js, parameter_value_from_js};
 
 #[napi(object)]
@@ -34,7 +34,32 @@ type ConnTsfn = ThreadsafeFunction<(String, String, String), ErrorStrategy::Fata
 type MsgTsfn = ThreadsafeFunction<(), ErrorStrategy::Fatal>;
 type VoidTsfn = ThreadsafeFunction<(), ErrorStrategy::Fatal>;
 type ServiceTsfn = ThreadsafeFunction<Vec<u8>, ErrorStrategy::CalleeHandled>;
-type ActionTsfn = ThreadsafeFunction<Vec<u8>, ErrorStrategy::CalleeHandled>;
+type ActionCall = (Vec<u8>, ActionGoalContext, std::sync::mpsc::Sender<Vec<u8>>);
+type ActionTsfn = ThreadsafeFunction<ActionCall, ErrorStrategy::Fatal>;
+type ActionReturn = Either<Buffer, Promise<Buffer>>;
+
+#[napi]
+pub struct JsActionGoalContext {
+    inner: ActionGoalContext,
+}
+
+#[napi]
+impl JsActionGoalContext {
+    #[napi]
+    pub fn goal_id(&self) -> String {
+        self.inner.goal_id().to_string()
+    }
+
+    #[napi]
+    pub fn cancel_requested(&self) -> bool {
+        self.inner.cancel_requested()
+    }
+
+    #[napi]
+    pub fn publish_feedback(&self, body: Buffer) {
+        self.inner.publish_feedback(&body);
+    }
+}
 
 #[derive(Default)]
 struct JsTopicQueue {
@@ -567,34 +592,58 @@ impl Node {
         Ok(ServiceClient { inner })
     }
 
-    /// Register an action server.
-    /// `handler(payload: Buffer) => Array<{ phase: string, body: Buffer }>`.
+    /// Register a streaming handler returning a Buffer or a Promise of one.
     #[napi]
     pub fn create_action_server(
         &mut self,
+        env: Env,
         action_name: String,
-        handler: JsFunction,
+        handler: FunctionRef<(Buffer, JsActionGoalContext), ActionReturn>,
         callback_group: Option<&JsCallbackGroup>,
         qos_depth: Option<i32>,
     ) -> Result<ActionServerHandle> {
-        let tsfn: ActionTsfn =
-            handler.create_threadsafe_function(0, |ctx| Ok(vec![Buffer::from(ctx.value)]))?;
-        let tsfn = Arc::new(tsfn);
-        let cb: ActionGoalHandler = Arc::new(move |payload| {
-            let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<(String, Vec<u8>)>>(1);
-            let _ = tsfn.call_with_return_value(
-                Ok(payload.to_vec()),
-                ThreadsafeFunctionCallMode::Blocking,
-                move |ret: Vec<ActionPhaseReply>| {
-                    let replies = ret
-                        .into_iter()
-                        .map(|item| (item.phase, item.body.to_vec()))
-                        .collect();
-                    let _ = tx.send(replies);
-                    Ok(())
-                },
+        // Invoke the handler on the JS thread. Catch exceptions here: napi's
+        // call_with_return_value treats conversion failures as fatal errors.
+        let dispatch = env.create_function_from_closure("dispatchAction", move |call| {
+            let mut request: External<Option<ActionCall>> = call.get(0)?;
+            let Some((payload, inner, tx)) = request.take() else {
+                return Ok(());
+            };
+            let result = handler
+                .borrow_back(call.env)
+                .and_then(|handler| handler.call((payload.into(), JsActionGoalContext { inner })));
+            match result {
+                Ok(Either::A(body)) => {
+                    let _ = tx.send(body.to_vec());
+                }
+                Ok(Either::B(promise)) => {
+                    spawn(async move {
+                        if let Ok(body) = promise.await {
+                            let _ = tx.send(body.to_vec());
+                        }
+                    });
+                }
+                // Dropping the sender reports a failed goal, including invalid returns.
+                Err(_) => {}
+            }
+            Ok(())
+        })?;
+        let tsfn: ActionTsfn = dispatch
+            .create_threadsafe_function(0, |ctx| Ok(vec![External::new(Some(ctx.value))]))?;
+        let cb: ActionGoalHandler = Arc::new(move |payload, ctx| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let status = tsfn.call(
+                (payload.to_vec(), ctx.clone(), tx),
+                ThreadsafeFunctionCallMode::NonBlocking,
             );
-            rx.recv_timeout(Duration::from_secs(30)).unwrap_or_default()
+            if status == Status::Ok {
+                if let Ok(body) = rx.recv() {
+                    return body;
+                }
+            }
+            robot_bus::errors::rpc_error_body(&robot_bus::BusError::ActionAborted(
+                "JavaScript action handler failed".into(),
+            ))
         });
         let group = callback_group.map(|g| &g.inner);
         use robot_bus::runtime::QosProfile;

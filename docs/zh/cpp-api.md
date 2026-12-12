@@ -376,6 +376,8 @@ pub.publish(imu);
 
 完整可运行程序：[`examples/topic_imu/`](../../examples/topic_imu/)、[`examples/service_set_bool/`](../../examples/service_set_bool/)、[`examples/action_fibonacci/`](../../examples/action_fibonacci/)。
 
+使用 `robot_bus::create_action_server<Goal, Feedback, Result>` 创建强类型服务端。处理函数接收 `const Goal&` 和 `const robot_bus::TypedActionGoalContext<Feedback>&`。原始字节版本 `Node::create_action_server` 接收 `BytesView` 和 `const ActionGoalContext&`，返回 `std::vector<uint8_t>`。两种接口都通过 `ctx.publish_feedback(...)` 实时发反馈，用 `ctx.cancel_requested()` 检查取消请求，最后只返回一个结果。上下文的有效期仅限本次处理函数调用。
+
 原生订阅用 `qos_depth` 设置待处理队列，满时丢旧留新。发布及原生 RPC 的深度用于套接字 HWM。发布和订阅均可传最后一个参数 `true` 启用 `transient_local`。
 
 ```cpp

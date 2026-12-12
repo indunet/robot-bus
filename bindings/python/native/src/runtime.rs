@@ -307,8 +307,8 @@ impl PySingleThreadedExecutor {
         self.inner.spin_once(timeout).map_err(bus_err)
     }
 
-    fn spin(&self) -> PyResult<()> {
-        self.inner.spin().map_err(bus_err)
+    fn spin(&self, py: Python<'_>) -> PyResult<()> {
+        py.allow_threads(|| self.inner.spin()).map_err(bus_err)
     }
 
     fn start(&self) -> PyResult<()> {
@@ -406,7 +406,7 @@ impl PyMultiThreadedExecutor {
         self.inner.spin_once(timeout).map_err(bus_err)
     }
 
-    fn spin(&self) -> PyResult<()> {
-        self.inner.spin().map_err(bus_err)
+    fn spin(&self, py: Python<'_>) -> PyResult<()> {
+        py.allow_threads(|| self.inner.spin()).map_err(bus_err)
     }
 }

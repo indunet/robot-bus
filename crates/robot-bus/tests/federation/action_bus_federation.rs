@@ -106,14 +106,10 @@ fn peer(broker_id: &str, backend: u16) -> ActionPeer {
     }
 }
 
-pub(crate) fn demo_handler(
-    tag: &'static [u8],
-) -> Arc<dyn Fn(&[u8]) -> Vec<(String, Vec<u8>)> + Send + Sync> {
-    Arc::new(move |body| {
-        vec![
-            ("FEEDBACK".into(), [b"fb:", tag].concat()),
-            ("RESULT".into(), [b"done:", tag, b":", body].concat()),
-        ]
+pub(crate) fn demo_handler(tag: &'static [u8]) -> robot_bus::ActionGoalHandler {
+    Arc::new(move |body, ctx| {
+        ctx.publish_feedback(&[b"fb:", tag].concat());
+        [b"done:", tag, b":", body].concat()
     })
 }
 
@@ -302,13 +298,13 @@ fn local_preferred_over_remote() {
 
     let worker_a = WorkerThread::spawn_action(
         "act.shared",
-        Arc::new(|_| vec![("RESULT".into(), b"from-a".to_vec())]),
+        Arc::new(|_, _| b"from-a".to_vec()),
         &connect_addr(&broker_a.action.backend_bind),
     )
     .expect("worker a");
     let worker_b = WorkerThread::spawn_action(
         "act.shared",
-        Arc::new(|_| vec![("RESULT".into(), b"from-b".to_vec())]),
+        Arc::new(|_, _| b"from-b".to_vec()),
         &connect_addr(&broker_b.action.backend_bind),
     )
     .expect("worker b");
@@ -398,12 +394,12 @@ fn peer_death_returns_worker_died() {
     let release_flag = release.clone();
     let worker_a = WorkerThread::spawn_action(
         "act.slow",
-        Arc::new(move |_| {
+        Arc::new(move |_, _| {
             let deadline = Instant::now() + Duration::from_secs(30);
             while !release_flag.load(Ordering::Relaxed) && Instant::now() < deadline {
                 thread::sleep(Duration::from_millis(50));
             }
-            vec![("RESULT".into(), b"late".to_vec())]
+            b"late".to_vec()
         }),
         &connect_addr(&broker_a.action.backend_bind),
     )

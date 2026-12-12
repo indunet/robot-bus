@@ -344,14 +344,12 @@ fn actions_run_once(wiring: Wiring) {
     let counted = Arc::clone(&runs);
     let worker = WorkerThread::spawn_action(
         "act.tri",
-        Arc::new(move |body| {
+        Arc::new(move |body, ctx| {
             if body.starts_with(b"goal-") {
                 counted.fetch_add(1, Ordering::SeqCst);
             }
-            vec![
-                ("FEEDBACK".into(), b"fb".to_vec()),
-                ("RESULT".into(), [b"done:", body].concat()),
-            ]
+            ctx.publish_feedback(b"fb");
+            [b"done:", body].concat()
         }),
         connect_addr(&brokers[2].action.backend_bind),
     )

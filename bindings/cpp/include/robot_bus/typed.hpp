@@ -233,20 +233,38 @@ TypedActionClient<Goal, Feedback, Result> create_action_client(Node &node,
       node.create_action_client(action_name, qos_depth));
 }
 
-/// Typed action server. Handler returns `(phase, body)` pairs; use `encode_pb(feedback|result)`.
-template <typename Goal>
+/// Typed context for one streaming goal. Valid only during the handler call.
+template <typename Feedback>
+class TypedActionGoalContext {
+ public:
+  explicit TypedActionGoalContext(const ActionGoalContext &raw) : raw_(raw) {}
+
+  bool cancel_requested() const { return raw_.cancel_requested(); }
+  std::string goal_id() const { return raw_.goal_id(); }
+
+  void publish_feedback(const Feedback &feedback) const {
+    raw_.publish_feedback(encode_pb(feedback));
+  }
+
+ private:
+  ActionGoalContext raw_;
+};
+
+/// Typed streaming action server. Publish feedback during the handler and return one result.
+template <typename Goal, typename Feedback, typename Result>
 [[nodiscard]] ActionServerHandle create_action_server(
     Node &node, const char *action_name,
-    std::function<std::vector<std::pair<std::string, std::vector<uint8_t>>>(const Goal &)> handler,
+    std::function<Result(const Goal &, const TypedActionGoalContext<Feedback> &)> handler,
     const CallbackGroup *group = nullptr, int32_t qos_depth = 0) {
   return node.create_action_server(
       action_name,
-      [handler = std::move(handler)](BytesView body) {
+      [handler = std::move(handler)](BytesView body, const ActionGoalContext &ctx) {
         Goal goal;
         if (!detail::try_parse_message_lite(body, &goal)) {
-          return std::vector<std::pair<std::string, std::vector<uint8_t>>>{{"RESULT", {}}};
+          throw std::invalid_argument("action goal decode failed");
         }
-        return handler(goal);
+        TypedActionGoalContext<Feedback> typed(ctx);
+        return encode_pb(handler(goal, typed));
       },
       group, qos_depth);
 }

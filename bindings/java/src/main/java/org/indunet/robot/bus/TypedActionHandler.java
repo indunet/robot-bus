@@ -1,10 +1,10 @@
 package org.indunet.robot.bus;
 
 import com.google.protobuf.MessageLite;
-import java.util.List;
 
-/** Handler for typed action goals; returns phases to publish. */
+/** Streaming typed action handler. Return one result message. */
 @FunctionalInterface
-public interface TypedActionHandler<Goal extends MessageLite> {
-    List<TypedActionPhase> handle(Goal goal);
+public interface TypedActionHandler<
+        Goal extends MessageLite, Feedback extends MessageLite, Result extends MessageLite> {
+    Result handle(Goal goal, TypedActionGoalContext<Feedback> context);
 }

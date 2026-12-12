@@ -188,9 +188,37 @@ opcode：`1=Subscribe`、`2=Publish`、`3=Call`、`4=SendGoal`、`5=SubscribeWit
 
 Node会话合同（`connection_state` / `wait_for_broker` / 自动重连）与传输无关；浏览器补的是 WebSocket实现，不是另一套业务语义。
 
+## Node.js 流式 Action 服务端
+
+`createActionServer` 的处理函数接收目标和本次执行的上下文。用 `ctx.goalId()` 获取目标 ID，用 `ctx.publishFeedback()` 实时发送反馈，并在合适的时机检查 `ctx.cancelRequested()`。处理函数可以直接返回结果，也可以返回解析为单个结果的 Promise。耗时操作应使用异步等待，让事件循环能处理反馈和取消。处理函数抛错或 Promise 被拒绝时，客户端的 `result()` 会失败。
+
+强类型接口按顺序传入 Goal、Feedback 和 Result 三种消息类型。省略这三个参数时，目标、反馈和结果都使用 `Buffer`。浏览器和 WebSocket 模式的节点仅支持 Action 客户端。
+
+```ts
+import { Node } from "robot-bus";
+import { setImmediate } from "node:timers/promises";
+import { FibonacciGoal, FibonacciFeedback, FibonacciResult } from "robot-bus/example_interfaces/action/v1/fibonacci.js";
+
+const server = new Node("fibonacci_server");
+server.createActionServer(
+  "/examples/fibonacci",
+  async (goal, ctx) => {
+    const sequence: number[] = [];
+    for (let i = 0; i < goal.order && !ctx.cancelRequested(); i++) {
+      sequence.push(i < 2 ? i : sequence[i - 1] + sequence[i - 2]);
+      ctx.publishFeedback({ sequence });
+      await setImmediate();
+    }
+    return { sequence };
+  },
+  FibonacciGoal, FibonacciFeedback, FibonacciResult,
+);
+server.start();
+```
+
 ## Action GoalHandle
 
-Node.js（ZMQ）与浏览器（WebSocket RPC）的 action client采用同一套 ROS2风格语义：`sendGoal`立即返回 `GoalHandle`，实时 feedback交给 callback，result独立等待。
+Node.js 和浏览器的 `sendGoal` 都会立即返回 `GoalHandle`。客户端通过回调接收反馈，独立等待最终结果。
 
 ```ts
 const action = node.createActionClient("/navigate");

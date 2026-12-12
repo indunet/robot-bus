@@ -15,9 +15,7 @@ use crate::runtime::executors::ExecutorHandle;
 use crate::runtime::node::NodeOptions;
 use crate::runtime::qos::QosProfile;
 use crate::runtime::queues::ActionMessageCallback;
-use crate::runtime::registrations::{
-    ActionGoalHandler, ActionGoalLiveHandler, MessageCallback, ServiceHandler,
-};
+use crate::runtime::registrations::{ActionGoalHandler, MessageCallback, ServiceHandler};
 use crate::runtime::timers::{SubscriptionHandle, TimerCallback, TimerHandle};
 use crate::zmq_helpers::HighWaterMark;
 
@@ -124,14 +122,6 @@ pub(in crate::runtime::node) trait NodeBackend {
         core: &mut NodeCore,
         action_name: &str,
         handler: ActionGoalHandler,
-        callback_group: Option<&CallbackGroup>,
-        hwm: Option<HighWaterMark>,
-    ) -> Result<NodeActionServer>;
-    fn create_action_server_live(
-        &mut self,
-        core: &mut NodeCore,
-        action_name: &str,
-        handler: ActionGoalLiveHandler,
         callback_group: Option<&CallbackGroup>,
         hwm: Option<HighWaterMark>,
     ) -> Result<NodeActionServer>;
@@ -386,20 +376,6 @@ impl NodeBackend for NodeTransport {
         forward!(
             self,
             create_action_server(core, action_name, handler, callback_group, hwm)
-        )
-    }
-
-    fn create_action_server_live(
-        &mut self,
-        core: &mut NodeCore,
-        action_name: &str,
-        handler: ActionGoalLiveHandler,
-        callback_group: Option<&CallbackGroup>,
-        hwm: Option<HighWaterMark>,
-    ) -> Result<NodeActionServer> {
-        forward!(
-            self,
-            create_action_server_live(core, action_name, handler, callback_group, hwm)
         )
     }
 

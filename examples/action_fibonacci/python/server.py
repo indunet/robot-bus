@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import robot_bus
 from robot_bus.example_interfaces.action.v1 import (
     FibonacciFeedback,
@@ -10,20 +12,24 @@ from robot_bus.example_interfaces.action.v1 import (
 )
 
 
-def on_fibonacci(goal: FibonacciGoal):
-    order = max(goal.order, 0)
+def on_fibonacci(
+    goal: FibonacciGoal, ctx: robot_bus.TypedActionGoalContext[FibonacciFeedback]
+) -> FibonacciResult:
     seq: list[int] = []
-    for i in range(order):
-        if i < 2:
-            seq.append(i)
-        else:
-            seq.append(seq[i - 1] + seq[i - 2])
-    # Typed Python handlers return phase/message pairs. Feedback is emitted
-    # after this handler returns; live raw handlers use streaming=True.
-    return [
-        ("FEEDBACK", FibonacciFeedback(sequence=seq[:-1] if len(seq) > 1 else seq)),
-        ("RESULT", FibonacciResult(sequence=seq)),
-    ]
+    start = time.monotonic()
+    for i in range(goal.order):
+        # Simulate one second of work per step, checking for cancellation more often.
+        deadline = start + i + 1
+        while True:
+            if ctx.cancel_requested():
+                return FibonacciResult(sequence=seq)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(0.05, remaining))
+        seq.append(i if i < 2 else seq[-1] + seq[-2])
+        ctx.publish_feedback(FibonacciFeedback(sequence=seq))
+    return FibonacciResult(sequence=seq)
 
 
 def main() -> None:

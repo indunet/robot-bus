@@ -131,11 +131,7 @@ fn wait_for_action_server_ready_without_console() {
 
     let mut server = Node::with_options("act-server", server_opts);
     server
-        .create_action_server_raw(
-            "/wait/act",
-            Arc::new(|_goal| vec![("RESULT".into(), b"ok".to_vec())]),
-            None,
-        )
+        .create_action_server_raw("/wait/act", Arc::new(|_goal, _| b"ok".to_vec()), None)
         .expect("create_action_server");
     server.start().expect("start server");
 

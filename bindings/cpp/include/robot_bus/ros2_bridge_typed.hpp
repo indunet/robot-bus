@@ -362,7 +362,7 @@ class TypedActionMapper : public ActionMapper {
       auto mtx = std::make_shared<std::mutex>();
       ctx.retain(ros_client);
       ctx.retain(mtx);
-      ctx.retain(std::make_shared<ActionServerHandle>(ctx.bus_node.create_action_server_live(
+      ctx.retain(std::make_shared<ActionServerHandle>(ctx.bus_node.create_action_server(
           ctx.bus_action.c_str(),
           [self, ros_client, mtx, accept_timeout, result_timeout, health](
               BytesView body, const ActionGoalContext &actx) -> std::vector<uint8_t> {

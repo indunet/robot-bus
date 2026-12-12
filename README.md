@@ -9,7 +9,9 @@ English | [中文](README-zh.md)
 [![Maven Central](https://img.shields.io/maven-central/v/org.indunet/robot-bus.svg?label=Maven%20Central)](https://central.sonatype.com/artifact/org.indunet/robot-bus)
 [![License](https://img.shields.io/badge/license-Apache%202.0-4EB1BA.svg)](https://www.apache.org/licenses/LICENSE-2.0.html)
 
-Robot Bus is a lightweight messaging framework for robot applications. Its core is written in Rust for performance and memory safety, and language bindings let components share a broker to publish state, call services, and start or cancel long-running tasks. Core messaging runs on ZeroMQ without requiring ROS2.
+Robot Bus is an **embeddable, cross-language communication and task framework for robotics**, with ROS2–style APIs and no ROS2 dependency.
+
+On a mobile robot, for example, a Rust node can publish the robot’s pose on a topic, a Python tool can call a service to switch operating modes, and a TypeScript browser client can send a navigation goal through an action, track progress, and request cancellation.
 
 SDKs: **Rust**, **Python**, **TypeScript**, **C++**, **Java**, **Kotlin**.
 
@@ -17,11 +19,12 @@ Platforms: **Windows**, **Linux**, **macOS**, **Android**, **Web browsers** (via
 
 ## *Key Features*
 
-- **ROS2-style programming model:** `Node` and `spin`, topic pub/sub for streams, services for request/reply, and actions for goals, feedback, results, and cancellation. Nodes also support timers and parameters.
-- **One broker, many languages:** Rust, Python, TypeScript, C++, Java, and Kotlin SDKs connect to the same bus. **Prefer starting the broker from your program** (`RobotBusBroker.start()`); the CLI is for demos or a standalone process.
-- **Protobuf contracts:** All payloads are Protocol Buffers (not ROS CDR), aligned with common ROS2 package names under [`proto/`](proto/).
+- **Embeddable broker:** Start the Rust broker inside your application so they share a lifecycle, or run it as a separate process.
+- **Cross-language communication:** All SDKs share [Protobuf type definitions](proto/). Native nodes connect over ZeroMQ and browsers over WebSocket. Use topics for data streams and services for request/reply.
+- **Long-running tasks:** An action server runs your task code, reports progress, and returns a result. Clients can request cancellation, and your code decides when to stop safely.
+- **Optional ROS2 integration:** Robot Bus runs on its own. To connect to an existing ROS2 system, use the [ROS2 bridge](docs/en/ros2-bridge.md) to map topics, services, and actions.
 
-The Node programming model — `Context` / `Node`, topic pub-sub, service, action, and `spin` — is the stable public API.
+The stable public API includes `Context`, `Node`, topics, services, actions, and `spin`. Nodes also support timers and parameters.
 
 Need a smaller build? See [build profiles](docs/en/build-profiles.md) for native ZMQ SDK, WebSocket communication, monitoring API, embedded console, and the optional tank demo. WS subscription overflow policies and queue metrics are documented in the [Rust QoS guide](docs/en/rust-api.md#high-water-mark-hwm-and-qos).
 
@@ -187,14 +190,16 @@ api_url = os.environ.get("ROBOT_BUS_API_URL", "http://127.0.0.1:15560")
 server = robot_bus.Node.discover("worker", transport="tcp", api_url=api_url)
 client = robot_bus.Node.discover("caller", transport="tcp", api_url=api_url)
 
-def on_fibonacci(goal: FibonacciGoal):
+def on_fibonacci(
+    goal: FibonacciGoal, ctx: robot_bus.TypedActionGoalContext[FibonacciFeedback]
+) -> FibonacciResult:
     seq = []
     for i in range(max(0, goal.order)):
+        if ctx.cancel_requested():
+            break
         seq.append(i if i < 2 else seq[-1] + seq[-2])
-    return [
-        ("FEEDBACK", FibonacciFeedback(sequence=seq[:-1])),
-        ("RESULT", FibonacciResult(sequence=seq)),
-    ]
+        ctx.publish_feedback(FibonacciFeedback(sequence=seq))
+    return FibonacciResult(sequence=seq)
 
 try:
     server.create_action_server(

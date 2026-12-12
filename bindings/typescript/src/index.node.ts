@@ -7,6 +7,9 @@ import { loadNative } from "./native.js";
 import { decode, encode, type MessageType } from "./typed.js";
 import type {
   ActionClient as NativeActionClient,
+  ActionHandler,
+  ActionServerHandle,
+  JsCallbackGroup as NativeCallbackGroup,
   GoalHandle as NativeGoalHandle,
   Node as NativeNode,
   ServiceClient as NativeServiceClient,
@@ -459,13 +462,55 @@ export class Node {
 
   createActionServer(
     actionName: string,
-    handler: (payload: Buffer) => Array<{ phase: string; body: Buffer }>,
-    callbackGroup?: import("./native-types.js").JsCallbackGroup,
+    handler: ActionHandler,
+    callbackGroup?: NativeCallbackGroup,
     qosDepth?: number,
-  ) {
+  ): ActionServerHandle;
+  createActionServer<G extends object, F extends object, R extends object>(
+    actionName: string,
+    handler: ActionHandler<G, F, R>,
+    goalType: MessageType<G>,
+    feedbackType: MessageType<F>,
+    resultType: MessageType<R>,
+    callbackGroup?: NativeCallbackGroup,
+    qosDepth?: number,
+  ): ActionServerHandle;
+  createActionServer<G extends object, F extends object, R extends object>(
+    actionName: string,
+    handler: ActionHandler | ActionHandler<G, F, R>,
+    goalTypeOrGroup?: MessageType<G> | NativeCallbackGroup,
+    feedbackTypeOrDepth?: MessageType<F> | number,
+    resultType?: MessageType<R>,
+    callbackGroup?: NativeCallbackGroup,
+    qosDepth?: number,
+  ): ActionServerHandle {
+    if (!goalTypeOrGroup || !("fromBinary" in goalTypeOrGroup)) {
+      return this.inner.createActionServer(
+        actionName,
+        handler as ActionHandler,
+        goalTypeOrGroup,
+        feedbackTypeOrDepth as number | undefined,
+      );
+    }
+    if (!feedbackTypeOrDepth || typeof feedbackTypeOrDepth === "number" || !resultType) {
+      throw new TypeError("typed action servers require goal, feedback and result types");
+    }
+    const typedHandler = handler as ActionHandler<G, F, R>;
     return this.inner.createActionServer(
       actionName,
-      handler,
+      async (payload, ctx) => {
+        const goal = goalTypeOrGroup.fromBinary(payload);
+        const result = await typedHandler(goal, {
+          goalId: () => ctx.goalId(),
+          cancelRequested: () => ctx.cancelRequested(),
+          publishFeedback: (feedback) =>
+            ctx.publishFeedback(Buffer.from(encode(feedbackTypeOrDepth, feedback))),
+        });
+        if (!result || typeof result !== "object" || Array.isArray(result)) {
+          throw new TypeError("action handler must return a single result message");
+        }
+        return Buffer.from(encode(resultType, result));
+      },
       callbackGroup,
       qosDepth,
     );

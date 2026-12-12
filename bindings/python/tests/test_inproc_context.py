@@ -7,6 +7,11 @@ Run after: just python-dev
 from __future__ import annotations
 
 import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stderr
+from io import StringIO
+from threading import Event
+from unittest import TestCase
 
 
 def _inproc_binds() -> dict[str, object]:
@@ -66,11 +71,9 @@ def test_inproc_action_goal_handle() -> None:
     with robot_bus.RobotBusBroker.start(context=ctx, **_inproc_binds()):
         server = robot_bus.Node.inproc_with_context(ctx, "inproc-action-server")
 
-        def on_goal(body: bytes):
-            return [
-                ("FEEDBACK", b"step:" + bytes(body)),
-                ("RESULT", b"done:" + bytes(body)),
-            ]
+        def on_goal(body: bytes, context) -> bytes:
+            context.publish_feedback(b"step:" + body)
+            return b"done:" + body
 
         server.create_action_server("/inproc/action", on_goal)
         server.start()
@@ -96,6 +99,81 @@ def test_inproc_action_goal_handle() -> None:
         server.wait()
 
 
+def test_typed_action_feedback_then_cancel() -> None:
+    import robot_bus
+    from google.protobuf.wrappers_pb2 import BoolValue, Int32Value, StringValue
+
+    ctx = robot_bus.Context()
+    with robot_bus.RobotBusBroker.start(context=ctx, **_inproc_binds()):
+        server = robot_bus.Node.inproc_with_context(ctx, "live-server")
+        client = robot_bus.Node.inproc_with_context(ctx, "live-client")
+        types = dict(goal_type=Int32Value, feedback_type=StringValue, result_type=BoolValue)
+        feedback_received = Event()
+        stop = server.shutdown_handle()
+
+        def on_goal(goal, context):
+            context.publish_feedback(StringValue(value=f"{context.goal_id()}:{goal.value}"))
+            deadline = time.monotonic() + 4.0
+            while not context.cancel_requested() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            return BoolValue(value=context.cancel_requested())
+
+        server.create_action_server("/live", on_goal, **types)
+        action = client.create_action_client("/live", **types)
+
+        def on_feedback(message):
+            if message.value == "test-goal:30":
+                feedback_received.set()
+
+        goal = action.send_goal(
+            Int32Value(value=30), goal_id="test-goal", feedback_callback=on_feedback,
+        )
+
+        def cancel_after_feedback():
+            try:
+                assert feedback_received.wait(3.0), "expected feedback while handler was running"
+                goal.cancel()
+                return goal.result(timeout=3.0)
+            finally:
+                stop.shutdown()
+
+        # Bound spin even if it regresses to holding the GIL and starves the workers.
+        server.create_timer(7.0, stop.shutdown)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            result = pool.submit(cancel_after_feedback)
+            server.spin()
+            assert result.result().value, "handler did not observe cancellation"
+
+
+def test_streaming_error_is_not_an_empty_result() -> None:
+    import robot_bus
+    from google.protobuf.wrappers_pb2 import BoolValue, StringValue
+
+    ctx = robot_bus.Context()
+    with robot_bus.RobotBusBroker.start(context=ctx, **_inproc_binds()):
+        server = robot_bus.Node.inproc_with_context(ctx, "validation-server")
+        client = robot_bus.Node.inproc_with_context(ctx, "validation-client")
+        types = dict(goal_type=BoolValue, feedback_type=StringValue, result_type=BoolValue)
+
+        def on_goal(goal, context):
+            return StringValue() if goal.value else BoolValue()
+
+        server.create_action_server("/validate", on_goal, **types)
+        server.start()
+        try:
+            action = client.create_action_client("/validate", **types)
+            assert action.send_goal(BoolValue()).result(timeout=3.0) == BoolValue()
+            with redirect_stderr(StringIO()) as errors:
+                with TestCase().assertRaisesRegex(RuntimeError, "action aborted"):
+                    action.send_goal(BoolValue(value=True)).result(timeout=3.0)
+            assert "RESULT must be BoolValue" in errors.getvalue()
+        finally:
+            client.shutdown()
+            server.shutdown()
+            server.stop()
+            server.wait()
+
+
 def main() -> int:
     try:
         import robot_bus
@@ -106,6 +184,8 @@ def main() -> int:
 
     test_inproc_pubsub_with_shared_context()
     test_inproc_action_goal_handle()
+    test_typed_action_feedback_then_cancel()
+    test_streaming_error_is_not_an_empty_result()
     print("ok")
     return 0
 

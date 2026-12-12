@@ -146,12 +146,10 @@ def test_ws_node_action_client() -> None:
             action_backend=broker.action_backend_bind,
         )
 
-        def handler(body: bytes):
-            return [
-                ("FEEDBACK", b"step-1"),
-                ("FEEDBACK", b"step-2"),
-                ("RESULT", b"done:" + bytes(body)),
-            ]
+        def handler(body: bytes, ctx) -> bytes:
+            ctx.publish_feedback(b"step-1")
+            ctx.publish_feedback(b"step-2")
+            return b"done:" + body
 
         server.create_action_server("act.py_ws_demo", handler)
         server.start()

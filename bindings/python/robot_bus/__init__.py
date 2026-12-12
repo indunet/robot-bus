@@ -104,6 +104,7 @@ def __getattr__(name: str):
 
 from robot_bus._typed import (
     TypedActionClient,
+    TypedActionGoalContext,
     TypedActionGoalHandle,
     TypedServiceClient,
     TypedTopicPublisher,
@@ -137,6 +138,7 @@ __all__ = [
     "TopicPublisher",
     "TriggerServiceMapper",
     "TypedActionClient",
+    "TypedActionGoalContext",
     "TypedActionGoalHandle",
     "TypedServiceClient",
     "TypedTopicPublisher",

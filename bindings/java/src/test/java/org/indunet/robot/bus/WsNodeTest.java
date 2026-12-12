@@ -52,7 +52,7 @@ class WsNodeTest {
             RobotBusException act =
                     assertThrows(
                             RobotBusException.class,
-                            () -> node.createActionServer("/act", body -> List.of()));
+                            () -> node.createActionServer("/act", (body, ctx) -> new byte[0]));
             assertTrue(act.getMessage().toLowerCase().contains("not supported"));
         }
     }
@@ -126,16 +126,14 @@ class WsNodeTest {
                 Node client = Node.wsAt("grpc_action", bus.wsUrl())) {
             server.createActionServer(
                     "act.java_grpc_demo",
-                    body -> {
-                        List<ActionPhase> phases = new ArrayList<>();
-                        phases.add(new ActionPhase("FEEDBACK", "step-1".getBytes(StandardCharsets.UTF_8)));
-                        phases.add(new ActionPhase("FEEDBACK", "step-2".getBytes(StandardCharsets.UTF_8)));
+                    (body, ctx) -> {
+                        ctx.publishFeedback("step-1".getBytes(StandardCharsets.UTF_8));
+                        ctx.publishFeedback("step-2".getBytes(StandardCharsets.UTF_8));
                         byte[] result = new byte["done:".length() + body.length];
                         byte[] prefix = "done:".getBytes(StandardCharsets.UTF_8);
                         System.arraycopy(prefix, 0, result, 0, prefix.length);
                         System.arraycopy(body, 0, result, prefix.length, body.length);
-                        phases.add(new ActionPhase("RESULT", result));
-                        return phases;
+                        return result;
                     });
             server.start();
             Thread.sleep(200);

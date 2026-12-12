@@ -8,14 +8,14 @@ mod callback_group;
 mod console_ready;
 mod context;
 mod control_plane;
-mod dispatch;
+pub(crate) mod dispatch;
 mod executor;
 mod executors;
 mod node;
 mod parameters;
 mod qos;
-mod queues;
-mod registrations;
+pub(crate) mod queues;
+pub(crate) mod registrations;
 #[doc(hidden)]
 pub mod retained_topic;
 mod session;
@@ -24,7 +24,7 @@ mod topic_callbacks;
 mod topic_inbox;
 mod topic_type_register;
 mod topology_register;
-mod wake;
+pub(crate) mod wake;
 mod worker_pool;
 mod ws_runtime;
 
@@ -44,7 +44,7 @@ pub use qos::ws_subscribe_queue_capacity;
 pub use qos::{QOS_PROFILE_DEFAULT, QosProfile, SubscriptionOverflowPolicy};
 pub use queues::ActionMessageCallback;
 pub use registrations::{
-    ActionGoalContext, ActionGoalHandler, ActionGoalLiveHandler, MessageCallback, ServiceHandler,
+    ActionGoalContext, ActionGoalHandler, MessageCallback, ServiceHandler, TypedActionGoalContext,
 };
 pub use session::ConnectionState;
 pub use timers::{SubscriptionHandle, TimerCallback, TimerHandle};

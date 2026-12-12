@@ -1,25 +1,28 @@
 //! DEALER worker for the action bus backend.
 
-use std::sync::Arc;
-use std::time::{Duration, Instant};
-
-use crate::zmq::{self, Context, Socket, SocketType};
-use uuid::Uuid;
+use std::sync::atomic::Ordering;
+use std::sync::mpsc;
+use std::time::Instant;
 
 use crate::errors::{BusError, Result};
+pub use crate::runtime::ActionGoalHandler;
+use crate::runtime::dispatch::{dispatch_registration, flush_reply_queue, tick_heartbeats};
+use crate::runtime::queues::ReplyMessage;
+use crate::runtime::registrations::{ActionRegistration, Registration};
+use crate::runtime::wake::{WakeReceiver, WakingSender, executor_wake_pair};
+use crate::runtime::{CallbackGroup, WorkerPool};
 use crate::transports;
-use crate::zmq_helpers::{HighWaterMark, apply_action_options_with, poll_readable};
-
-pub type ActionGoalHandler = Arc<dyn Fn(&[u8]) -> Vec<(String, Vec<u8>)> + Send + Sync>;
+use crate::zmq::{self, Context, Socket};
+use crate::zmq_helpers::HighWaterMark;
 
 pub struct ActionWorker {
     pub action_name: String,
     endpoint: String,
-    identity: Vec<u8>,
-    heartbeat_interval: Duration,
-    last_heartbeat: Instant,
-    socket: Option<Socket>,
-    handler: ActionGoalHandler,
+    registration: Option<Registration>,
+    pool: WorkerPool,
+    wake: Option<WakeReceiver>,
+    reply_tx: WakingSender<ReplyMessage>,
+    reply_rx: mpsc::Receiver<ReplyMessage>,
 }
 
 impl ActionWorker {
@@ -75,146 +78,100 @@ impl ActionWorker {
             None => transports::action_backend_endpoint("localhost", "tcp")
                 .map_err(|e| crate::errors::BusError::Protocol(e))?,
         };
-        let identity = identity
-            .map(str::to_string)
-            .unwrap_or_else(|| format!("worker-{}", &Uuid::new_v4().simple().to_string()[..8]));
-        let identity_bytes = identity.into_bytes();
-        let heartbeat_interval = Duration::from_millis(heartbeat_interval_ms);
-
-        let socket = context.socket(SocketType::DEALER)?;
-        apply_action_options_with(&socket, hwm)?;
-        socket.set_identity(&identity_bytes)?;
-        socket.connect(&endpoint)?;
-        let mut worker = Self {
-            action_name: action_name.clone(),
-            endpoint,
-            identity: identity_bytes,
-            heartbeat_interval,
-            last_heartbeat: Instant::now(),
-            socket: Some(socket),
+        let reg = ActionRegistration::create(
+            0,
+            context,
+            &action_name,
             handler,
-        };
-        worker.send_control(b"READY")?;
-        worker.last_heartbeat = Instant::now();
-        log::info!(
-            "action worker {:?} registered for {action_name} on {}",
-            String::from_utf8_lossy(&worker.identity),
-            worker.endpoint
-        );
-        Ok(worker)
+            CallbackGroup::mutually_exclusive(),
+            &endpoint,
+            identity,
+            heartbeat_interval_ms,
+            hwm,
+        )?;
+        let (waker, wake) = executor_wake_pair(context);
+        let (tx, reply_rx) = mpsc::channel();
+        Ok(Self {
+            action_name,
+            endpoint,
+            registration: Some(Registration::Action(reg)),
+            pool: WorkerPool::new(1),
+            wake,
+            reply_tx: WakingSender::new(tx, waker),
+            reply_rx,
+        })
     }
 
     pub fn endpoint(&self) -> &str {
         &self.endpoint
     }
 
+    fn socket(&self) -> Result<&Socket> {
+        self.registration
+            .as_ref()
+            .map(Registration::socket)
+            .ok_or(BusError::Closed)
+    }
+
     pub fn high_water_mark(&self) -> Result<HighWaterMark> {
-        let Some(socket) = &self.socket else {
-            return Err(BusError::Closed);
-        };
-        Ok(HighWaterMark::from_socket(socket)?)
+        Ok(HighWaterMark::from_socket(self.socket()?)?)
     }
 
     pub fn set_high_water_mark(&self, hwm: HighWaterMark) -> Result<()> {
-        let Some(socket) = &self.socket else {
-            return Err(BusError::Closed);
-        };
-        hwm.apply(socket)?;
+        hwm.apply(self.socket()?)?;
         Ok(())
     }
 
-    fn send_control(&self, command: &[u8]) -> Result<()> {
-        if let Some(socket) = &self.socket {
-            socket.send_multipart([command, self.action_name.as_bytes()], 0)?;
-        }
-        Ok(())
-    }
-
-    fn maybe_send_heartbeat(&mut self) {
-        if self.last_heartbeat.elapsed() >= self.heartbeat_interval {
-            if let Some(socket) = &self.socket {
-                // Must not block serve_once / worker join if the backend HWM is full.
-                let _ = socket.send_multipart(
-                    [b"HEARTBEAT".as_slice(), self.action_name.as_bytes()],
-                    zmq::DONTWAIT,
-                );
-            }
-            self.last_heartbeat = Instant::now();
-        }
-    }
-
-    fn reply(&self, client_id: &[u8], goal_id: &[u8], kind: &[u8], body: &[u8]) -> Result<()> {
-        if let Some(socket) = &self.socket {
-            socket.send_multipart(
-                [client_id, self.action_name.as_bytes(), goal_id, kind, body],
-                0,
-            )?;
-        }
-        Ok(())
-    }
-
-    /// Handle one message if available. Returns `false` on poll timeout.
+    /// Poll for a goal, cancellation or reply. Keep polling while a goal is running.
     pub fn serve_once(&mut self, timeout_ms: i64) -> Result<bool> {
-        self.maybe_send_heartbeat();
-        let socket = match &self.socket {
-            Some(sock) => sock,
-            None => return Ok(false),
-        };
-        if !poll_readable(socket, timeout_ms)? {
+        let Some(reg) = self.registration.as_mut() else {
             return Ok(false);
-        }
-
-        let frames = match socket.recv_multipart(0) {
-            Ok(frames) => frames,
-            Err(_) => return Ok(false),
         };
-        if frames.len() != 5 {
-            log::warn!("ignored frame with count {}", frames.len());
-            return Ok(true);
-        }
-        let client_id = &frames[0];
-        let action = String::from_utf8_lossy(&frames[1]);
-        let goal_id = &frames[2];
-        let kind = &frames[3];
-        let body = &frames[4];
-        if action != self.action_name {
-            log::warn!("ignored message for action {action:?}");
-            return Ok(true);
-        }
-        let kind_str = String::from_utf8_lossy(kind);
-        if kind_str == "CANCEL" {
-            // Sequential serve_once cannot interrupt an in-flight GOAL on this
-            // socket. Node dispatch (ActionRegistration) handles CANCEL via
-            // ActionGoalContext. Do not treat CANCEL as a new goal payload.
-            return Ok(true);
-        }
-        if kind_str == "GOAL" {
-            let replies = (self.handler)(body);
-            for (phase, chunk) in replies {
-                let _ = self.reply(client_id, goal_id, phase.as_bytes(), &chunk);
+        tick_heartbeats(std::slice::from_mut(reg), Instant::now());
+        // Only the polling thread touches the DEALER. The handler runs on a
+        // single worker and wakes us for each feedback or final result.
+        let socket = reg.socket().as_poll_item(zmq::POLLIN);
+        let (readable, woke) = if let Some(wake) = &self.wake {
+            let mut items = [socket, wake.poll_item()];
+            zmq::poll(&mut items, timeout_ms)?;
+            if items[1].is_readable() {
+                wake.clear();
             }
+            (items[0].is_readable(), items[1].is_readable())
         } else {
-            log::warn!("ignored kind {kind_str:?}");
+            let mut items = [socket];
+            zmq::poll(
+                &mut items,
+                if timeout_ms < 0 {
+                    10
+                } else {
+                    timeout_ms.min(10)
+                },
+            )?;
+            (items[0].is_readable(), false)
+        };
+        if readable {
+            dispatch_registration(reg, &self.reply_tx, Some(&self.pool));
         }
-        Ok(true)
+        flush_reply_queue(std::slice::from_mut(reg), &self.reply_rx);
+        Ok(readable || woke)
     }
 
     pub fn serve(&mut self) {
-        while self.socket.is_some() {
-            if self.serve_once(500).unwrap_or(false) {
-                continue;
-            }
+        while self.registration.is_some() {
+            let _ = self.serve_once(500);
         }
     }
 
     pub fn close(&mut self) {
-        if let Some(socket) = &self.socket {
-            let _ = socket.send_multipart(
-                [b"DISCONNECT".as_slice(), self.action_name.as_bytes()],
-                zmq::DONTWAIT,
-            );
+        if let Some(Registration::Action(reg)) = self.registration.take() {
+            if let Ok(inflight) = reg.inflight.lock() {
+                for flag in inflight.values() {
+                    flag.store(true, Ordering::SeqCst);
+                }
+            }
+            reg.disconnect();
         }
-        self.socket = None;
     }
 }
 

@@ -184,8 +184,7 @@ fn service_and_action_metrics_via_console_api() {
         WorkerThread::spawn_service("svc.console", svc_handler, "tcp://127.0.0.1:26663")
             .expect("service worker");
 
-    let act_handler: Arc<dyn Fn(&[u8]) -> Vec<(String, Vec<u8>)> + Send + Sync> =
-        Arc::new(|body| vec![("RESULT".into(), [b"done:", body].concat())]);
+    let act_handler: robot_bus::ActionGoalHandler = Arc::new(|body, _| [b"done:", body].concat());
     let act_worker =
         WorkerThread::spawn_action("act.console", act_handler, "tcp://127.0.0.1:26665")
             .expect("action worker");

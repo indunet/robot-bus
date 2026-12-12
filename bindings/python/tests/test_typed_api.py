@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+from unittest import TestCase
+from unittest.mock import Mock
+
 from google.protobuf import wrappers_pb2
 
+from robot_bus import TypedActionGoalContext
 from robot_bus._typed import (
     TypedActionClient,
     TypedActionGoalHandle,
@@ -80,6 +84,7 @@ class _RawNode:
 
     def create_action_server(self, action_name, handler, callback_group=None, qos_depth=None):
         self._action_handler = handler
+        self.last_act_group = callback_group
         self.last_act_qos = qos_depth
 
     def create_action_client(self, action_name: str, qos_depth=None):
@@ -181,22 +186,9 @@ def test_install_typed_node_api_service() -> None:
     assert client.call(BoolValue(value=False)).value == "ok:False"
 
 
-def test_install_typed_node_api_action() -> None:
+def test_install_typed_node_api_action_client() -> None:
     install_typed_node_api(_RawNode)
     node = _RawNode()
-
-    def handler(goal: BoolValue):
-        return [("RESULT", StringValue(value=f"done:{goal.value}"))]
-
-    node.create_action_server(
-        "fib",
-        handler,
-        goal_type=BoolValue,
-        feedback_type=StringValue,
-        result_type=StringValue,
-        qos_depth=16,
-    )
-    assert node.last_act_qos == 16
 
     client = node.create_action_client(
         "fib",
@@ -209,6 +201,60 @@ def test_install_typed_node_api_action() -> None:
     assert isinstance(client, TypedActionClient)
 
 
+def test_streaming_action_server() -> None:
+    install_typed_node_api(_RawNode)
+    node = _RawNode()
+    group = object()
+    raw = Mock()
+    raw.goal_id.return_value = "goal-1"
+    raw.cancel_requested.side_effect = [False, True]
+
+    def handler(goal: BoolValue, ctx: TypedActionGoalContext[StringValue]):
+        assert goal.value and ctx.goal_id() == "goal-1"
+        assert not ctx.cancel_requested()
+        update = StringValue(value="step")
+        ctx.publish_feedback(update)
+        raw.publish_feedback.assert_called_once_with(update.SerializeToString())
+        return BoolValue(value=ctx.cancel_requested())
+
+    node.create_action_server(
+        "live", handler, callback_group=group, qos_depth=8,
+        goal_type=BoolValue, feedback_type=StringValue, result_type=BoolValue,
+    )
+    assert node.last_act_group is group
+    assert node.last_act_qos == 8
+    payload = BoolValue(value=True).SerializeToString()
+    assert node._action_handler(payload, raw) == payload
+
+    node.create_action_server("raw", handler)
+    assert node._action_handler is handler
+
+
+def test_streaming_action_validation() -> None:
+    install_typed_node_api(_RawNode)
+    node = _RawNode()
+    raw = Mock()
+    handler = Mock()
+    node.create_action_server(
+        "live", handler,
+        goal_type=BoolValue, feedback_type=StringValue, result_type=BoolValue,
+    )
+    check = TestCase()
+    with check.assertLogs("robot_bus", level="WARNING"):
+        with check.assertRaisesRegex(ValueError, "goal decode failed"):
+            node._action_handler(b"\xff", raw)
+    handler.assert_not_called()
+    handler.side_effect = lambda goal, ctx: ctx.publish_feedback(goal)
+    with check.assertRaisesRegex(TypeError, "FEEDBACK must be StringValue"):
+        node._action_handler(b"", raw)
+    raw.publish_feedback.assert_not_called()
+    handler.side_effect = None
+    for invalid_result in (StringValue(), [("RESULT", BoolValue())]):
+        handler.return_value = invalid_result
+        with check.assertRaisesRegex(TypeError, "RESULT must be BoolValue"):
+            node._action_handler(b"", raw)
+
+
 if __name__ == "__main__":
     test_typed_topic_publisher_roundtrip()
     test_typed_topic_publisher_rejects_wrong_type()
@@ -216,5 +262,7 @@ if __name__ == "__main__":
     test_typed_action_goal_handle_roundtrip()
     test_install_typed_node_api_publisher_and_subscription()
     test_install_typed_node_api_service()
-    test_install_typed_node_api_action()
+    test_install_typed_node_api_action_client()
+    test_streaming_action_server()
+    test_streaming_action_validation()
     print("python typed api smoke ok")

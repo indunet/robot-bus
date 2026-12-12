@@ -9,7 +9,9 @@
 [![Maven Central](https://img.shields.io/maven-central/v/org.indunet/robot-bus.svg?label=Maven%20Central)](https://central.sonatype.com/artifact/org.indunet/robot-bus)
 [![License](https://img.shields.io/badge/license-Apache%202.0-4EB1BA.svg)](https://www.apache.org/licenses/LICENSE-2.0.html)
 
-Robot Bus 是面向机器人应用的轻量级通信框架。核心由 Rust 编写，兼顾运行效率与内存安全，并通过多语言绑定，让不同语言编写的组件可以共用一个 broker，发布状态、调用服务、下发或取消长时间运行的任务。核心通信基于 ZeroMQ，可以独立运行，无需安装 ROS2。
+Robot Bus 是**面向机器人应用的通信与任务执行框架**，可嵌入应用，支持跨语言协作。它提供 ROS2 风格的 API，但不依赖 ROS2。
+
+以移动机器人为例：Rust 节点通过 Topic 发布位姿，Python 工具通过 Service 切换工作模式，浏览器里的 TypeScript 客户端通过 Action 向导航节点发送目标、跟踪进度，必要时还可以请求取消任务。
 
 SDK：**Rust**、**Python**、**TypeScript**、**C++**、**Java**、**Kotlin**。
 
@@ -17,11 +19,12 @@ SDK：**Rust**、**Python**、**TypeScript**、**C++**、**Java**、**Kotlin**�
 
 ## *核心功能*
 
-- **ROS2 风格的编程模型：** 用 `Node` 和 `spin` 驱动节点；Topic 用于发布订阅，Service 用于请求应答，Action 支持目标、反馈、结果和取消。节点还支持定时器和参数。
-- **一个 broker，多种语言：** Rust、Python、TypeScript、C++、Java、Kotlin SDK 接入同一条总线。**更鼓励在程序里启动 broker**（`RobotBusBroker.start()`）；CLI 用于演示或独立进程。
-- **Protobuf契约：** 全部载荷使用 Protocol Buffers（不是 ROS CDR），目录与常见 ROS2 包名对齐，见 [`proto/`](proto/)。
+- **可嵌入部署：** 用 Rust 编写的 Broker 既可以嵌入应用，随应用一起启停，也可以作为独立进程运行。
+- **跨语言通信：** 各 SDK 共用 [Protobuf 类型定义](proto/)。原生节点通过 ZeroMQ 接入，浏览器通过 WebSocket 接入。用 Topic 持续发布数据，用 Service 发起请求并获取响应。
+- **长任务执行：** Action 服务端运行你编写的任务逻辑，持续反馈进度并返回结果。客户端可以请求取消，服务端决定何时安全停止。
+- **按需接入 ROS2：** Robot Bus 可独立运行。需要与已有 ROS2 系统互通时，通过 [ROS2 桥](docs/zh/ros2-bridge.md)映射 Topic、Service 和 Action。
 
-Node编程模型——`Context` / `Node`、topic pub-sub、service、action以及 `spin`——为稳定的公开 API。
+稳定的公开 API 包括 `Context`、`Node`、Topic、Service、Action 和 `spin`。节点还支持定时器和参数。
 
 需要精简构建？参见[按需构建](docs/zh/build-profiles.md)，可选择原生 ZMQ SDK、WebSocket 通信、监控 API、内嵌控制台和坦克演示。订阅积压策略与统计见 [Rust QoS 指南](docs/zh/rust-api.md#高水位hwm与-qos)。
 
@@ -187,14 +190,16 @@ api_url = os.environ.get("ROBOT_BUS_API_URL", "http://127.0.0.1:15560")
 server = robot_bus.Node.discover("worker", transport="tcp", api_url=api_url)
 client = robot_bus.Node.discover("caller", transport="tcp", api_url=api_url)
 
-def on_fibonacci(goal: FibonacciGoal):
+def on_fibonacci(
+    goal: FibonacciGoal, ctx: robot_bus.TypedActionGoalContext[FibonacciFeedback]
+) -> FibonacciResult:
     seq = []
     for i in range(max(0, goal.order)):
+        if ctx.cancel_requested():
+            break
         seq.append(i if i < 2 else seq[-1] + seq[-2])
-    return [
-        ("FEEDBACK", FibonacciFeedback(sequence=seq[:-1])),
-        ("RESULT", FibonacciResult(sequence=seq)),
-    ]
+        ctx.publish_feedback(FibonacciFeedback(sequence=seq))
+    return FibonacciResult(sequence=seq)
 
 try:
     server.create_action_server(

@@ -165,14 +165,11 @@ pub(crate) fn bench_ros_to_bus_fibonacci(
     if let Err(err) = bus.create_action_server_raw_with_qos(
         name,
         rpc_qos(),
-        Arc::new(|_body| {
-            vec![(
-                "RESULT".into(),
-                FibonacciResult {
-                    sequence: vec![0, 1, 1],
-                }
-                .encode_to_vec(),
-            )]
+        Arc::new(|_body, _| {
+            FibonacciResult {
+                sequence: vec![0, 1, 1],
+            }
+            .encode_to_vec()
         }),
         None,
     ) {

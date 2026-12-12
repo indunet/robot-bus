@@ -8,6 +8,8 @@ Package: `org.indunet.robot.bus`
 
 The AAR compiles the sources in [`bindings/java`](../../bindings/java/src/main/java/org/indunet/robot/bus). It does not depend on the `org.indunet:robot-bus` JAR. Do not depend on the JAR and the AAR in the same app; the classes would be duplicated.
 
+Android shares the [Java streaming action server](java-api.md). Kotlin handlers take `goal, ctx`, publish feedback with `ctx.publishFeedback(...)`, check `ctx.cancelRequested()` and return a single result.
+
 ```bash
 # Maven Central (when published)
 # implementation("org.indunet:robot-bus-android:3.5.1")

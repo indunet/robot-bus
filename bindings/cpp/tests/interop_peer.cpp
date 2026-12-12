@@ -7,6 +7,7 @@
 
 #include <chrono>
 #include <cstdlib>
+#include <future>
 #include <iostream>
 #include <string>
 #include <thread>
@@ -107,6 +108,18 @@ void run_act_client() {
   ROBOT_BUS_CHECK(result.sequence(2) == 1);
   ROBOT_BUS_CHECK(result.sequence(3) == 2);
   ROBOT_BUS_CHECK(result.sequence(4) == 3);
+
+  // The Python handler waits for CANCEL after publishing the first term.
+  std::promise<void> started;
+  auto first = started.get_future();
+  auto cancel_goal = client.send_goal(
+      goal_bytes, [&](const robot_bus::ActionMessage &) { started.set_value(); },
+      "cpp-cancel", 10.0);
+  ROBOT_BUS_CHECK(first.wait_for(std::chrono::seconds(4)) == std::future_status::ready);
+  cancel_goal.cancel();
+  auto partial = cancel_goal.wait_result(5.0);
+  ROBOT_BUS_CHECK(result.ParseFromArray(partial.body.data(), static_cast<int>(partial.body.size())));
+  ROBOT_BUS_CHECK(result.sequence_size() == 1);
   std::cout << "READY" << std::endl;
 }
 

@@ -2,33 +2,51 @@
 
 #include <robot_bus/node_handles.hpp>
 
+#include <mutex>
+
 namespace robot_bus {
 
 /// Per-goal context for a streaming action server handler.
 class ActionGoalContext {
  public:
-  explicit ActionGoalContext(RobotBusActionGoalContext *raw) : raw_(raw) {}
-
   bool cancel_requested() const {
-    return raw_ && robot_bus_action_goal_context_cancel_requested(raw_) != 0;
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    return state_->raw && robot_bus_action_goal_context_cancel_requested(state_->raw) != 0;
   }
 
   void publish_feedback(BytesView body) const {
-    if (raw_) {
-      robot_bus_action_goal_context_publish_feedback(raw_, body.data, body.size);
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    if (state_->raw) {
+      robot_bus_action_goal_context_publish_feedback(state_->raw, body.data, body.size);
     }
   }
 
   std::string goal_id() const {
-    if (!raw_) {
-      return {};
-    }
-    OwnedString s(robot_bus_action_goal_context_goal_id(raw_));
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    if (!state_->raw) return {};
+    OwnedString s(robot_bus_action_goal_context_goal_id(state_->raw));
     return s.str();
   }
 
  private:
-  RobotBusActionGoalContext *raw_ = nullptr;
+  friend class Node;
+  // ROS callbacks can retain a copy. Invalidate all copies before the borrowed
+  // C context goes out of scope, including when the handler throws.
+  struct State {
+    std::mutex mutex;
+    RobotBusActionGoalContext *raw;
+  };
+  std::shared_ptr<State> state_ = std::make_shared<State>();
+
+  explicit ActionGoalContext(RobotBusActionGoalContext *raw) { state_->raw = raw; }
+
+  struct Scope {
+    std::shared_ptr<State> state;
+    ~Scope() {
+      std::lock_guard<std::mutex> lock(state->mutex);
+      state->raw = nullptr;
+    }
+  };
 };
 
 class Node {
@@ -37,8 +55,6 @@ class Node {
   using TimerCallback = std::function<void()>;
   using ServiceHandler = std::function<std::vector<uint8_t>(BytesView body)>;
   using ActionHandler =
-      std::function<std::vector<std::pair<std::string, std::vector<uint8_t>>>(BytesView body)>;
-  using ActionLiveHandler =
       std::function<std::vector<uint8_t>(BytesView body, const ActionGoalContext &ctx)>;
 
   explicit Node(std::string name) {
@@ -112,8 +128,7 @@ class Node {
         msg_cbs_(std::move(o.msg_cbs_)),
         timer_cbs_(std::move(o.timer_cbs_)),
         svc_cbs_(std::move(o.svc_cbs_)),
-        action_cbs_(std::move(o.action_cbs_)),
-        action_live_cbs_(std::move(o.action_live_cbs_)) {
+        action_cbs_(std::move(o.action_cbs_)) {
     o.n_ = nullptr;
   }
 
@@ -263,7 +278,7 @@ class Node {
         robot_bus_node_create_client_with_qos(n_, service_name, qos_depth), "create_client")));
   }
 
-  /// Keep the returned handle; dropping it destroys the action server.
+  /// Streaming action server. Publish feedback and poll cancellation before returning the result.
   [[nodiscard]] ActionServerHandle create_action_server(const char *action_name,
                                                         ActionHandler handler,
                                                         const CallbackGroup *group = nullptr) {
@@ -278,63 +293,14 @@ class Node {
     ActionHandler *held = action_cbs_.back().get();
     return ActionServerHandle(
         n_, static_cast<RobotBusActionServerHandle *>(check_ptr(
-                robot_bus_node_create_action_server_with_qos(
-                    n_, action_name,
-                    [](const uint8_t *data, size_t len, RobotBusActionPhase **out_phases,
-                       size_t *out_count, void *user) -> int {
-                      try {
-                        auto *fn = static_cast<ActionHandler *>(user);
-                        auto phases = (*fn)(BytesView(data, len));
-                        *out_count = phases.size();
-                        if (phases.empty()) {
-                          *out_phases = nullptr;
-                          return 0;
-                        }
-                        RobotBusActionPhase *arr = robot_bus_alloc_action_phases(phases.size());
-                        if (!arr) {
-                          *out_phases = nullptr;
-                          *out_count = 0;
-                          return -1;
-                        }
-                        for (size_t i = 0; i < phases.size(); ++i) {
-                          arr[i].phase = robot_bus_dup_string(phases[i].first.c_str());
-                          arr[i].body_len = phases[i].second.size();
-                          arr[i].body = alloc_reply_bytes(phases[i].second);
-                        }
-                        *out_phases = arr;
-                        return 0;
-                      } catch (...) {
-                        *out_phases = nullptr;
-                        *out_count = 0;
-                        return -1;
-                      }
-                    },
-                    held, group ? group->raw() : nullptr, qos_depth),
-                "create_action_server")));
-  }
-
-  /// Streaming action server: handler may publish FEEDBACK and poll CANCEL.
-  [[nodiscard]] ActionServerHandle create_action_server_live(
-      const char *action_name, ActionLiveHandler handler,
-      const CallbackGroup *group = nullptr) {
-    return create_action_server_live(action_name, std::move(handler), group, 0);
-  }
-
-  [[nodiscard]] ActionServerHandle create_action_server_live(const char *action_name,
-                                                             ActionLiveHandler handler,
-                                                             const CallbackGroup *group,
-                                                             int32_t qos_depth) {
-    action_live_cbs_.push_back(std::make_unique<ActionLiveHandler>(std::move(handler)));
-    ActionLiveHandler *held = action_live_cbs_.back().get();
-    return ActionServerHandle(
-        n_, static_cast<RobotBusActionServerHandle *>(check_ptr(
                 robot_bus_node_create_action_server_live_with_qos(
                     n_, action_name,
                     [](const uint8_t *data, size_t len, RobotBusActionGoalContext *ctx,
                        uint8_t **out_result, size_t *out_len, void *user) -> int {
                       try {
-                        auto *fn = static_cast<ActionLiveHandler *>(user);
+                        auto *fn = static_cast<ActionHandler *>(user);
                         ActionGoalContext wrapped(ctx);
+                        ActionGoalContext::Scope scope{wrapped.state_};
                         auto result = (*fn)(BytesView(data, len), wrapped);
                         *out_len = result.size();
                         if (result.empty()) {
@@ -350,7 +316,7 @@ class Node {
                       }
                     },
                     held, group ? group->raw() : nullptr, qos_depth),
-                "create_action_server_live")));
+                "create_action_server")));
   }
 
   ActionClient create_action_client(const char *action_name) {
@@ -539,7 +505,6 @@ class Node {
   std::vector<std::unique_ptr<TimerCallback>> timer_cbs_;
   std::vector<std::unique_ptr<ServiceHandler>> svc_cbs_;
   std::vector<std::unique_ptr<ActionHandler>> action_cbs_;
-  std::vector<std::unique_ptr<ActionLiveHandler>> action_live_cbs_;
 };
 
 class Broker {

@@ -57,14 +57,14 @@ pub use errors::{BusError, Result, parse_error_body};
 #[doc(hidden)]
 pub use message_bus::{Publisher, Subscriber};
 pub use runtime::{
-    ActionGoalContext, ActionGoalHandler, ActionGoalLiveHandler, CallbackGroup, CallbackGroupType,
-    ConnectionState, Context, Executor, ExecutorHandle, GoalHandle, ListParametersResult,
-    MessageCallback, MultiThreadedExecutor, Node, NodeActionClient, NodeActionClientRaw,
-    NodeActionServer, NodeOptions, NodeService, NodeServiceClient, NodeServiceClientRaw,
-    PARAMETER_DEPTH_RECURSIVE, Parameter, ParameterValue, QOS_PROFILE_DEFAULT, QosProfile,
-    RawActionFeedbackCallback, RawGoalHandle, ServiceHandler, ShutdownHandle,
-    SingleThreadedExecutor, SubscriptionHandle, SubscriptionOverflowPolicy, TimerCallback,
-    TimerHandle, TopicPublisher, TopicPublisherRaw,
+    ActionGoalContext, ActionGoalHandler, CallbackGroup, CallbackGroupType, ConnectionState,
+    Context, Executor, ExecutorHandle, GoalHandle, ListParametersResult, MessageCallback,
+    MultiThreadedExecutor, Node, NodeActionClient, NodeActionClientRaw, NodeActionServer,
+    NodeOptions, NodeService, NodeServiceClient, NodeServiceClientRaw, PARAMETER_DEPTH_RECURSIVE,
+    Parameter, ParameterValue, QOS_PROFILE_DEFAULT, QosProfile, RawActionFeedbackCallback,
+    RawGoalHandle, ServiceHandler, ShutdownHandle, SingleThreadedExecutor, SubscriptionHandle,
+    SubscriptionOverflowPolicy, TimerCallback, TimerHandle, TopicPublisher, TopicPublisherRaw,
+    TypedActionGoalContext,
 };
 #[doc(hidden)]
 pub use service_bus::{ServiceClient, ServiceWorker};

@@ -26,8 +26,10 @@ use crate::action::v1::{
 };
 use crate::geometry_msgs::msg::v1::{Pose2D, Twist};
 use crate::robot_bus_interfaces::srv::v1::{Reset, ResetRequest, ResetResponse};
-use crate::runtime::{CallbackGroupType, Context, MultiThreadedExecutor, Node, NodeOptions};
-use crate::{ActionOutcome, BusError, Result};
+use crate::runtime::{
+    CallbackGroupType, Context, MultiThreadedExecutor, Node, NodeOptions, TypedActionGoalContext,
+};
+use crate::{BusError, Result};
 
 /// Built-in tank demo namespace under the reserved `/robot_bus/*` prefix.
 pub const TANK_PREFIX: &str = "/robot_bus/tank";
@@ -230,29 +232,26 @@ fn run_loop(endpoints: TankEndpoints, stop: Arc<AtomicBool>, ready: Arc<AtomicBo
         let state = Arc::clone(&state);
         node.create_action_server::<PointNavigation, _>(
             POINT_NAV_ACTION,
-            move |goal: PointNavigationGoal| {
+            move |goal: PointNavigationGoal, ctx: &TypedActionGoalContext<PointNavigation>| {
                 let Some(pose) = goal.pose else {
                     abort_navigation(&state);
-                    return ActionOutcome {
-                        feedbacks: vec![],
-                        result: PointNavigationResult {
-                            success: false,
-                            msg: "missing pose".into(),
-                        },
+                    return PointNavigationResult {
+                        success: false,
+                        msg: "missing pose".into(),
                     };
                 };
-                let (ok, msg, feedbacks) =
-                    navigate_waypoints(&state, &[(pose.x, pose.y, pose.theta)]);
-                ActionOutcome {
-                    feedbacks: feedbacks
-                        .into_iter()
-                        .map(|(current_pose, progress)| PointNavigationFeedback {
-                            current_pose: Some(current_pose),
+                let (ok, msg) = navigate_waypoints(
+                    &state,
+                    &[(pose.x, pose.y, pose.theta)],
+                    || ctx.cancel_requested(),
+                    |pose, progress| {
+                        ctx.publish_feedback(&PointNavigationFeedback {
+                            current_pose: Some(pose),
                             progress,
-                        })
-                        .collect(),
-                    result: PointNavigationResult { success: ok, msg },
-                }
+                        });
+                    },
+                );
+                PointNavigationResult { success: ok, msg }
             },
             Some(&rpc_group),
         )?;
@@ -262,31 +261,30 @@ fn run_loop(endpoints: TankEndpoints, stop: Arc<AtomicBool>, ready: Arc<AtomicBo
         let state = Arc::clone(&state);
         node.create_action_server::<MultiWaypointNavigation, _>(
             MULTI_WAYPOINT_NAV_ACTION,
-            move |goal: MultiWaypointNavigationGoal| {
+            move |goal: MultiWaypointNavigationGoal,
+                  ctx: &TypedActionGoalContext<MultiWaypointNavigation>| {
                 if goal.poses.is_empty() {
                     // Empty goal is used by the console as a soft cancel.
                     abort_navigation(&state);
-                    return ActionOutcome {
-                        feedbacks: vec![],
-                        result: MultiWaypointNavigationResult {
-                            success: false,
-                            msg: "cancelled".into(),
-                        },
+                    return MultiWaypointNavigationResult {
+                        success: false,
+                        msg: "cancelled".into(),
                     };
                 }
                 let waypoints: Vec<(f64, f64, f64)> =
                     goal.poses.iter().map(|p| (p.x, p.y, p.theta)).collect();
-                let (ok, msg, feedbacks) = navigate_waypoints(&state, &waypoints);
-                ActionOutcome {
-                    feedbacks: feedbacks
-                        .into_iter()
-                        .map(|(current_pose, progress)| MultiWaypointNavigationFeedback {
-                            current_pose: Some(current_pose),
+                let (ok, msg) = navigate_waypoints(
+                    &state,
+                    &waypoints,
+                    || ctx.cancel_requested(),
+                    |pose, progress| {
+                        ctx.publish_feedback(&MultiWaypointNavigationFeedback {
+                            current_pose: Some(pose),
                             progress,
-                        })
-                        .collect(),
-                    result: MultiWaypointNavigationResult { success: ok, msg },
-                }
+                        });
+                    },
+                );
+                MultiWaypointNavigationResult { success: ok, msg }
             },
             Some(&rpc_group),
         )?;
@@ -350,11 +348,13 @@ fn abort_navigation(state: &Arc<Mutex<SimState>>) {
     s.angular = 0.0;
 }
 
-/// Drive through planar waypoints; returns (success, msg, feedback samples).
+/// Drive through planar waypoints, publishing each progress sample immediately.
 fn navigate_waypoints(
     state: &Arc<Mutex<SimState>>,
     waypoints: &[(f64, f64, f64)],
-) -> (bool, String, Vec<(Pose2D, f32)>) {
+    cancel_requested: impl Fn() -> bool,
+    mut on_feedback: impl FnMut(Pose2D, f32),
+) -> (bool, String) {
     let token = {
         let mut s = state.lock().expect("tank state");
         s.abort_token = s.abort_token.wrapping_add(1);
@@ -365,7 +365,6 @@ fn navigate_waypoints(
         token
     };
 
-    let mut feedbacks = Vec::new();
     let mut ok = true;
     let mut msg = String::new();
     let n = waypoints.len().max(1) as f32;
@@ -374,10 +373,19 @@ fn navigate_waypoints(
         let gx = gx.clamp(0.0, WORLD_SIZE);
         let gy = gy.clamp(0.0, WORLD_SIZE);
         let match_yaw = i + 1 == waypoints.len();
-        match drive_to_pose(state, token, gx, gy, gtheta, match_yaw, |pose, local| {
-            let overall = (i as f32 + local) / n;
-            feedbacks.push((pose, overall.clamp(0.0, 1.0)));
-        }) {
+        match drive_to_pose(
+            state,
+            token,
+            gx,
+            gy,
+            gtheta,
+            match_yaw,
+            &cancel_requested,
+            |pose, local| {
+                let overall = (i as f32 + local) / n;
+                on_feedback(pose, overall.clamp(0.0, 1.0));
+            },
+        ) {
             Ok(()) => {}
             Err(reason) => {
                 ok = false;
@@ -397,12 +405,10 @@ fn navigate_waypoints(
     }
 
     if ok {
-        feedbacks.push({
-            let s = state.lock().expect("tank state");
-            (s.pose(), 1.0)
-        });
+        let pose = state.lock().expect("tank state").pose();
+        on_feedback(pose, 1.0);
     }
-    (ok, msg, feedbacks)
+    (ok, msg)
 }
 
 fn drive_to_pose(
@@ -412,6 +418,7 @@ fn drive_to_pose(
     gy: f64,
     gtheta: f64,
     match_yaw: bool,
+    cancel_requested: impl Fn() -> bool,
     mut on_progress: impl FnMut(Pose2D, f32),
 ) -> std::result::Result<(), String> {
     let start = {
@@ -426,6 +433,9 @@ fn drive_to_pose(
     // 1) Face the goal, 2) drive, 3) optionally match yaw (final waypoint only).
     let mut step: u32 = 0;
     loop {
+        if cancel_requested() {
+            return Err("cancelled".into());
+        }
         let (pose, phase_done, local_progress) = {
             let mut s = state.lock().expect("tank state");
             if s.abort_token != token {

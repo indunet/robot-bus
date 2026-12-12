@@ -154,11 +154,9 @@ fn inproc_action_goal_handle() {
     server
         .create_action_server_raw(
             "/inproc/action",
-            Arc::new(|body| {
-                vec![
-                    ("FEEDBACK".into(), [b"step:", body].concat()),
-                    ("RESULT".into(), [b"done:", body].concat()),
-                ]
+            Arc::new(|body, ctx| {
+                ctx.publish_feedback(&[b"step:", body].concat());
+                [b"done:", body].concat()
             }),
             None,
         )

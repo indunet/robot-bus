@@ -172,11 +172,7 @@ fn destroy_action_server_makes_client_fail() {
 
     let mut server = Node::with_options("act-server", options.clone());
     let act = server
-        .create_action_server_raw(
-            "/destroy/act",
-            Arc::new(|_| vec![("RESULT".into(), b"ok".to_vec())]),
-            None,
-        )
+        .create_action_server_raw("/destroy/act", Arc::new(|_, _| b"ok".to_vec()), None)
         .expect("create_action_server");
 
     let mut client_node = Node::with_options("act-client", options);

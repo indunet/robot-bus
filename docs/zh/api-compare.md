@@ -200,6 +200,7 @@ rclrs provides `create_action_server` / `create_action_client`. robot-bus uses t
 **robot-bus**
 
 ```rust
+use std::sync::Arc;
 use std::time::Duration;
 use robot_bus::example_interfaces::action::v1::{Fibonacci, FibonacciGoal};
 use robot_bus::Node;
@@ -209,12 +210,14 @@ fn main() -> robot_bus::Result<()> {
     let client = client_node.create_action_client::<Fibonacci>("fibonacci")?;
     let goal = client.send_goal(
         &FibonacciGoal { order: 5 },
-        |feedback| println!("feedback: {:?}", feedback.sequence),
+        None,
+        Some(Duration::from_secs(10)),
+        Some(Arc::new(|feedback| println!("feedback: {:?}", feedback.sequence))),
     )?; // GoalHandle立即返回
 
     // goal.cancel()?; // best-effort，不表示服务端已确认
-    let result = goal.result(Some(Duration::from_secs(10)))?;
-
+    let result = goal.wait_result()?;
+    println!("{:?}", result.sequence);
     Ok(())
 }
 ```
