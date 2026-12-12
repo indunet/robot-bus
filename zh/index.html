@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#ffffff">
-  <meta name="description" content="面向机器人应用的轻量级消息框架。基于 ZeroMQ，提供六种 SDK、ROS 2 风格的话题、服务和动作，以及可选的 ROS 2 桥接。">
-  <title>Robot Bus | 机器人系统消息通信框架</title>
+  <meta name="description" content="Robot Bus 是面向机器人应用的通信与任务执行框架，可嵌入应用，支持跨语言协作。它提供 ROS2 风格的 API，但不依赖 ROS2。">
+  <title>Robot Bus | 机器人通信与任务执行框架</title>
   <link rel="alternate" hreflang="en" href="../">
   <link rel="stylesheet" href="../assets/site.css">
   <script defer src="../assets/site.js"></script>
@@ -17,7 +17,7 @@
       <a class="brand" href="#top"><span class="mark" aria-hidden="true"></span>Robot<span>Bus</span></a>
       <nav aria-label="主导航">
         <a href="#architecture">系统架构</a>
-        <a href="#model">消息模型</a>
+        <a href="#model">节点 API</a>
         <a href="#start">快速开始</a>
         <a href="#docs">技术文档</a>
       </nav>
@@ -32,9 +32,9 @@
     <section class="hero">
       <div class="wrap hero-inner">
         <div class="hero-copy">
-          <p class="eyebrow"><span></span>开源机器人中间件</p>
-          <h1>让机器人系统<br><em>互联互通。</em></h1>
-          <p class="hero-description">面向机器人应用的轻量级消息框架。基于 ZeroMQ，提供六种 SDK、ROS 2 风格的话题、服务和动作，以及可选的 ROS 2 桥接。</p>
+          <p class="eyebrow"><span></span>开源机器人应用框架</p>
+          <h1>共享数据，<br><em>执行任务。</em></h1>
+          <p class="hero-description">Robot Bus 是面向机器人应用的通信与任务执行框架，可嵌入应用，支持跨语言协作。它提供 ROS2 风格的 API，但不依赖 ROS2。</p>
           <div class="hero-actions">
             <a class="button primary" href="#start">快速开始</a>
             <a class="button secondary" href="https://github.com/indunet/robot-bus">查看 GitHub 源码</a>
@@ -51,7 +51,7 @@
       <div class="wrap">
         <div class="section-intro">
           <h2 id="architecture-title">系统架构</h2>
-          <p>原生节点走 ZeroMQ，网页应用走 WebSocket，运维人员通过 Broker 的共享 HTTP 端口打开控制台。</p>
+          <p>Broker 可以嵌入应用，也可以作为独立进程运行。原生节点通过 ZeroMQ 接入，浏览器通过 WebSocket 接入，两者共用同一套 Protobuf 类型定义。</p>
         </div>
         <figure>
           <div class="architecture-diagram" role="region" aria-label="系统架构图" tabindex="0">
@@ -66,10 +66,10 @@
 
     <section class="model section" id="model" aria-labelledby="model-title">
       <div class="wrap">
-        <p class="eyebrow">消息模型</p>
+        <p class="eyebrow">节点 API</p>
         <div class="section-intro">
-          <h2 id="model-title">三种消息模式。</h2>
-          <p>基于统一的 Node API，按场景选择发布订阅、请求响应，或带反馈的异步任务。</p>
+          <h2 id="model-title">从数据到任务。</h2>
+          <p>以移动机器人为例：用话题持续发布位姿，用服务切换工作模式，用动作向导航节点发送目标。</p>
         </div>
         <div class="primitives">
           <article>
@@ -87,7 +87,7 @@
           <article>
             <span class="primitive-icon node-icon target-icon" aria-hidden="true"></span>
             <h3>动作</h3>
-            <p>为长时间运行的任务发送目标、接收进度反馈，并获取结果或取消目标。</p>
+            <p>动作服务端执行你编写的任务逻辑。客户端可以发送目标、跟踪进度、请求取消并接收结果。</p>
             <code>/fibonacci</code>
           </article>
         </div>
@@ -186,9 +186,9 @@ robot-bus = &quot;3.5.1&quot;</code></pre>
         </div>
         <div class="resource-list">
           <a href="https://github.com/indunet/robot-bus/blob/master/docs/zh/deployment.md"><strong>部署与排查</strong><span>运行嵌入式 Broker，或建立跨主机连接。</span></a>
-          <a href="https://github.com/indunet/robot-bus/blob/master/docs/zh/ros2-bridge.md"><strong>ROS 2 桥接</strong><span>通过可选的进程内桥接接入 Humble 或 Jazzy。</span></a>
-          <a href="https://github.com/indunet/robot-bus/blob/master/docs/zh/ros2-web.md"><strong>ROS 2 浏览器实验</strong><span>运行从浏览器经 Python 桥接到真实 ROS 2 节点的示例。</span></a>
-          <a href="https://github.com/indunet/robot-bus/blob/master/docs/zh/performance.md"><strong>Robot Bus 与 ROS 2 性能对比</strong><span>查看同一主机上的吞吐、延迟与投递率。</span></a>
+          <a href="https://github.com/indunet/robot-bus/blob/master/docs/zh/ros2-bridge.md"><strong>ROS2 桥接</strong><span>通过可选的进程内桥接接入 Humble 或 Jazzy。</span></a>
+          <a href="https://github.com/indunet/robot-bus/blob/master/docs/zh/ros2-web.md"><strong>ROS2 浏览器实验</strong><span>运行从浏览器经 Python 桥接到真实 ROS2 节点的示例。</span></a>
+          <a href="https://github.com/indunet/robot-bus/blob/master/docs/zh/performance.md"><strong>Robot Bus 与 ROS2 性能对比</strong><span>查看同一主机上的吞吐、延迟与投递率。</span></a>
         </div>
       </div>
     </section>

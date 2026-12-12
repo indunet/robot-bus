@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#ffffff">
-  <meta name="description" content="A lightweight messaging framework for robot applications. Use ROS 2–style topics, services, and actions across six SDKs, with ZeroMQ and an optional ROS 2 bridge.">
-  <title>Robot Bus | Messaging for connected robots</title>
+  <meta name="description" content="An embeddable, cross-language communication and task framework for robotics, with ROS2–style APIs and no ROS2 dependency.">
+  <title>Robot Bus | Communication and task execution for robotics</title>
   <link rel="alternate" hreflang="zh-CN" href="./zh/">
   <link rel="stylesheet" href="./assets/site.css">
   <script defer src="./assets/site.js"></script>
@@ -17,7 +17,7 @@
       <a class="brand" href="#top"><span class="mark" aria-hidden="true"></span>Robot<span>Bus</span></a>
       <nav aria-label="Main navigation">
         <a href="#architecture">Architecture</a>
-        <a href="#model">Messaging</a>
+        <a href="#model">Node API</a>
         <a href="#start">Get started</a>
         <a href="#docs">Docs</a>
       </nav>
@@ -32,9 +32,9 @@
     <section class="hero">
       <div class="wrap hero-inner">
         <div class="hero-copy">
-          <p class="eyebrow"><span></span>Open-source robotics middleware</p>
-          <h1>Messaging for<br><em>connected robots.</em></h1>
-          <p class="hero-description">A lightweight messaging framework for robot applications. Use ROS 2–style topics, services, and actions across six SDKs, with ZeroMQ and an optional ROS 2 bridge.</p>
+          <p class="eyebrow"><span></span>Open-source robotics framework</p>
+          <h1>Share data.<br><em>Run tasks.</em></h1>
+          <p class="hero-description">An embeddable, cross-language communication and task framework for robotics, with ROS2–style APIs and no ROS2 dependency.</p>
           <div class="hero-actions">
             <a class="button primary" href="#start">Get started</a>
             <a class="button secondary" href="https://github.com/indunet/robot-bus">View on GitHub</a>
@@ -51,7 +51,7 @@
       <div class="wrap">
         <div class="section-intro">
           <h2 id="architecture-title">Architecture</h2>
-          <p>Native nodes exchange messages over ZeroMQ. Browser apps use WebSocket, and operators open the console on the shared HTTP listener.</p>
+          <p>Embed the broker in your application or run it as a separate process. Native nodes connect over ZeroMQ and browsers over WebSocket. Both share the same Protobuf types.</p>
         </div>
         <figure>
           <div class="architecture-diagram" role="region" aria-label="System architecture diagram" tabindex="0">
@@ -66,10 +66,10 @@
 
     <section class="model section" id="model" aria-labelledby="model-title">
       <div class="wrap">
-        <p class="eyebrow">Messaging</p>
+        <p class="eyebrow">Node API</p>
         <div class="section-intro">
-          <h2 id="model-title">Three ways to communicate.</h2>
-          <p>Build around a familiar Node API and choose the right messaging pattern for each part of your system.</p>
+          <h2 id="model-title">From data to tasks.</h2>
+          <p>On a mobile robot, use a topic to stream pose updates, a service to switch modes, and an action to send a navigation goal.</p>
         </div>
         <div class="primitives">
           <article>
@@ -87,7 +87,7 @@
           <article>
             <span class="primitive-icon node-icon target-icon" aria-hidden="true"></span>
             <h3>Actions</h3>
-            <p>Send a goal for long-running work, monitor progress, and retrieve a result or cancel the goal.</p>
+            <p>An action server runs your task code. Clients can send goals, track progress, request cancellation, and receive results.</p>
             <code>/fibonacci</code>
           </article>
         </div>
@@ -186,9 +186,9 @@ robot-bus = &quot;3.5.1&quot;</code></pre>
         </div>
         <div class="resource-list">
           <a href="https://github.com/indunet/robot-bus/blob/master/docs/en/deployment.md"><strong>Deployment</strong><span>Run an embedded broker or connect across hosts.</span></a>
-          <a href="https://github.com/indunet/robot-bus/blob/master/docs/en/ros2-bridge.md"><strong>ROS 2 bridge</strong><span>Connect to a Humble or Jazzy graph through an optional in-process bridge.</span></a>
-          <a href="https://github.com/indunet/robot-bus/blob/master/docs/en/ros2-web.md"><strong>ROS 2 browser lab</strong><span>Follow a browser client through a Python bridge to a ROS 2 peer.</span></a>
-          <a href="https://github.com/indunet/robot-bus/blob/master/docs/en/performance.md"><strong>Robot Bus and ROS 2 performance</strong><span>Compare throughput, latency, and delivery on the same host.</span></a>
+          <a href="https://github.com/indunet/robot-bus/blob/master/docs/en/ros2-bridge.md"><strong>ROS2 bridge</strong><span>Connect to a Humble or Jazzy graph through an optional in-process bridge.</span></a>
+          <a href="https://github.com/indunet/robot-bus/blob/master/docs/en/ros2-web.md"><strong>ROS2 browser lab</strong><span>Follow a browser client through a Python bridge to a ROS2 peer.</span></a>
+          <a href="https://github.com/indunet/robot-bus/blob/master/docs/en/performance.md"><strong>Robot Bus and ROS2 performance</strong><span>Compare throughput, latency, and delivery on the same host.</span></a>
         </div>
       </div>
     </section>
