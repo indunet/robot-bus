@@ -26,7 +26,7 @@ SDK：**Rust**、**Python**、**TypeScript**、**C++**、**Java**、**Kotlin**�
 
 稳定的公开 API 包括 `Context`、`Node`、Topic、Service、Action 和 `spin`。节点还支持定时器和参数。
 
-需要精简构建？参见[按需构建](docs/zh/build-profiles.md)，可选择原生 ZMQ SDK、WebSocket 通信、监控 API、内嵌控制台和坦克演示。订阅积压策略与统计见 [Rust QoS 指南](docs/zh/rust-api.md#高水位hwm与-qos)。
+需要精简构建？参见[按需构建](docs/zh/build-profiles.md)，可选择原生 ZMQ SDK、WebSocket 通信、监控 API和内嵌控制台。订阅积压策略与统计见 [Rust QoS 指南](docs/zh/rust-api.md#高水位hwm与-qos)。
 
 ### *安装*
 
@@ -274,13 +274,7 @@ python -m robot_bus.broker --api-listen 127.0.0.1:15560 --tcp-only
 
 ### *2.1 小坦克示例*
 
-1. 启动 broker（`python -m robot_bus.broker`）。
-2. 打开 **http://127.0.0.1:15560**，在侧栏选择 **TANK**（或访问 `/tank/`）。
-3. 点击面板后，用方向键遥控；也可切换到点选导航，在地图上点击目标点。
-
-打开面板后，broker 会启动一个进程内节点，订阅 `/robot_bus/tank/cmd_vel`、发布 `/robot_bus/tank/pose`。多个浏览器共用一个仿真场景，最后收到的遥控指令生效。可用 `--no-tank` 禁用。
-
-![Web控制台中的小坦克仿真](docs/images/tank-sim.gif)
+[独立示例](examples/tank_simulator/README.md)包含 Rust 仿真节点和浏览器界面。启动 Broker 后，运行 `just tank`，在另一个终端执行 `cd examples/tank_simulator/web && npm ci && npm run dev`。打开终端显示的网址，使用方向键遥控或在地图上选择导航目标。关闭网页后仿真继续运行，在仿真终端按 Ctrl+C 停止。
 
 ## *3. ROS2桥*
 

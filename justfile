@@ -4,7 +4,6 @@
 # Layout: Rust core at repo root; language SDKs under bindings/;
 # benches/; Rust integration tests grouped under tests/<domain>/;
 # tests/interop/ for cross-language checks; console/ is broker monitoring UI;
-# Console TANK panel pairs with in-process src/tank (session-acquired).
 
 set shell := ["bash", "-eu", "-o", "pipefail", "-c"]
 
@@ -42,7 +41,7 @@ gen-android:
 gen-rust:
 	python3 scripts/generate_rust_msgs.py
 
-# Native ZMQ SDK only: no broker, WS, web assets, or demo
+# Native ZMQ SDK only: no broker, WS, or web assets
 build-sdk: gen-rust
 	cargo build --release -p robot-bus-core
 
@@ -50,11 +49,11 @@ build-sdk: gen-rust
 build-ws: gen-rust
 	cargo build --release -p robot-bus-broker --no-default-features --features ws
 
-# WS server and monitoring API, without web assets or demo
+# WS server and monitoring API, without web assets
 build-monitoring: gen-rust
 	cargo build --release -p robot-bus-broker --no-default-features --features ws,console-api
 
-# Full distribution including embedded console and tank demo
+# Full distribution including embedded console
 build-full: gen-rust console
 	cargo build --release -p robot-bus --bin robot_bus_broker
 
@@ -192,19 +191,18 @@ examples: examples-rust examples-python examples-cpp examples-topic
 console:
 	./scripts/build_console.sh
 
-# TANK is in-process now: open the console TANK window (POST /api/v1/tank/session).
-tank:
-	@echo "tank runs inside robot_bus_broker when a console TANK session is open."
-	@echo "Start the broker, then open the sidebar TANK window (or /tank)."
+# Run the simulator as a client of a running broker.
+tank api="http://127.0.0.1:15560":
+	cargo run -p tank-simulator -- "{{api}}"
 
-# Rust tests with the default features (broker + ws + console + tank).
+# Rust tests with the default features (broker + ws + console).
 test-rust: gen-rust
 	cargo test -p robot-bus-msgs
 	cargo test -p robot-bus-core
 	cargo test -p robot-bus-broker
 	cargo test -p robot-bus
 
-# SDK only, then the broker without ws, console, or the tank demo.
+# SDK only, then the broker without ws or console.
 test-rust-minimal: gen-rust
 	cargo test -p robot-bus-core
 	cargo test -p robot-bus-broker --no-default-features

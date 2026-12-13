@@ -1,0 +1,8 @@
+[package]
+name = "tank-simulator"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+robot-bus-core = { path = "../../crates/robot-bus-core" }

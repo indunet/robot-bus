@@ -1,7 +1,5 @@
-'use client'
-
 import type { ButtonHTMLAttributes, ReactNode } from 'react'
-import { useI18n } from '@/lib/i18n'
+import { useI18n } from './i18n'
 import {
   KEY_BUTTONS,
   type Capability,
@@ -11,12 +9,9 @@ import {
 } from './model'
 
 interface Props {
-  compact: boolean
   capability: Capability
   busOk: boolean | null
   simOnline: boolean
-  sessionReady: boolean
-  viewers: number
   pressed: Set<Direction>
   velocity: { linear: number; angular: number }
   pointGoal: Pose | null
@@ -37,12 +32,9 @@ interface Props {
 }
 
 export default function TankControls({
-  compact,
   capability,
   busOk,
   simOnline,
-  sessionReady,
-  viewers,
   pressed,
   velocity,
   pointGoal,
@@ -64,19 +56,8 @@ export default function TankControls({
   const { t } = useI18n()
   const busLabel =
     busOk === null ? t('tankConnecting') : busOk ? t('tankBusOk') : t('tankBusError')
-  const simLabel = simOnline
-    ? t('tankOnline')
-    : sessionReady
-      ? t('tankHint')
-      : t('tankStarting')
-  const hint =
-    busOk === false
-      ? t('tankBusHint')
-      : !simOnline
-        ? sessionReady
-          ? t('tankHint')
-          : t('tankStarting')
-        : t('tankSharedHint')
+  const simLabel = simOnline ? t('tankOnline') : t('tankOffline')
+  const hint = busOk === false ? t('tankBusHint') : simOnline ? t('tankSharedHint') : t('tankHint')
   const navStatusLabel =
     navPhase === 'running'
       ? t('tankNavRunning', { p: navProgress })
@@ -95,7 +76,7 @@ export default function TankControls({
 
   return (
     <aside
-      className={`${compact ? 'bg-bus-bg/25 p-2' : 'bg-bus-panel p-4'} border border-bus-border rounded-sm font-mono shadow-[0_1px_0_rgb(255_255_255_/06%)_inset] flex flex-col min-h-0 overflow-auto`}
+      className="bg-bus-panel p-4 border border-bus-border rounded-sm font-mono shadow-[0_1px_0_rgb(255_255_255_/06%)_inset] flex flex-col min-h-0 overflow-auto"
     >
       <div className="mb-3">
         <div className="grid grid-cols-1 gap-1.5 text-[9px]">
@@ -107,7 +88,7 @@ export default function TankControls({
           <StatusChip
             label={t('tankLabel')}
             value={simLabel}
-            tone={simOnline ? 'green' : sessionReady ? 'cyan' : 'amber'}
+            tone={simOnline ? 'green' : 'amber'}
           />
         </div>
         <p
@@ -116,7 +97,6 @@ export default function TankControls({
           }`}
         >
           {hint}
-          {viewers > 0 ? ` · ${t('tankViewers', { n: viewers })}` : ''}
         </p>
       </div>
 
@@ -178,7 +158,7 @@ export default function TankControls({
                 <ResetPad
                   hint={t('tankResetHint')}
                   label={resetting ? t('tankResetting') : t('tankReset')}
-                  disabled={resetting || !sessionReady}
+                  disabled={resetting || !simOnline}
                   onReset={onReset}
                 />
               )}

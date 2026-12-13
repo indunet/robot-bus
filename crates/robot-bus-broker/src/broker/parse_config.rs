@@ -1,16 +1,10 @@
-//! CLI / argv parsing for [`RobotBusConfig`](super::RobotBusConfig).
-//!
-//! Shared by `robot_bus_broker`, `python -m robot_bus.broker`, and `npx robot-bus`.
+//! Broker startup options shared by the CLI and native language bindings.
 
 use anyhow::{Context, Result, bail};
 
 use super::RobotBusConfig;
-use super::action_bus::ActionPeer;
-use super::message_bus::MessagePeer;
-use super::service_bus::ServicePeer;
-
-#[cfg(any(feature = "ws", feature = "console-api"))]
 use std::net::SocketAddr;
+use std::str::FromStr;
 
 fn normalize_tcp_bind(addr: &str) -> String {
     if addr.contains("://") {
@@ -20,19 +14,201 @@ fn normalize_tcp_bind(addr: &str) -> String {
     }
 }
 
-fn require_arg<'a>(args: &'a [String], i: usize, flag: &str) -> Result<&'a str> {
-    args.get(i)
-        .map(String::as_str)
-        .with_context(|| format!("{flag} requires a value"))
+/// Flat input shared by the language bindings. The runtime uses [`RobotBusConfig`].
+#[doc(hidden)]
+#[derive(Default)]
+pub struct BrokerOptions {
+    pub message_xsub_bind: Option<String>,
+    pub message_xpub_bind: Option<String>,
+    pub message_fed_bind: Option<String>,
+    pub message_snd_hwm: Option<i32>,
+    pub message_rcv_hwm: Option<i32>,
+    pub service_frontend_bind: Option<String>,
+    pub service_backend_bind: Option<String>,
+    pub service_snd_hwm: Option<i32>,
+    pub service_rcv_hwm: Option<i32>,
+    pub service_heartbeat_interval_ms: Option<u64>,
+    pub service_heartbeat_timeout_ms: Option<u64>,
+    pub service_pending_timeout_ms: Option<u64>,
+    pub service_call_timeout_ms: Option<u64>,
+    pub service_max_pending: Option<u64>,
+    pub action_frontend_bind: Option<String>,
+    pub action_backend_bind: Option<String>,
+    pub action_snd_hwm: Option<i32>,
+    pub action_rcv_hwm: Option<i32>,
+    pub action_heartbeat_interval_ms: Option<u64>,
+    pub action_heartbeat_timeout_ms: Option<u64>,
+    pub action_pending_timeout_ms: Option<u64>,
+    pub action_goal_timeout_ms: Option<u64>,
+    pub snd_hwm: Option<i32>,
+    pub rcv_hwm: Option<i32>,
+    pub heartbeat_interval_ms: Option<u64>,
+    pub heartbeat_timeout_ms: Option<u64>,
+    pub tcp_only: bool,
+    pub api_listen: Option<String>,
+    pub cors_origins: Vec<String>,
+    pub console_cors_origins: Vec<String>,
+    pub console_listen: Option<String>,
+    pub no_console: bool,
+    pub no_docs: bool,
+    pub broker_id: Option<String>,
+    pub domain_id: u32,
+    pub advertise_host: Option<String>,
+    pub ipc_dir: Option<String>,
+    pub peers: Vec<String>,
 }
 
-fn parse_i32(flag: &str, value: &str) -> Result<i32> {
-    value
-        .parse()
-        .with_context(|| format!("invalid {flag}: {value}"))
+impl BrokerOptions {
+    /// Bindings supply unordered keyword options. Preserve their existing
+    /// precedence by applying shared HWM and heartbeat values last.
+    pub fn into_config(mut self) -> Result<RobotBusConfig> {
+        let mut listen = None;
+        if let Some(addr) = self.console_listen.as_deref() {
+            listen = Some(parse_value("console_listen", addr)?);
+            self.no_console = false;
+        }
+        if let Some(addr) = self.api_listen.as_deref().filter(|v| !v.is_empty()) {
+            listen = Some(parse_value("api_listen", addr)?);
+        }
+        self.finish(listen)
+    }
+
+    fn finish(self, listen: Option<SocketAddr>) -> Result<RobotBusConfig> {
+        let mut config = RobotBusConfig::default();
+        if let Some(value) = self.message_xsub_bind {
+            config.message.xsub_bind = normalize_tcp_bind(&value);
+        }
+        if let Some(value) = self.message_xpub_bind {
+            config.message.xpub_bind = normalize_tcp_bind(&value);
+        }
+        if let Some(value) = self.snd_hwm.or(self.message_snd_hwm) {
+            config.message.snd_hwm = value;
+        }
+        if let Some(value) = self.rcv_hwm.or(self.message_rcv_hwm) {
+            config.message.rcv_hwm = value;
+        }
+        if let Some(value) = self.message_fed_bind {
+            config.message.fed_bind = if value.is_empty() || value == "none" {
+                String::new()
+            } else {
+                normalize_tcp_bind(&value)
+            };
+        }
+
+        if let Some(value) = self.service_frontend_bind {
+            config.service.frontend_bind = normalize_tcp_bind(&value);
+        }
+        if let Some(value) = self.service_backend_bind {
+            config.service.backend_bind = normalize_tcp_bind(&value);
+        }
+        if let Some(value) = self.snd_hwm.or(self.service_snd_hwm) {
+            config.service.snd_hwm = value;
+        }
+        if let Some(value) = self.rcv_hwm.or(self.service_rcv_hwm) {
+            config.service.rcv_hwm = value;
+        }
+        if let Some(value) = self
+            .heartbeat_interval_ms
+            .or(self.service_heartbeat_interval_ms)
+        {
+            config.service.heartbeat_interval_ms = value;
+        }
+        if let Some(value) = self
+            .heartbeat_timeout_ms
+            .or(self.service_heartbeat_timeout_ms)
+        {
+            config.service.heartbeat_timeout_ms = value;
+        }
+        if let Some(value) = self.service_pending_timeout_ms {
+            config.service.pending_timeout_ms = value;
+        }
+        if let Some(value) = self.service_max_pending {
+            config.service.max_pending =
+                usize::try_from(value).context("service_max_pending exceeds platform limit")?;
+        }
+        if let Some(value) = self.service_call_timeout_ms {
+            config.service.call_timeout_ms = value;
+        }
+
+        if let Some(value) = self.action_frontend_bind {
+            config.action.frontend_bind = normalize_tcp_bind(&value);
+        }
+        if let Some(value) = self.action_backend_bind {
+            config.action.backend_bind = normalize_tcp_bind(&value);
+        }
+        if let Some(value) = self.snd_hwm.or(self.action_snd_hwm) {
+            config.action.snd_hwm = value;
+        }
+        if let Some(value) = self.rcv_hwm.or(self.action_rcv_hwm) {
+            config.action.rcv_hwm = value;
+        }
+        if let Some(value) = self
+            .heartbeat_interval_ms
+            .or(self.action_heartbeat_interval_ms)
+        {
+            config.action.heartbeat_interval_ms = value;
+        }
+        if let Some(value) = self
+            .heartbeat_timeout_ms
+            .or(self.action_heartbeat_timeout_ms)
+        {
+            config.action.heartbeat_timeout_ms = value;
+        }
+        if let Some(value) = self.action_pending_timeout_ms {
+            config.action.pending_timeout_ms = value;
+        }
+        if let Some(value) = self.action_goal_timeout_ms {
+            config.action.goal_timeout_ms = value;
+        }
+
+        if self.tcp_only {
+            config.message.bind_all_transports = false;
+            config.service.bind_all_transports = false;
+            config.action.bind_all_transports = false;
+        }
+        config.discovery.domain_id = self.domain_id;
+        config.discovery.advertise_host = self.advertise_host.filter(|v| !v.is_empty());
+        config.discovery.ipc_dir = self.ipc_dir;
+
+        #[cfg(feature = "console-api")]
+        {
+            config.console.enabled = !self.no_console;
+            config.console.docs_enabled = !self.no_docs;
+            config.console.cors_origins = self.console_cors_origins;
+        }
+        if let Some(addr) = listen {
+            #[cfg(feature = "ws")]
+            {
+                config.ws.listen = addr;
+            }
+            #[cfg(feature = "console-api")]
+            {
+                config.console.listen = addr;
+            }
+            #[cfg(not(any(feature = "ws", feature = "console-api")))]
+            bail!("API listen {addr} requires the `ws` or `console-api` feature");
+        }
+        #[cfg(feature = "ws")]
+        {
+            config.ws.cors_origins = self.cors_origins;
+        }
+        #[cfg(all(not(feature = "ws"), feature = "console-api"))]
+        config.console.cors_origins.extend(self.cors_origins);
+
+        if let Some(id) = self.broker_id.filter(|id| !id.is_empty()) {
+            config.message.broker_id = id.clone();
+            config.service.broker_id = id.clone();
+            config.action.broker_id = id;
+        }
+        super::federation::apply_api_peers(&mut config, &self.peers)?;
+        Ok(config)
+    }
 }
 
-fn parse_u64(flag: &str, value: &str) -> Result<u64> {
+fn parse_value<T: FromStr>(flag: &str, value: &str) -> Result<T>
+where
+    T::Err: std::error::Error + Send + Sync + 'static,
+{
     value
         .parse()
         .with_context(|| format!("invalid {flag}: {value}"))
@@ -62,295 +238,127 @@ pub fn parse_robot_bus_config(args: &[String]) -> Result<Option<RobotBusConfig>>
         return Ok(None);
     }
 
-    let mut config = RobotBusConfig::default();
-    let mut api_peers: Vec<String> = Vec::new();
-    let mut i = 0;
-    while i < args.len() {
-        let arg = args[i].as_str();
+    let mut opts = BrokerOptions::default();
+    #[cfg(any(feature = "ws", feature = "console-api"))]
+    let mut listen = None;
+    #[cfg(not(any(feature = "ws", feature = "console-api")))]
+    let listen = None;
+    let mut args = args.iter().map(String::as_str);
+    while let Some(arg) = args.next() {
+        let mut value = || {
+            args.next()
+                .with_context(|| format!("{arg} requires a value"))
+        };
         match arg {
-            // --- message bus ---
             "--message-xsub-bind" | "--xsub-bind" | "--pub-bind" => {
-                i += 1;
-                config.message.xsub_bind = normalize_tcp_bind(require_arg(args, i, arg)?);
+                opts.message_xsub_bind = Some(value()?.to_owned())
             }
             "--message-xpub-bind" | "--xpub-bind" | "--sub-bind" => {
-                i += 1;
-                config.message.xpub_bind = normalize_tcp_bind(require_arg(args, i, arg)?);
+                opts.message_xpub_bind = Some(value()?.to_owned())
             }
-            "--message-fed-bind" => {
-                i += 1;
-                let value = require_arg(args, i, arg)?;
-                // Empty / "none" turns off accepting joining brokers (topics only).
-                config.message.fed_bind = if value.is_empty() || value == "none" {
-                    String::new()
-                } else {
-                    normalize_tcp_bind(value)
-                };
-            }
-            "--message-snd-hwm" => {
-                i += 1;
-                config.message.snd_hwm = parse_i32(arg, require_arg(args, i, arg)?)?;
-            }
-            "--message-rcv-hwm" => {
-                i += 1;
-                config.message.rcv_hwm = parse_i32(arg, require_arg(args, i, arg)?)?;
-            }
-            "--broker-id" => {
-                i += 1;
-                let id = require_arg(args, i, arg)?.to_string();
-                config.message.broker_id = id.clone();
-                config.service.broker_id = id.clone();
-                config.action.broker_id = id;
-            }
-            "--message-peer" => {
-                i += 1;
-                let value = require_arg(args, i, arg)?;
-                config.message.peers.push(
-                    MessagePeer::from_xpub(value)
-                        .with_context(|| format!("invalid --message-peer {value}"))?,
-                );
-            }
-            "--peer" => {
-                i += 1;
-                api_peers.push(require_arg(args, i, arg)?.to_string());
-            }
-
-            // --- service bus ---
-            "--service-frontend-bind" => {
-                i += 1;
-                config.service.frontend_bind = normalize_tcp_bind(require_arg(args, i, arg)?);
-            }
-            "--service-backend-bind" => {
-                i += 1;
-                config.service.backend_bind = normalize_tcp_bind(require_arg(args, i, arg)?);
-            }
-            "--service-snd-hwm" => {
-                i += 1;
-                config.service.snd_hwm = parse_i32(arg, require_arg(args, i, arg)?)?;
-            }
-            "--service-rcv-hwm" => {
-                i += 1;
-                config.service.rcv_hwm = parse_i32(arg, require_arg(args, i, arg)?)?;
-            }
+            "--message-snd-hwm" => opts.message_snd_hwm = Some(parse_value(arg, value()?)?),
+            "--message-rcv-hwm" => opts.message_rcv_hwm = Some(parse_value(arg, value()?)?),
+            "--service-frontend-bind" => opts.service_frontend_bind = Some(value()?.to_owned()),
+            "--service-backend-bind" => opts.service_backend_bind = Some(value()?.to_owned()),
+            "--service-snd-hwm" => opts.service_snd_hwm = Some(parse_value(arg, value()?)?),
+            "--service-rcv-hwm" => opts.service_rcv_hwm = Some(parse_value(arg, value()?)?),
             "--service-heartbeat-interval-ms" => {
-                i += 1;
-                config.service.heartbeat_interval_ms = parse_u64(arg, require_arg(args, i, arg)?)?;
+                opts.service_heartbeat_interval_ms = Some(parse_value(arg, value()?)?)
             }
             "--service-heartbeat-timeout-ms" => {
-                i += 1;
-                config.service.heartbeat_timeout_ms = parse_u64(arg, require_arg(args, i, arg)?)?;
+                opts.service_heartbeat_timeout_ms = Some(parse_value(arg, value()?)?)
             }
             "--service-pending-timeout-ms" => {
-                i += 1;
-                config.service.pending_timeout_ms = parse_u64(arg, require_arg(args, i, arg)?)?;
+                opts.service_pending_timeout_ms = Some(parse_value(arg, value()?)?)
             }
-            "--service-call-timeout-ms" => {
-                i += 1;
-                config.service.call_timeout_ms = parse_u64(arg, require_arg(args, i, arg)?)?;
-            }
-            "--service-max-pending" => {
-                i += 1;
-                config.service.max_pending = parse_u64(arg, require_arg(args, i, arg)?)? as usize;
-            }
-            "--service-peer" => {
-                i += 1;
-                let value = require_arg(args, i, arg)?;
-                // Prefer backend form; if the port looks like a frontend default
-                // pair, `from_backend` still accepts an explicit backend port.
-                config.service.peers.push(
-                    ServicePeer::from_backend(value)
-                        .with_context(|| format!("invalid --service-peer {value}"))?,
-                );
-            }
-
-            // --- action bus ---
-            "--action-frontend-bind" => {
-                i += 1;
-                config.action.frontend_bind = normalize_tcp_bind(require_arg(args, i, arg)?);
-            }
-            "--action-backend-bind" => {
-                i += 1;
-                config.action.backend_bind = normalize_tcp_bind(require_arg(args, i, arg)?);
-            }
-            "--action-snd-hwm" => {
-                i += 1;
-                config.action.snd_hwm = parse_i32(arg, require_arg(args, i, arg)?)?;
-            }
-            "--action-rcv-hwm" => {
-                i += 1;
-                config.action.rcv_hwm = parse_i32(arg, require_arg(args, i, arg)?)?;
-            }
+            "--service-max-pending" => opts.service_max_pending = Some(parse_value(arg, value()?)?),
+            "--action-frontend-bind" => opts.action_frontend_bind = Some(value()?.to_owned()),
+            "--action-backend-bind" => opts.action_backend_bind = Some(value()?.to_owned()),
+            "--action-snd-hwm" => opts.action_snd_hwm = Some(parse_value(arg, value()?)?),
+            "--action-rcv-hwm" => opts.action_rcv_hwm = Some(parse_value(arg, value()?)?),
             "--action-heartbeat-interval-ms" => {
-                i += 1;
-                config.action.heartbeat_interval_ms = parse_u64(arg, require_arg(args, i, arg)?)?;
+                opts.action_heartbeat_interval_ms = Some(parse_value(arg, value()?)?)
             }
             "--action-heartbeat-timeout-ms" => {
-                i += 1;
-                config.action.heartbeat_timeout_ms = parse_u64(arg, require_arg(args, i, arg)?)?;
+                opts.action_heartbeat_timeout_ms = Some(parse_value(arg, value()?)?)
             }
             "--action-pending-timeout-ms" => {
-                i += 1;
-                config.action.pending_timeout_ms = parse_u64(arg, require_arg(args, i, arg)?)?;
+                opts.action_pending_timeout_ms = Some(parse_value(arg, value()?)?)
+            }
+            "--tcp-only" => opts.tcp_only = true,
+            "--broker-id" => opts.broker_id = Some(value()?.to_owned()),
+            "--domain-id" => opts.domain_id = parse_value(arg, value()?)?,
+            "--advertise-host" => opts.advertise_host = Some(value()?.to_owned()),
+            "--message-peer" | "--service-peer" | "--action-peer" => {
+                bail!("{arg} was removed. Use --peer HOST:API_PORT to join all three buses")
+            }
+            "--no-tank" => {
+                bail!("--no-tank was removed. The simulator is now a standalone example")
+            }
+            "--peer" => opts.peers.push(value()?.to_owned()),
+            "--message-fed-bind" => opts.message_fed_bind = Some(value()?.to_owned()),
+            "--service-call-timeout-ms" => {
+                opts.service_call_timeout_ms = Some(parse_value(arg, value()?)?)
             }
             "--action-goal-timeout-ms" => {
-                i += 1;
-                config.action.goal_timeout_ms = parse_u64(arg, require_arg(args, i, arg)?)?;
+                opts.action_goal_timeout_ms = Some(parse_value(arg, value()?)?)
             }
-            "--action-peer" => {
-                i += 1;
-                let value = require_arg(args, i, arg)?;
-                config.action.peers.push(
-                    ActionPeer::from_backend(value)
-                        .with_context(|| format!("invalid --action-peer {value}"))?,
-                );
-            }
-
-            // --- shared bus options ---
+            "--ipc-dir" => opts.ipc_dir = Some(value()?.to_owned()),
+            // CLI flags apply in argv order. Expand shared values here so a
+            // later per-bus flag can override one of them.
             "--snd-hwm" => {
-                i += 1;
-                let v = parse_i32(arg, require_arg(args, i, arg)?)?;
-                config.message.snd_hwm = v;
-                config.service.snd_hwm = v;
-                config.action.snd_hwm = v;
+                let v = Some(parse_value(arg, value()?)?);
+                opts.message_snd_hwm = v;
+                opts.service_snd_hwm = v;
+                opts.action_snd_hwm = v;
             }
             "--rcv-hwm" => {
-                i += 1;
-                let v = parse_i32(arg, require_arg(args, i, arg)?)?;
-                config.message.rcv_hwm = v;
-                config.service.rcv_hwm = v;
-                config.action.rcv_hwm = v;
+                let v = Some(parse_value(arg, value()?)?);
+                opts.message_rcv_hwm = v;
+                opts.service_rcv_hwm = v;
+                opts.action_rcv_hwm = v;
             }
             "--heartbeat-interval-ms" => {
-                i += 1;
-                let v = parse_u64(arg, require_arg(args, i, arg)?)?;
-                config.service.heartbeat_interval_ms = v;
-                config.action.heartbeat_interval_ms = v;
+                let v = Some(parse_value(arg, value()?)?);
+                opts.service_heartbeat_interval_ms = v;
+                opts.action_heartbeat_interval_ms = v;
             }
             "--heartbeat-timeout-ms" => {
-                i += 1;
-                let v = parse_u64(arg, require_arg(args, i, arg)?)?;
-                config.service.heartbeat_timeout_ms = v;
-                config.action.heartbeat_timeout_ms = v;
+                let v = Some(parse_value(arg, value()?)?);
+                opts.service_heartbeat_timeout_ms = v;
+                opts.action_heartbeat_timeout_ms = v;
             }
-            "--tcp-only" => {
-                config.message.bind_all_transports = false;
-                config.service.bind_all_transports = false;
-                config.action.bind_all_transports = false;
-            }
-
-            // --- discovery (HTTP via API listen; advertise host only) ---
-            "--domain-id" => {
-                i += 1;
-                config.discovery.domain_id = require_arg(args, i, arg)?
-                    .parse()
-                    .with_context(|| format!("invalid {arg}"))?;
-            }
-            "--advertise-host" => {
-                i += 1;
-                config.discovery.advertise_host = Some(require_arg(args, i, arg)?.to_string());
-            }
-            "--ipc-dir" => {
-                i += 1;
-                config.discovery.ipc_dir = Some(require_arg(args, i, arg)?.to_string());
-            }
-
-            // --- API listen (WS + console + discover) ---
-            #[cfg(feature = "ws")]
+            #[cfg(any(feature = "ws", feature = "console-api"))]
             "--api-listen" | "--listen" => {
-                i += 1;
-                let value = require_arg(args, i, arg)?;
-                config.ws.listen = value
-                    .parse::<SocketAddr>()
-                    .with_context(|| format!("invalid {arg} {value}"))?;
-                #[cfg(feature = "console-api")]
-                {
-                    config.console.listen = config.ws.listen;
-                }
+                listen = Some(parse_value(arg, value()?)?);
             }
             #[cfg(feature = "ws")]
-            "--cors-origin" => {
-                i += 1;
-                config
-                    .ws
-                    .cors_origins
-                    .push(require_arg(args, i, arg)?.to_string());
-            }
+            "--cors-origin" => opts.cors_origins.push(value()?.to_owned()),
             #[cfg(all(not(feature = "ws"), feature = "console-api"))]
-            "--api-listen" | "--listen" => {
-                i += 1;
-                let value = require_arg(args, i, arg)?;
-                config.console.listen = value
-                    .parse::<SocketAddr>()
-                    .with_context(|| format!("invalid {arg} {value}"))?;
-            }
-            #[cfg(all(not(feature = "ws"), feature = "console-api"))]
-            "--cors-origin" => {
-                i += 1;
-                config
-                    .console
-                    .cors_origins
-                    .push(require_arg(args, i, arg)?.to_string());
-            }
+            "--cors-origin" => opts.console_cors_origins.push(value()?.to_owned()),
             #[cfg(not(any(feature = "ws", feature = "console-api")))]
             "--api-listen" | "--listen" | "--cors-origin" => {
                 bail!("{arg} requires the `ws` or `console-api` feature");
             }
-
-            // --- console ---
             #[cfg(feature = "console-api")]
             "--console-listen" => {
-                i += 1;
-                let value = require_arg(args, i, arg)?;
-                let addr = value
-                    .parse::<SocketAddr>()
-                    .with_context(|| format!("invalid {arg} {value}"))?;
-                config.console.listen = addr;
-                config.console.enabled = true;
-                // Single-port: console is co-located with the API listen when both features are on.
-                #[cfg(feature = "ws")]
-                {
-                    config.ws.listen = addr;
-                }
+                listen = Some(parse_value(arg, value()?)?);
+                opts.no_console = false;
             }
             #[cfg(feature = "console-api")]
-            "--no-console" => {
-                config.console.enabled = false;
-            }
+            "--no-console" => opts.no_console = true,
             #[cfg(feature = "console-api")]
-            "--no-tank" => {
-                config.console.tank_enabled = false;
-            }
+            "--no-docs" => opts.no_docs = true,
             #[cfg(feature = "console-api")]
-            "--no-docs" => {
-                config.console.docs_enabled = false;
-            }
-            #[cfg(feature = "console-api")]
-            "--console-cors-origin" => {
-                i += 1;
-                config
-                    .console
-                    .cors_origins
-                    .push(require_arg(args, i, arg)?.to_string());
-            }
+            "--console-cors-origin" => opts.console_cors_origins.push(value()?.to_owned()),
             #[cfg(not(feature = "console-api"))]
-            "--console-listen"
-            | "--no-console"
-            | "--no-tank"
-            | "--no-docs"
-            | "--console-cors-origin" => {
-                bail!("{arg} requires the `console` feature");
+            "--console-listen" | "--no-console" | "--no-docs" | "--console-cors-origin" => {
+                bail!("{arg} requires the `console-api` feature");
             }
-
             other => bail!("unknown argument: {other} (try --help)"),
         }
-        i += 1;
     }
-
-    if !api_peers.is_empty() {
-        super::federation::apply_api_peers(&mut config, &api_peers)?;
-    }
-
-    Ok(Some(config))
+    opts.finish(listen).map(Some)
 }
 
 /// Help text for `python -m robot_bus.broker` / `npx robot-bus` / `cargo run --bin robot_bus_broker` / `robot_bus_broker`.
@@ -372,8 +380,6 @@ Message options:\n  \
 --message-snd-hwm N            Message send HWM\n  \
 --message-rcv-hwm N            Message receive HWM\n  \
 --broker-id ID                 Hop-path id for message/service/action federation (default: random UUID)\n  \
---message-peer tcp://HOST:XPUB Peer broker XPUB (advanced; XSUB = XPUB port - 1)\n  \
---message-peer ipc://DIR/message_bus_xpub.ipc  Same-host peer (XSUB = DIR/message_bus_xsub.ipc)\n  \
 --peer HOST:PORT               Join the broker at HOST:PORT's API listen (GET /api/v1/discover; repeatable).\n  \
                                One-sided: only this broker needs --peer; the running peer needs no\n  \
                                config or restart. Topics, services and actions work in both directions.\n  \
@@ -388,8 +394,7 @@ Service options:\n  \
 --service-heartbeat-timeout-ms N\n  \
 --service-pending-timeout-ms N     NO_WORKER timeout for queued requests\n  \
 --service-call-timeout-ms N        RPC_TIMEOUT for a request no worker answers (default 600000, 0 = off)\n  \
---service-max-pending N            Max queued requests before NO_WORKER\n  \
---service-peer [ID=]tcp://HOST:BE  Peer service backend (advanced; optional ID=; ipc://… also accepted)\n\n\
+--service-max-pending N            Max queued requests before NO_WORKER\n\n\
 Action options:\n  \
 --action-frontend-bind ADDR    Client (DEALER) bind (default :0)\n  \
 --action-backend-bind ADDR     Worker (DEALER) bind (default :0)\n  \
@@ -397,8 +402,7 @@ Action options:\n  \
 --action-heartbeat-interval-ms N\n  \
 --action-heartbeat-timeout-ms N\n  \
 --action-pending-timeout-ms N  NO_WORKER timeout for queued goals\n  \
---action-goal-timeout-ms N     RPC_TIMEOUT and cancel for a goal that never finishes (default 3600000, 0 = off)\n  \
---action-peer [ID=]tcp://HOST:BE  Peer action backend (advanced; optional ID=; ipc://… also accepted)\n\n\
+--action-goal-timeout-ms N     RPC_TIMEOUT and cancel for a goal that never finishes (default 3600000, 0 = off)\n\n\
 Shared bus options:\n  \
 --snd-hwm / --rcv-hwm N        Apply HWM to message + service + action\n  \
 --heartbeat-interval-ms N      Apply to service + action\n  \
@@ -415,54 +419,11 @@ API options (feature `ws`, default on):\n  \
 Console options (feature `console`, default on):\n  \
 --console-listen HOST:PORT     Alias of --api-listen (single-port UI + API)\n  \
 --no-console                   Do not start the Web console UI\n  \
---no-tank                      Hide tank demo in console; reject /api/v1/tank/session\n  \
 --no-docs                      Hide docs sidebar in console (shown by default)\n  \
 --console-cors-origin ORIGIN   Allow browser origin (repeatable)\n\n\
 --help, -h                     Show this help\n\n\
 Embed in code: robot_bus::RobotBusBroker::start(RobotBusConfig { ... }).\n\
 Clients: GET /api/v1/discover on the actual API port shown at startup to obtain the ZMQ data ports.\n"
-}
-
-/// Apply federation options shared by language bindings (CLI-compatible string forms).
-///
-/// - `broker_id`: hop-path id for message/service/action (empty → leave defaults)
-/// - `message_peers`: peer XPUB endpoints (`MessagePeer::from_xpub`)
-/// - `service_peers`: peer backends (`ServicePeer::from_backend`, optional `id=`)
-/// - `action_peers`: peer backends (`ActionPeer::from_backend`, optional `id=`)
-pub fn apply_federation_opts(
-    config: &mut RobotBusConfig,
-    broker_id: Option<&str>,
-    message_peers: &[String],
-    service_peers: &[String],
-    action_peers: &[String],
-) -> Result<()> {
-    if let Some(id) = broker_id {
-        if !id.is_empty() {
-            config.message.broker_id = id.to_string();
-            config.service.broker_id = id.to_string();
-            config.action.broker_id = id.to_string();
-        }
-    }
-
-    for value in message_peers {
-        config.message.peers.push(
-            MessagePeer::from_xpub(value)
-                .with_context(|| format!("invalid message peer {value}"))?,
-        );
-    }
-    for value in service_peers {
-        config.service.peers.push(
-            ServicePeer::from_backend(value)
-                .with_context(|| format!("invalid service peer {value}"))?,
-        );
-    }
-    for value in action_peers {
-        config.action.peers.push(
-            ActionPeer::from_backend(value)
-                .with_context(|| format!("invalid action peer {value}"))?,
-        );
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -524,6 +485,113 @@ mod tests {
     }
 
     #[test]
+    fn cli_and_bindings_apply_the_same_bus_settings() {
+        let sdk = BrokerOptions {
+            message_xsub_bind: Some("127.0.0.1:9100".into()),
+            service_snd_hwm: Some(12),
+            snd_hwm: Some(30),
+            action_heartbeat_timeout_ms: Some(7),
+            heartbeat_timeout_ms: Some(40),
+            service_max_pending: Some(0),
+            tcp_only: true,
+            peers: args(&["auto+localhost:1234"]),
+            ..Default::default()
+        }
+        .into_config()
+        .unwrap();
+        let cli = parse_robot_bus_config(&args(&[
+            "--pub-bind",
+            "127.0.0.1:9100",
+            "--service-snd-hwm",
+            "12",
+            "--snd-hwm",
+            "30",
+            "--action-heartbeat-timeout-ms",
+            "7",
+            "--heartbeat-timeout-ms",
+            "40",
+            "--service-max-pending",
+            "0",
+            "--tcp-only",
+            "--peer",
+            "auto+localhost:1234",
+        ]))
+        .unwrap()
+        .unwrap();
+        for config in [cli, sdk] {
+            assert_eq!(config.message.xsub_bind, "tcp://127.0.0.1:9100");
+            assert_eq!(config.service.snd_hwm, 30);
+            assert_eq!(config.action.heartbeat_timeout_ms, 40);
+            assert_eq!(config.service.max_pending, 0);
+            assert!(!config.action.bind_all_transports);
+            assert_eq!(config.auto_peers, ["localhost:1234"]);
+        }
+    }
+
+    #[test]
+    fn later_cli_flags_override_only_the_selected_bus() {
+        let config = parse_robot_bus_config(&args(&[
+            "--snd-hwm",
+            "30",
+            "--service-snd-hwm",
+            "12",
+            "--heartbeat-timeout-ms",
+            "40",
+            "--action-heartbeat-timeout-ms",
+            "7",
+        ]))
+        .unwrap()
+        .unwrap();
+        assert_eq!(config.message.snd_hwm, 30);
+        assert_eq!(config.service.snd_hwm, 12);
+        assert_eq!(config.service.heartbeat_timeout_ms, 40);
+        assert_eq!(config.action.heartbeat_timeout_ms, 7);
+    }
+
+    #[cfg(feature = "console-api")]
+    #[test]
+    fn console_alias_sets_the_shared_listener_and_preserves_precedence() {
+        let addr = "127.0.0.1:0";
+        let config = BrokerOptions {
+            console_listen: Some(addr.into()),
+            no_console: true,
+            ..Default::default()
+        }
+        .into_config()
+        .unwrap();
+        assert!(config.console.enabled);
+        assert_eq!(config.console.listen.to_string(), addr);
+        #[cfg(feature = "ws")]
+        assert_eq!(config.ws.listen, config.console.listen);
+
+        let config = BrokerOptions {
+            console_listen: Some("127.0.0.1:8000".into()),
+            api_listen: Some(addr.into()),
+            ..Default::default()
+        }
+        .into_config()
+        .unwrap();
+        assert_eq!(config.console.listen.to_string(), addr);
+        #[cfg(feature = "ws")]
+        assert_eq!(config.ws.listen, config.console.listen);
+
+        let cli = parse_robot_bus_config(&args(&[
+            "--listen",
+            "127.0.0.1:8000",
+            "--console-listen",
+            addr,
+            "--no-console",
+        ]))
+        .unwrap()
+        .unwrap();
+        assert!(!cli.console.enabled);
+        assert_eq!(cli.console.listen.to_string(), addr);
+        #[cfg(feature = "ws")]
+        assert_eq!(cli.ws.listen, cli.console.listen);
+        assert!(parse_robot_bus_config(&args(&["--listen", "bad", "--listen", addr])).is_err());
+    }
+
+    #[test]
     fn parses_prefixed_binds_and_shared_hwm() {
         #[allow(unused_mut)] // mutated only when feature `ws` is enabled
         let mut argv = args(&[
@@ -580,18 +648,10 @@ mod tests {
             .expect("config");
         assert!(!config.console.enabled);
 
-        let config = parse_robot_bus_config(&args(&["--no-tank"]))
-            .unwrap()
-            .expect("config");
-        assert!(config.console.enabled);
-        assert!(!config.console.tank_enabled);
-        assert!(config.console.docs_enabled);
-
         let config = parse_robot_bus_config(&args(&["--no-docs"]))
             .unwrap()
             .expect("config");
         assert!(config.console.enabled);
-        assert_eq!(config.console.tank_enabled, cfg!(feature = "demo-tank"));
         assert!(!config.console.docs_enabled);
     }
 
@@ -608,25 +668,13 @@ mod tests {
     }
 
     #[test]
-    fn parses_broker_id_and_message_peers() {
-        let config = parse_robot_bus_config(&args(&[
-            "--broker-id",
-            "broker-a",
-            "--message-peer",
-            "tcp://127.0.0.1:16561",
-            "--message-peer",
-            "10.0.0.2:17561",
-        ]))
-        .unwrap()
-        .expect("config");
+    fn parses_broker_id() {
+        let config = parse_robot_bus_config(&args(&["--broker-id", "broker-a"]))
+            .unwrap()
+            .unwrap();
         assert_eq!(config.message.broker_id, "broker-a");
         assert_eq!(config.service.broker_id, "broker-a");
         assert_eq!(config.action.broker_id, "broker-a");
-        assert_eq!(config.message.peers.len(), 2);
-        assert_eq!(config.message.peers[0].xpub, "tcp://127.0.0.1:16561");
-        assert_eq!(config.message.peers[0].xsub, "tcp://127.0.0.1:16560");
-        assert_eq!(config.message.peers[1].xpub, "tcp://10.0.0.2:17561");
-        assert_eq!(config.message.peers[1].xsub, "tcp://10.0.0.2:17560");
     }
 
     #[test]
@@ -675,101 +723,18 @@ mod tests {
     }
 
     #[test]
-    fn parses_service_peers() {
-        let config = parse_robot_bus_config(&args(&[
-            "--broker-id",
-            "broker-a",
-            "--service-peer",
-            "tcp://127.0.0.1:16663",
-            "--service-peer",
-            "broker-c=10.0.0.2:15663",
-        ]))
-        .unwrap()
-        .expect("config");
-        assert_eq!(config.service.broker_id, "broker-a");
-        assert_eq!(config.service.peers.len(), 2);
-        assert_eq!(config.service.peers[0].backend, "tcp://127.0.0.1:16663");
-        assert!(config.service.peers[0].broker_id.is_empty());
-        assert_eq!(config.service.peers[1].backend, "tcp://10.0.0.2:15663");
-        assert_eq!(config.service.peers[1].broker_id, "broker-c");
+    fn rejects_retired_peer_flags_with_migration_hint() {
+        for flag in ["--message-peer", "--service-peer", "--action-peer"] {
+            let err = parse_robot_bus_config(&args(&[flag, "localhost"])).unwrap_err();
+            assert!(err.to_string().contains("--peer HOST:API_PORT"));
+        }
     }
 
     #[test]
-    fn parses_action_peers() {
-        let config = parse_robot_bus_config(&args(&[
-            "--broker-id",
-            "broker-a",
-            "--action-peer",
-            "tcp://127.0.0.1:16665",
-            "--action-peer",
-            "broker-c=10.0.0.2:15665",
-        ]))
-        .unwrap()
-        .expect("config");
-        assert_eq!(config.action.broker_id, "broker-a");
-        assert_eq!(config.action.peers.len(), 2);
-        assert_eq!(config.action.peers[0].backend, "tcp://127.0.0.1:16665");
-        assert!(config.action.peers[0].broker_id.is_empty());
-        assert_eq!(config.action.peers[1].backend, "tcp://10.0.0.2:15665");
-        assert_eq!(config.action.peers[1].broker_id, "broker-c");
-    }
-
-    #[test]
-    fn parses_ipc_dir_and_ipc_peers() {
-        let config = parse_robot_bus_config(&args(&[
-            "--ipc-dir",
-            "/run/rb-a",
-            "--message-peer",
-            "ipc:///run/rb-b/message_bus_xpub.ipc",
-            "--service-peer",
-            "broker-b=ipc:///run/rb-b/service_bus_backend.ipc",
-        ]))
-        .unwrap()
-        .expect("config");
-        assert_eq!(config.discovery.ipc_dir.as_deref(), Some("/run/rb-a"));
-        assert_eq!(
-            config.message.peers[0].xsub,
-            "ipc:///run/rb-b/message_bus_xsub.ipc"
-        );
-        assert_eq!(
-            config.service.peers[0].backend,
-            "ipc:///run/rb-b/service_bus_backend.ipc"
-        );
-        assert_eq!(config.service.peers[0].broker_id, "broker-b");
-    }
-
-    #[test]
-    fn apply_federation_opts_sets_id_and_peers() {
-        let mut config = RobotBusConfig::default();
-        apply_federation_opts(
-            &mut config,
-            Some("broker-a"),
-            &["tcp://10.0.0.2:15581".to_string()],
-            &["broker-b=tcp://10.0.0.2:15663".to_string()],
-            &["broker-b=tcp://10.0.0.2:15665".to_string()],
-        )
-        .unwrap();
-        assert_eq!(config.message.broker_id, "broker-a");
-        assert_eq!(config.service.broker_id, "broker-a");
-        assert_eq!(config.action.broker_id, "broker-a");
-        assert_eq!(config.message.peers.len(), 1);
-        assert_eq!(config.message.peers[0].xpub, "tcp://10.0.0.2:15581");
-        assert_eq!(config.message.peers[0].xsub, "tcp://10.0.0.2:15580");
-        assert_eq!(config.service.peers[0].broker_id, "broker-b");
-        assert_eq!(config.action.peers[0].broker_id, "broker-b");
-    }
-
-    #[test]
-    fn apply_federation_opts_rejects_bad_message_peer() {
-        let mut config = RobotBusConfig::default();
-        let err = apply_federation_opts(
-            &mut config,
-            None,
-            &["tcp://127.0.0.1:0".to_string()],
-            &[],
-            &[],
-        )
-        .unwrap_err();
-        assert!(err.to_string().contains("invalid message peer"));
+    fn parses_ipc_dir() {
+        let config = parse_robot_bus_config(&args(&["--ipc-dir", "/tmp/rb"]))
+            .unwrap()
+            .unwrap();
+        assert_eq!(config.discovery.ipc_dir.as_deref(), Some("/tmp/rb"));
     }
 }

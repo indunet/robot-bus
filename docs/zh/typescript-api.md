@@ -60,14 +60,12 @@ const node = Node.discover("talker", {
 
 浏览器入口无 HTTP discover工厂；请用显式 `wsUrl`（HTTP原点；SDK会连 `ws://…/ws-rpc`）。
 
-跨 broker（federation）与 CLI同款字符串约定：
+在 `peers` 中填写已运行的对端 Broker 的 HTTP API 地址，即可同时加入三条总线。
 
 ```ts
 const broker = RobotBusBroker.start({
   brokerId: "broker-a",
-  messagePeers: ["tcp://10.0.0.2:15581"],
-  servicePeers: ["broker-b=tcp://10.0.0.2:15663"],
-  actionPeers: ["broker-b=tcp://10.0.0.2:15665"],
+  peers: ["10.0.0.2:15560"],
   tcpOnly: true,
   noConsole: true,
 });

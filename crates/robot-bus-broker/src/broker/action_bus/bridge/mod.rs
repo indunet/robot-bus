@@ -8,8 +8,7 @@
 //! `fed/<broker_id>`. Local (and transitively reachable) actions are advertised with
 //! `READY_FED`; goals and cancels go out over the same DEALER.
 //!
-//! **One-sided join.** When the peer supports it (`ActionPeer::join`) the same DEALER also
-//! carries the other direction, so the peer needs no configuration: we announce ourselves
+//! This link is bidirectional. To join a running peer, we announce ourselves
 //! with `JOIN`, the peer answers `JOIN_ACK` and advertises its actions (`READY_FED`) and
 //! sends goals / cancels (through its backend ROUTER) over the link. A broker that never
 //! configured any peer runs the same loop, so a joining broker is served the moment it
@@ -28,7 +27,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
-use self::advertise::{send_peer_heartbeats, sync_all_advertisements};
+use self::advertise::sync_all_advertisements;
 use self::dispatch::{
     deliver_goal_reply, dispatch_goal, expire_goals, handle_cancel, retry_pending,
     send_died_results,
@@ -36,7 +35,7 @@ use self::dispatch::{
 pub(super) use self::remote::is_fed_identity;
 use self::remote::{
     LinkKind, PeerLink, PendingGoal, RemoteActions, connect_peer, find_in_link, find_join_link,
-    learn_peer_broker_id, parse_fed_broker_id,
+    parse_fed_broker_id,
 };
 use super::broker::{
     GoalReply, GoalTable, WorkerRegistry, build_error_body, extend_hops, hop_contains,
@@ -47,9 +46,6 @@ use super::protocol::{
 };
 use super::{ActionBusConfig, ActionMetrics};
 use crate::broker::graph::{WorkerGauge, WorkerKind};
-
-/// How often a joining link announces itself.
-const JOIN_INTERVAL: Duration = Duration::from_secs(1);
 
 struct State {
     broker_id: String,
@@ -94,7 +90,6 @@ pub fn run_federated(
             &peer.backend,
             &broker_id,
             peer.broker_id.as_str(),
-            peer.join,
             config.snd_hwm,
             config.rcv_hwm,
         )?);
@@ -121,7 +116,8 @@ pub fn run_federated(
         workers,
     };
     let pending_timeout = Duration::from_millis(config.pending_timeout_ms);
-    let join_interval = JOIN_INTERVAL.min(Duration::from_millis(config.heartbeat_interval_ms));
+    let join_interval =
+        rpc_link::JOIN_INTERVAL.min(Duration::from_millis(config.heartbeat_interval_ms));
     let mut next_sweep = Instant::now() + Duration::from_millis(config.heartbeat_interval_ms);
 
     loop {
@@ -130,7 +126,7 @@ pub fn run_federated(
         }
 
         let now = Instant::now();
-        st.send_joins(now, join_interval);
+        rpc_link::send_joins(&mut st.peers, &st.epoch, now, join_interval);
 
         let sweep_in = next_sweep.saturating_duration_since(now);
         let timeout_ms = (sweep_in.as_millis() as i64).min(POLL_CAP_MS).max(0);
@@ -187,24 +183,6 @@ impl State {
             m.set_workers(name, count);
         }
         self.workers.set(WorkerKind::Action, name, count);
-    }
-
-    /// Refresh the join or, on static links, the single-frame capability.
-    fn send_joins(&mut self, now: Instant, interval: Duration) {
-        for link in &mut self.peers {
-            let LinkKind::Out(dealer) = &link.kind else {
-                continue;
-            };
-            if now < link.next_join {
-                continue;
-            }
-            link.next_join = now + interval;
-            if link.join {
-                let _ = dealer.send_multipart([CMD_JOIN, self.epoch.as_bytes()], zmq::DONTWAIT);
-            } else {
-                rpc_link::announce(dealer);
-            }
-        }
     }
 
     fn sync(&mut self, backend: &RpcBackend) -> Result<()> {
@@ -385,58 +363,56 @@ impl State {
         }
 
         let link = &mut self.peers[peer_idx];
-        if link.join {
-            if link.passive {
+        if !link.enabled() {
+            return Ok(());
+        }
+        link.last_seen = now;
+        let via = link.peer_broker_id.clone();
+        // Control frames of the joined broker: [cmd][action]… (first frame is a command).
+        match first.as_slice() {
+            f if f == CMD_READY_FED && frames.len() == 4 => {
+                let action = String::from_utf8_lossy(&frames[1]).into_owned();
+                let origin = String::from_utf8_lossy(&frames[2]).into_owned();
+                let hop = String::from_utf8_lossy(&frames[3]).into_owned();
+                if hop_contains(&hop, &self.broker_id) {
+                    return Ok(());
+                }
+                if self.remote.has_route(&action, peer_idx, &origin, &hop) {
+                    self.remote.heartbeat_peer(peer_idx, &action, now);
+                } else {
+                    self.remote.upsert(action, peer_idx, origin, hop, now);
+                    self.sync(backend)?;
+                }
                 return Ok(());
             }
-            link.last_seen = now;
-            let via = link.peer_broker_id.clone();
-            // Control frames of the joined broker: [cmd][action]… (first frame is a command).
-            match first.as_slice() {
-                f if f == CMD_READY_FED && frames.len() == 4 => {
-                    let action = String::from_utf8_lossy(&frames[1]).into_owned();
-                    let origin = String::from_utf8_lossy(&frames[2]).into_owned();
-                    let hop = String::from_utf8_lossy(&frames[3]).into_owned();
-                    if hop_contains(&hop, &self.broker_id) {
-                        return Ok(());
-                    }
-                    if self.remote.has_route(&action, peer_idx, &origin, &hop) {
-                        self.remote.heartbeat_peer(peer_idx, &action, now);
-                    } else {
-                        self.remote.upsert(action, peer_idx, origin, hop, now);
-                        self.sync(backend)?;
-                    }
-                    return Ok(());
-                }
-                f if f == CMD_HEARTBEAT && frames.len() == 2 => {
-                    let action = String::from_utf8_lossy(&frames[1]).into_owned();
-                    self.remote.heartbeat_peer(peer_idx, &action, now);
-                    return Ok(());
-                }
-                f if f == CMD_DISCONNECT && frames.len() == 2 => {
-                    let action = String::from_utf8_lossy(&frames[1]).into_owned();
-                    self.remote.remove_action_peer(peer_idx, &action);
-                    self.sync(backend)?;
-                    return Ok(());
-                }
-                _ => {}
+            f if f == CMD_HEARTBEAT && frames.len() == 2 => {
+                let action = String::from_utf8_lossy(&frames[1]).into_owned();
+                self.remote.heartbeat_peer(peer_idx, &action, now);
+                return Ok(());
             }
-            // A goal / cancel the joined broker sends us: [action][goal_id][kind][hop][body].
-            if frames.len() == 5 && (frames[2] == KIND_GOAL || frames[2] == KIND_CANCEL) {
-                let Some(via) = via else {
-                    return Ok(());
-                };
-                let identity = format!("{}{via}", protocol::FED_ID_PREFIX).into_bytes();
-                return self.serve_peer_goal(
-                    frontend,
-                    backend,
-                    &via,
-                    &identity,
-                    GoalReply::FedDealer { peer_idx },
-                    [&frames[0], &frames[1], &frames[2], &frames[3], &frames[4]],
-                    metrics,
-                );
+            f if f == CMD_DISCONNECT && frames.len() == 2 => {
+                let action = String::from_utf8_lossy(&frames[1]).into_owned();
+                self.remote.remove_action_peer(peer_idx, &action);
+                self.sync(backend)?;
+                return Ok(());
             }
+            _ => {}
+        }
+        // A goal / cancel the joined broker sends us: [action][goal_id][kind][hop][body].
+        if frames.len() == 5 && (frames[2] == KIND_GOAL || frames[2] == KIND_CANCEL) {
+            let Some(via) = via else {
+                return Ok(());
+            };
+            let identity = format!("{}{via}", protocol::FED_ID_PREFIX).into_bytes();
+            return self.serve_peer_goal(
+                frontend,
+                backend,
+                &via,
+                &identity,
+                GoalReply::FedDealer { peer_idx },
+                [&frames[0], &frames[1], &frames[2], &frames[3], &frames[4]],
+                metrics,
+            );
         }
 
         // Replies for goals we forwarded outbound: [action][goal_id][kind][hop][body]
@@ -473,7 +449,7 @@ impl State {
         backend: &RpcBackend,
         metrics: Option<&Arc<ActionMetrics>>,
     ) -> Result<()> {
-        if frames.len() < 3 || !self.peers[peer_idx].join {
+        if frames.len() < 3 {
             return Ok(());
         }
         let peer_id = String::from_utf8_lossy(&frames[1]).into_owned();
@@ -622,31 +598,19 @@ impl State {
             return Ok(());
         };
 
+        if frames.len() == 3 && frames[1] == CMD_JOIN {
+            return self.handle_join(backend, identity, &frames[2], now);
+        }
+        let Some(peer_idx) =
+            find_in_link(&self.peers, identity).filter(|&i| self.peers[i].enabled())
+        else {
+            return Ok(());
+        };
         match frames.len() {
-            3 if frames[1] == CMD_JOIN => {
-                self.handle_join(backend, identity, &frames[2], now)?;
-                Ok(())
-            }
-            3 => {
-                let cmd = &frames[1];
-                let action = String::from_utf8_lossy(&frames[2]).into_owned();
-                let Some(peer_idx) = learn_peer_broker_id(&mut self.peers, &via) else {
-                    return Ok(());
-                };
-                if cmd == CMD_HEARTBEAT {
-                    // Bootstrap a direct route if READY_FED never arrived.
-                    if !self.remote.heartbeat_peer(peer_idx, &action, now) {
-                        self.remote.upsert(action, peer_idx, via.clone(), via, now);
-                        self.sync(backend)?;
-                    }
-                } else if cmd == CMD_READY {
-                    self.remote.upsert(action, peer_idx, via.clone(), via, now);
-                    self.sync(backend)?;
-                } else if cmd == CMD_DISCONNECT {
-                    self.remote.remove_action_peer(peer_idx, &action);
-                    self.sync(backend)?;
-                }
-                Ok(())
+            3 if frames[1] == CMD_DISCONNECT => {
+                let action = String::from_utf8_lossy(&frames[2]);
+                self.remote.remove_action_peer(peer_idx, &action);
+                self.sync(backend)
             }
             5 if frames[1].as_slice() == CMD_READY_FED => {
                 let action = String::from_utf8_lossy(&frames[2]).into_owned();
@@ -655,9 +619,6 @@ impl State {
                 if hop_contains(&hop, &self.broker_id) {
                     return Ok(());
                 }
-                let Some(peer_idx) = learn_peer_broker_id(&mut self.peers, &via) else {
-                    return Ok(());
-                };
                 if self.remote.has_route(&action, peer_idx, &origin, &hop) {
                     self.remote.heartbeat_peer(peer_idx, &action, now);
                 } else {
@@ -745,7 +706,6 @@ impl State {
                     kind: LinkKind::In(identity.to_vec()),
                     peer_broker_id: Some(via),
                     advertised: HashMap::new(),
-                    join: true,
                     passive: false,
                     alive: true,
                     last_seen: now,
@@ -815,7 +775,7 @@ impl State {
                 continue;
             }
             match link.kind {
-                LinkKind::Out(_) if link.join => {
+                LinkKind::Out(_) => {
                     log::warn!(
                         "action federation: broker {} stopped answering",
                         link.peer_broker_id.as_deref().unwrap_or("?")
@@ -835,7 +795,6 @@ impl State {
                     link.advertised.clear();
                     self.drop_link_routes(idx, frontend, backend, metrics)?;
                 }
-                LinkKind::Out(_) => {}
             }
         }
 
@@ -851,7 +810,7 @@ impl State {
         )?;
 
         self.sync(backend)?;
-        send_peer_heartbeats(&self.peers, backend)?;
+        rpc_link::refresh_routes(&self.peers, backend);
         retry_pending(
             frontend,
             backend,

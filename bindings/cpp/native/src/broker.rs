@@ -5,13 +5,11 @@ use std::path::Path;
 use std::ptr;
 
 use robot_bus::broker::{
-    RobotBusBroker as RustRobotBusBroker, RobotBusConfig, apply_federation_opts,
+    RobotBusBroker as RustRobotBusBroker, RobotBusConfig, parse_config::BrokerOptions,
 };
 
 use crate::context::{RobotBusContext, context_ref};
-use crate::ffi::{
-    anyhow_err, clear_error, cstr_opt, dup_string, err, normalize_bind, ok, set_error,
-};
+use crate::ffi::{anyhow_err, clear_error, cstr_opt, dup_string, err, ok, set_error};
 
 pub(crate) struct RobotBusBroker {
     pub(crate) inner: Option<RustRobotBusBroker>,
@@ -31,15 +29,13 @@ pub(crate) struct RobotBusBrokerOptions {
     pub no_console: c_int,
     /// Hop-path id for federation (nullable / empty → random UUID at start).
     pub broker_id: *const c_char,
-    /// Peer XPUB endpoints (`MessagePeer::from_xpub`); length `message_peer_count`.
-    pub message_peers: *const *const c_char,
-    pub message_peer_count: usize,
-    /// Peer service backends (`ServicePeer::from_backend`); length `service_peer_count`.
-    pub service_peers: *const *const c_char,
-    pub service_peer_count: usize,
-    /// Peer action backends (`ActionPeer::from_backend`); length `action_peer_count`.
-    pub action_peers: *const *const c_char,
-    pub action_peer_count: usize,
+    /// Reserved for ABI compatibility. Set to zero.
+    pub reserved_ptr_1: *const *const c_char,
+    pub reserved_count_1: usize,
+    pub reserved_ptr_2: *const *const c_char,
+    pub reserved_count_2: usize,
+    pub reserved_ptr_3: *const *const c_char,
+    pub reserved_count_3: usize,
     /// Preserve the offsets of the remaining C ABI fields.
     pub reserved: c_int,
     pub domain_id: u32,
@@ -47,8 +43,7 @@ pub(crate) struct RobotBusBrokerOptions {
     /// Federation peers as API URLs / `host:port` (GET /api/v1/discover).
     pub peers: *const *const c_char,
     pub peer_count: usize,
-    /// When non-zero, hide tank demo and reject tank session acquire.
-    pub no_tank: c_int,
+    pub reserved_ui: c_int,
     /// When non-zero, hide docs in the console sidebar.
     pub no_docs: c_int,
 }
@@ -79,101 +74,43 @@ fn cstr_array(ptrs: *const *const c_char, count: usize) -> Result<Vec<String>, (
 }
 
 fn parse_broker_config(opts: *const RobotBusBrokerOptions) -> Result<RobotBusConfig, ()> {
-    let mut config = RobotBusConfig::default();
     if opts.is_null() {
-        return Ok(config);
+        return Ok(RobotBusConfig::default());
     }
     let o = unsafe { &*opts };
-    if let Some(v) = cstr_opt(o.message_xsub_bind) {
-        config.message.xsub_bind = normalize_bind(v);
-    }
-    if let Some(v) = cstr_opt(o.message_xpub_bind) {
-        config.message.xpub_bind = normalize_bind(v);
-    }
-    if let Some(v) = cstr_opt(o.service_frontend_bind) {
-        config.service.frontend_bind = normalize_bind(v);
-    }
-    if let Some(v) = cstr_opt(o.service_backend_bind) {
-        config.service.backend_bind = normalize_bind(v);
-    }
-    if let Some(v) = cstr_opt(o.action_frontend_bind) {
-        config.action.frontend_bind = normalize_bind(v);
-    }
-    if let Some(v) = cstr_opt(o.action_backend_bind) {
-        config.action.backend_bind = normalize_bind(v);
-    }
-    if o.tcp_only != 0 {
-        config.message.bind_all_transports = false;
-        config.service.bind_all_transports = false;
-        config.action.bind_all_transports = false;
-    }
-    if let Some(v) = cstr_opt(o.api_listen) {
-        match v.parse() {
-            Ok(addr) => config.ws.listen = addr,
-            Err(e) => {
-                set_error(format!("invalid api_listen: {e}"));
-                return Err(());
-            }
-        }
-    }
-    if o.no_console != 0 {
-        config.console.enabled = false;
-    }
-    if o.no_tank != 0 {
-        config.console.tank_enabled = false;
-    }
-    if o.no_docs != 0 {
-        config.console.docs_enabled = false;
-    }
-    if let Some(v) = cstr_opt(o.console_listen) {
-        match v.parse() {
-            Ok(addr) => {
-                config.console.listen = addr;
-                config.console.enabled = true;
-            }
-            Err(e) => {
-                set_error(format!("invalid console_listen: {e}"));
-                return Err(());
-            }
-        }
-    }
-
-    let message_peers = cstr_array(o.message_peers, o.message_peer_count)?;
-    let service_peers = cstr_array(o.service_peers, o.service_peer_count)?;
-    let action_peers = cstr_array(o.action_peers, o.action_peer_count)?;
-    if let Err(e) = apply_federation_opts(
-        &mut config,
-        cstr_opt(o.broker_id),
-        &message_peers,
-        &service_peers,
-        &action_peers,
-    ) {
-        set_error(e.to_string());
+    if o.reserved_count_1 != 0 || o.reserved_count_2 != 0 || o.reserved_count_3 != 0 {
+        set_error(
+            "Per-bus peers were removed. Use peers with broker API addresses (HOST:API_PORT)",
+        );
         return Err(());
     }
-
-    config.discovery.domain_id = o.domain_id;
-    if let Some(v) = cstr_opt(o.advertise_host) {
-        if !v.is_empty() {
-            config.discovery.advertise_host = Some(v.to_string());
-        }
-    }
-    let api = cstr_opt(o.api_listen);
-    if let Some(v) = api {
-        if !v.is_empty() {
-            config.ws.listen = v.parse().map_err(|e| {
-                set_error(format!("invalid api_listen: {e}"));
-            })?;
-            config.console.listen = config.ws.listen;
-        }
-    }
-    let peers = cstr_array(o.peers, o.peer_count)?;
-    if let Err(e) = robot_bus::apply_api_peers(&mut config, &peers) {
-        set_error(e.to_string());
+    // C uses NULL for an unset listener. Keep rejecting an explicit empty
+    // address so a caller cannot accidentally bind the default interface.
+    let api_listen = cstr_opt(o.api_listen);
+    if api_listen == Some("") {
+        set_error("invalid api_listen: empty address");
         return Err(());
     }
-
-    Ok(config)
+    BrokerOptions {
+        message_xsub_bind: cstr_opt(o.message_xsub_bind).map(str::to_owned),
+        message_xpub_bind: cstr_opt(o.message_xpub_bind).map(str::to_owned),
+        service_frontend_bind: cstr_opt(o.service_frontend_bind).map(str::to_owned),
+        service_backend_bind: cstr_opt(o.service_backend_bind).map(str::to_owned),
+        action_frontend_bind: cstr_opt(o.action_frontend_bind).map(str::to_owned),
+        action_backend_bind: cstr_opt(o.action_backend_bind).map(str::to_owned),
+        api_listen: api_listen.map(str::to_owned),
+        console_listen: cstr_opt(o.console_listen).map(str::to_owned),
+        tcp_only: o.tcp_only != 0,
+        no_console: o.no_console != 0,
+        broker_id: cstr_opt(o.broker_id).map(str::to_owned),
+        domain_id: o.domain_id,
+        advertise_host: cstr_opt(o.advertise_host).map(str::to_owned),
+        peers: cstr_array(o.peers, o.peer_count)?,
+        no_docs: o.no_docs != 0,
+        ..Default::default()
+    }
+    .into_config()
+    .map_err(|e| set_error(e.to_string()))
 }
 
 #[unsafe(no_mangle)]

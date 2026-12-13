@@ -24,7 +24,6 @@ import ServiceActionTable from './ServiceActionTable'
 import EventStream from './EventStream'
 import TopologyView from './TopologyView'
 import DocsView from './DocsView'
-import TankWindows from './TankWindows'
 import ThroughputChart, {
   ServiceRateChart,
   ActionRateChart,
@@ -47,8 +46,6 @@ export default function Dashboard() {
   const [svcRate, setSvcRate] = useState(() => generateRateHistory(0, 60))
   const [actRate, setActRate] = useState(() => generateRateHistory(0, 60))
   const [activeTab, setActiveTab] = useState<Tab>('overview')
-  const [tankOpen, setTankOpen] = useState(false)
-  const [tankEnabled, setTankEnabled] = useState(true)
   const [docsEnabled, setDocsEnabled] = useState(true)
   const seenLogIds = useRef(new Set<string>())
 
@@ -57,7 +54,6 @@ export default function Dashboard() {
     void fetchConsoleUiFlags()
       .then((flags) => {
         if (cancelled) return
-        setTankEnabled(flags.tankEnabled)
         setDocsEnabled(flags.docsEnabled)
         if (!flags.docsEnabled) {
           setActiveTab((tab) => (tab === 'docs' ? 'overview' : tab))
@@ -116,9 +112,6 @@ export default function Dashboard() {
         <Sidebar
           active={activeTab}
           onSelect={setActiveTab}
-          onOpenTank={() => setTankOpen(true)}
-          tankOpen={tankOpen}
-          tankEnabled={tankEnabled}
           docsEnabled={docsEnabled}
         />
 
@@ -185,7 +178,6 @@ export default function Dashboard() {
           )}
         </main>
       </div>
-      <TankWindows open={tankEnabled && tankOpen} onClose={() => setTankOpen(false)} />
     </div>
   )
 }

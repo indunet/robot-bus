@@ -19,13 +19,9 @@ fun brokerOptions(
     tcpOnly: Boolean = false,
     noConsole: Boolean = false,
     brokerId: String? = null,
-    messagePeers: List<String>? = null,
-    servicePeers: List<String>? = null,
-    actionPeers: List<String>? = null,
     domainId: Int = 0,
     advertiseHost: String? = null,
     peers: List<String>? = null,
-    noTank: Boolean = false,
     noDocs: Boolean = false,
 ): BrokerOptions =
     BrokerOptions(
@@ -40,13 +36,9 @@ fun brokerOptions(
         tcpOnly,
         noConsole,
         brokerId,
-        messagePeers,
-        servicePeers,
-        actionPeers,
         domainId,
         advertiseHost,
         peers,
-        noTank,
         noDocs,
     )
 

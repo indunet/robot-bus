@@ -85,7 +85,6 @@ pub(crate) fn federated_action_config(
         discovery: DiscoveryConfig::default(),
         console: ConsoleBrokerConfig {
             enabled: false,
-            tank_enabled: false,
             docs_enabled: true,
             listen: format!("127.0.0.1:{}", other[5])
                 .parse()
@@ -99,7 +98,6 @@ fn peer(broker_id: &str, backend: u16) -> ActionPeer {
     ActionPeer {
         backend: format!("tcp://127.0.0.1:{backend}"),
         broker_id: broker_id.to_string(),
-        join: false,
     }
 }
 

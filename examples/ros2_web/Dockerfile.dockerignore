@@ -34,6 +34,10 @@
 !bindings/typescript/
 !bindings/typescript/**
 !examples/
+!examples/tank_simulator/
+!examples/tank_simulator/Cargo.toml
+!examples/tank_simulator/src/
+!examples/tank_simulator/src/main.rs
 !examples/ros2_web/
 !examples/ros2_web/**
 **/Cargo.lock

@@ -5,6 +5,7 @@ members = [
     "crates/robot-bus-broker",
     "crates/robot-bus",
     "crates/robot-bus-ros2",
+    "examples/tank_simulator",
     "benches/robot_bus_perf",
     "benches/ros2_bridge_perf",
 ]

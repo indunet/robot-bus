@@ -43,6 +43,7 @@ fn free_ports(n: usize) -> Vec<u16> {
 }
 
 struct BrokerPorts {
+    fed: u16,
     xsub: u16,
     xpub: u16,
     svc_fe: u16,
@@ -52,8 +53,9 @@ struct BrokerPorts {
 }
 
 fn alloc_ports() -> (BrokerPorts, BrokerPorts) {
-    let raw = free_ports(12);
+    let raw = free_ports(14);
     let a = BrokerPorts {
+        fed: raw[12],
         xsub: raw[0],
         xpub: raw[1],
         svc_fe: raw[2],
@@ -62,6 +64,7 @@ fn alloc_ports() -> (BrokerPorts, BrokerPorts) {
         act_be: raw[5],
     };
     let b = BrokerPorts {
+        fed: raw[13],
         xsub: raw[6],
         xpub: raw[7],
         svc_fe: raw[8],
@@ -89,7 +92,7 @@ fn federated_config(
             bind_opts: Default::default(),
             broker_id: broker_id.to_string(),
             peers: msg_peer.into_iter().collect(),
-            fed_bind: "tcp://127.0.0.1:0".to_string(),
+            fed_bind: format!("tcp://127.0.0.1:{}", ports.fed),
         },
         service: ServiceBusConfig {
             frontend_bind: format!("tcp://127.0.0.1:{}", ports.svc_fe),
@@ -128,7 +131,6 @@ fn federated_config(
         discovery: DiscoveryConfig::default(),
         console: ConsoleBrokerConfig {
             enabled: false,
-            tank_enabled: false,
             docs_enabled: true,
             listen: "127.0.0.1:0".parse().expect("console listen"),
             cors_origins: vec![],
@@ -158,40 +160,32 @@ pub fn bench_federation(skip_rpc: bool) -> Vec<ScenarioResult> {
         "perf-fed-a",
         &ports_a,
         Some(MessagePeer {
-            xpub: format!("tcp://127.0.0.1:{}", ports_b.xpub),
-            xsub: format!("tcp://127.0.0.1:{}", ports_b.xsub),
-            broker_id: String::new(),
-            fed: None,
+            broker_id: "perf-fed-b".into(),
+            fed: format!("tcp://127.0.0.1:{}", ports_b.fed),
         }),
         Some(ServicePeer {
             backend: format!("tcp://127.0.0.1:{}", ports_b.svc_be),
             broker_id: "perf-fed-b".into(),
-            join: false,
         }),
         Some(ActionPeer {
             backend: format!("tcp://127.0.0.1:{}", ports_b.act_be),
             broker_id: "perf-fed-b".into(),
-            join: false,
         }),
     );
     let cfg_b = federated_config(
         "perf-fed-b",
         &ports_b,
         Some(MessagePeer {
-            xpub: format!("tcp://127.0.0.1:{}", ports_a.xpub),
-            xsub: format!("tcp://127.0.0.1:{}", ports_a.xsub),
-            broker_id: String::new(),
-            fed: None,
+            broker_id: "perf-fed-a".into(),
+            fed: format!("tcp://127.0.0.1:{}", ports_a.fed),
         }),
         Some(ServicePeer {
             backend: format!("tcp://127.0.0.1:{}", ports_a.svc_be),
             broker_id: "perf-fed-a".into(),
-            join: false,
         }),
         Some(ActionPeer {
             backend: format!("tcp://127.0.0.1:{}", ports_a.act_be),
             broker_id: "perf-fed-a".into(),
-            join: false,
         }),
     );
 
@@ -252,7 +246,7 @@ fn bench_fed_pubsub(broker_a: &RobotBusBroker, broker_b: &RobotBusBroker) -> Sce
             return ScenarioResult::skipped(TRANSPORT, scenario, format!("publisher: {err}"));
         }
     };
-    // XPUB demand must reach the publisher's broker via the peer SUB.
+    // Wait for the subscription to cross the federation link.
     run_pubsub(
         TRANSPORT,
         scenario,

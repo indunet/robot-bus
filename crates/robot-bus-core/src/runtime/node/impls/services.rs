@@ -9,7 +9,7 @@ use crate::typed::{Service, WireMessage};
 use crate::zmq_helpers::HighWaterMark;
 
 use super::super::Node;
-use super::super::backend::NodeBackend;
+use super::super::NodeTransport;
 use super::super::service_clients::{NodeService, NodeServiceClient, NodeServiceClientRaw};
 
 impl Node {
@@ -86,14 +86,21 @@ impl Node {
         callback_group: Option<&CallbackGroup>,
         hwm: Option<HighWaterMark>,
     ) -> Result<NodeService> {
-        self.backend
-            .create_service(&mut self.core, service_name, handler, callback_group, hwm)
+        self.backend.native("create_service")?.create_service(
+            &mut self.core,
+            service_name,
+            handler,
+            callback_group,
+            hwm,
+        )
     }
 
     /// Destroy a service server created by [`create_service`](Self::create_service).
     /// Same `start()` constraint as [`cancel_timer`](Self::cancel_timer).
     pub fn destroy_service(&mut self, handle: &NodeService) -> Result<()> {
-        self.backend.destroy_service(&mut self.core, handle)
+        self.backend
+            .native("destroy_service")?
+            .destroy_service(&mut self.core, handle)
     }
 
     /// Create a typed service client (ROS 2 / rclrs `create_client`).
@@ -143,11 +150,16 @@ impl Node {
         hwm: HighWaterMark,
     ) -> Result<NodeServiceClientRaw> {
         let service_name = service_name.into();
-        self.backend
-            .open_service_client(&mut self.core, &service_name, hwm)
+        match &mut self.backend {
+            NodeTransport::Zmq(zmq) => zmq.open_service_client(&mut self.core, &service_name, hwm),
+            NodeTransport::Ws(ws) => ws.open_service_client(&mut self.core, &service_name),
+        }
     }
 
     fn client_rpc_hwm(&self) -> HighWaterMark {
-        self.backend.client_rpc_hwm()
+        match &self.backend {
+            NodeTransport::Zmq(zmq) => zmq.client_rpc_hwm(),
+            NodeTransport::Ws(_) => HighWaterMark::RPC,
+        }
     }
 }

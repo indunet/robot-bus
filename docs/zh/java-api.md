@@ -37,7 +37,7 @@ python -m robot_bus.broker
 # 或 python -m robot_bus.broker --api-listen 0.0.0.0:15560 --tcp-only
 ```
 
-跨 broker（federation）与 CLI同款字符串约定：
+在 `peers` 中填写已运行的对端 Broker 的 HTTP API 地址，即可同时加入三条总线。
 
 ```java
 import java.util.List;
@@ -57,9 +57,7 @@ BrokerOptions opts =
         true,
         true,
         "broker-a",
-        List.of("tcp://10.0.0.2:15581"),
-        List.of("broker-b=tcp://10.0.0.2:15663"),
-        List.of("broker-b=tcp://10.0.0.2:15665"));
+        0, null, List.of("10.0.0.2:15560"), false);
 try (Broker broker = new Broker(opts)) {
   // …
 }

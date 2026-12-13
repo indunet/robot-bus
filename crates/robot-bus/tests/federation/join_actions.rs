@@ -21,14 +21,6 @@ fn join_peer(broker_id: &str, ports: &ActionBrokerPorts) -> ActionPeer {
     ActionPeer {
         backend: format!("tcp://127.0.0.1:{}", ports.act_be),
         broker_id: broker_id.to_string(),
-        join: true,
-    }
-}
-
-fn legacy_peer(broker_id: &str, ports: &ActionBrokerPorts) -> ActionPeer {
-    ActionPeer {
-        join: false,
-        ..join_peer(broker_id, ports)
     }
 }
 
@@ -352,33 +344,5 @@ fn leaving_broker_takes_its_actions_with_it() {
         assert!(Instant::now() < deadline, "act.a still routed after A left");
         thread::sleep(Duration::from_millis(100));
     }
-    broker_b.stop().expect("stop b");
-}
-
-#[test]
-fn legacy_peers_still_work_with_mutual_configuration() {
-    let _guard = lock_brokers();
-    let ports = alloc_action_broker_ports(2);
-    let (a, b) = (&ports[0], &ports[1]);
-
-    let broker_a = RobotBusBroker::start(config("broker-a", vec![legacy_peer("broker-b", b)], a))
-        .expect("broker a");
-    let broker_b = RobotBusBroker::start(config("broker-b", vec![legacy_peer("broker-a", a)], b))
-        .expect("broker b");
-    let w_a = worker(&broker_a, "act.a", b"a");
-    let w_b = worker(&broker_b, "act.b", b"b");
-
-    assert_eq!(
-        result_of(&goal_until(&broker_a, "act.b", b"1")),
-        b"done:b:1"
-    );
-    assert_eq!(
-        result_of(&goal_until(&broker_b, "act.a", b"2")),
-        b"done:a:2"
-    );
-
-    w_a.stop();
-    w_b.stop();
-    broker_a.stop().expect("stop a");
     broker_b.stop().expect("stop b");
 }

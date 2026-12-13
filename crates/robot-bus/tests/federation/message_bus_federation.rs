@@ -81,7 +81,6 @@ pub(crate) fn federated_bus_config(
         discovery: DiscoveryConfig::default(),
         console: ConsoleBrokerConfig {
             enabled: false,
-            tank_enabled: false,
             docs_enabled: true,
             listen: format!("127.0.0.1:{}", other[5])
                 .parse()
@@ -91,22 +90,11 @@ pub(crate) fn federated_bus_config(
     }
 }
 
-/// Legacy peer (XPUB/XSUB links, both brokers must list each other).
-pub(crate) fn msg_peer(ports: &MessageBrokerPorts) -> MessagePeer {
-    MessagePeer {
-        xpub: format!("tcp://127.0.0.1:{}", ports.xpub),
-        xsub: format!("tcp://127.0.0.1:{}", ports.xsub),
-        broker_id: String::new(),
-        fed: None,
-    }
-}
-
 /// Peer that is joined through its federation channel (one-sided).
 pub(crate) fn join_peer(id: &str, ports: &MessageBrokerPorts) -> MessagePeer {
     MessagePeer {
         broker_id: id.to_string(),
-        fed: Some(format!("tcp://127.0.0.1:{}", ports.fed)),
-        ..msg_peer(ports)
+        fed: format!("tcp://127.0.0.1:{}", ports.fed),
     }
 }
 
@@ -149,10 +137,18 @@ fn two_brokers_bidirectional_topics() {
     let a = &ports[0];
     let b = &ports[1];
 
-    let broker_a = RobotBusBroker::start(federated_bus_config("broker-a", vec![msg_peer(b)], a))
-        .expect("broker a");
-    let broker_b = RobotBusBroker::start(federated_bus_config("broker-b", vec![msg_peer(a)], b))
-        .expect("broker b");
+    let broker_a = RobotBusBroker::start(federated_bus_config(
+        "broker-a",
+        vec![join_peer("broker-b", b)],
+        a,
+    ))
+    .expect("broker a");
+    let broker_b = RobotBusBroker::start(federated_bus_config(
+        "broker-b",
+        vec![join_peer("broker-a", a)],
+        b,
+    ))
+    .expect("broker b");
 
     thread::sleep(Duration::from_millis(100));
 
@@ -161,7 +157,7 @@ fn two_brokers_bidirectional_topics() {
     let sub_a = Subscriber::new(Some(&connect_addr(&broker_a.message.xpub_bind))).expect("sub a");
     sub_a.subscribe("fleet/pose").expect("subscribe");
 
-    // Demand must reach the publisher's broker via peer SUB → XPUB.
+    // Demand must reach the publisher's broker over the Join link.
     thread::sleep(Duration::from_millis(300));
 
     let pub_a = Publisher::new(Some(&connect_addr(&broker_a.message.xsub_bind))).expect("pub a");
@@ -193,16 +189,24 @@ fn three_brokers_line_relay() {
     let c = &ports[2];
 
     // A — B — C (no direct A↔C)
-    let broker_a = RobotBusBroker::start(federated_bus_config("broker-a", vec![msg_peer(b)], a))
-        .expect("broker a");
+    let broker_a = RobotBusBroker::start(federated_bus_config(
+        "broker-a",
+        vec![join_peer("broker-b", b)],
+        a,
+    ))
+    .expect("broker a");
     let broker_b = RobotBusBroker::start(federated_bus_config(
         "broker-b",
-        vec![msg_peer(a), msg_peer(c)],
+        vec![join_peer("broker-a", a), join_peer("broker-c", c)],
         b,
     ))
     .expect("broker b");
-    let broker_c = RobotBusBroker::start(federated_bus_config("broker-c", vec![msg_peer(b)], c))
-        .expect("broker c");
+    let broker_c = RobotBusBroker::start(federated_bus_config(
+        "broker-c",
+        vec![join_peer("broker-b", b)],
+        c,
+    ))
+    .expect("broker c");
 
     thread::sleep(Duration::from_millis(100));
 
@@ -231,10 +235,18 @@ fn mesh_does_not_storm() {
     let a = &ports[0];
     let b = &ports[1];
 
-    let broker_a = RobotBusBroker::start(federated_bus_config("broker-a", vec![msg_peer(b)], a))
-        .expect("broker a");
-    let broker_b = RobotBusBroker::start(federated_bus_config("broker-b", vec![msg_peer(a)], b))
-        .expect("broker b");
+    let broker_a = RobotBusBroker::start(federated_bus_config(
+        "broker-a",
+        vec![join_peer("broker-b", b)],
+        a,
+    ))
+    .expect("broker a");
+    let broker_b = RobotBusBroker::start(federated_bus_config(
+        "broker-b",
+        vec![join_peer("broker-a", a)],
+        b,
+    ))
+    .expect("broker b");
 
     thread::sleep(Duration::from_millis(100));
 
@@ -260,10 +272,18 @@ fn reserved_robot_bus_topics_stay_local() {
     let a = &ports[0];
     let b = &ports[1];
 
-    let broker_a = RobotBusBroker::start(federated_bus_config("broker-a", vec![msg_peer(b)], a))
-        .expect("broker a");
-    let broker_b = RobotBusBroker::start(federated_bus_config("broker-b", vec![msg_peer(a)], b))
-        .expect("broker b");
+    let broker_a = RobotBusBroker::start(federated_bus_config(
+        "broker-a",
+        vec![join_peer("broker-b", b)],
+        a,
+    ))
+    .expect("broker a");
+    let broker_b = RobotBusBroker::start(federated_bus_config(
+        "broker-b",
+        vec![join_peer("broker-a", a)],
+        b,
+    ))
+    .expect("broker b");
 
     thread::sleep(Duration::from_millis(100));
 
@@ -340,14 +360,13 @@ fn federation_peer_via_api_discover() {
     let peer_b = robot_bus::resolve_peer_from_api(&api_b).expect("discover b");
     assert_eq!(peer_a.broker_id, "api-peer-a");
     assert_eq!(peer_b.broker_id, "api-peer-b");
-    assert_eq!(peer_a.message.xpub, format!("tcp://127.0.0.1:{}", a.xpub));
-    assert_eq!(peer_a.message.xsub, format!("tcp://127.0.0.1:{}", a.xsub));
+    assert_eq!(peer_a.message.fed, format!("tcp://127.0.0.1:{}", a.fed));
 
     broker_a.stop().expect("stop a");
     broker_b.stop().expect("stop b");
     thread::sleep(Duration::from_millis(100));
 
-    // Restart with bidirectional peers resolved from /api/v1/discover (not XPUB-1).
+    // Restart with bidirectional peers resolved from /api/v1/discover.
     let broker_a =
         RobotBusBroker::start(federated_bus_config("api-peer-a", vec![peer_b.message], a))
             .expect("broker a federated");

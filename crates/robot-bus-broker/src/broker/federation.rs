@@ -11,8 +11,8 @@ pub(super) use crate::local_broker::{InprocRegistration, answer_probe};
 use crate::local_broker::{joinable_prefix, verify_ipc as verify_ipc_probes};
 use crate::runtime::Context;
 use crate::transports::{
-    ACTION_BACKEND_CHANNEL, MESSAGE_FED_CHANNEL, SERVICE_BACKEND_CHANNEL, XPUB_CHANNEL,
-    XSUB_CHANNEL, inproc_endpoint_with_prefix, ipc_endpoint_in, ipc_supported, tcp_endpoint,
+    ACTION_BACKEND_CHANNEL, MESSAGE_FED_CHANNEL, SERVICE_BACKEND_CHANNEL,
+    inproc_endpoint_with_prefix, ipc_endpoint_in, ipc_supported, tcp_endpoint,
 };
 use crate::zmq::{Context as ZmqContext, Socket};
 
@@ -55,65 +55,70 @@ pub(super) fn bind_inproc_join(
 pub struct FederationPeerEndpoints {
     pub broker_id: String,
     pub api_url: String,
-    /// The peer supports one-sided join (`federation: ["join"]` in discover).
-    pub join: bool,
     pub message: MessagePeer,
     pub service: ServicePeer,
     pub action: ActionPeer,
 }
 
 impl FederationPeerEndpoints {
-    fn local(disc: &DiscoverResponse, api_base: &str, endpoint: impl Fn(&str) -> String) -> Self {
+    fn require_join(disc: &DiscoverResponse) -> Result<()> {
+        anyhow::ensure!(
+            disc.supports_join() && disc.message_fed_port != 0,
+            "peer {} requires Join federation support and an enabled message federation port. Upgrade the peer or enable --message-fed-bind",
+            disc.broker_id
+        );
+        anyhow::ensure!(!disc.broker_id.is_empty(), "peer has no broker id");
+        Ok(())
+    }
+
+    fn endpoints(
+        disc: &DiscoverResponse,
+        api_url: String,
+        fed: String,
+        service: String,
+        action: String,
+    ) -> Self {
+        let broker_id = disc.broker_id.clone();
         Self {
-            broker_id: disc.broker_id.clone(),
-            api_url: api_base.to_owned(),
-            join: true,
+            api_url,
             message: MessagePeer {
-                xpub: endpoint(XPUB_CHANNEL),
-                xsub: endpoint(XSUB_CHANNEL),
-                broker_id: disc.broker_id.clone(),
-                fed: Some(endpoint(MESSAGE_FED_CHANNEL)),
+                broker_id: broker_id.clone(),
+                fed,
             },
             service: ServicePeer {
-                backend: endpoint(SERVICE_BACKEND_CHANNEL),
-                broker_id: disc.broker_id.clone(),
-                join: true,
+                broker_id: broker_id.clone(),
+                backend: service,
             },
             action: ActionPeer {
-                backend: endpoint(ACTION_BACKEND_CHANNEL),
-                broker_id: disc.broker_id.clone(),
-                join: true,
+                broker_id: broker_id.clone(),
+                backend: action,
             },
+            broker_id,
         }
     }
 
+    fn local(disc: &DiscoverResponse, api_base: &str, endpoint: impl Fn(&str) -> String) -> Self {
+        Self::endpoints(
+            disc,
+            normalize_api_base(api_base),
+            endpoint(MESSAGE_FED_CHANNEL),
+            endpoint(SERVICE_BACKEND_CHANNEL),
+            endpoint(ACTION_BACKEND_CHANNEL),
+        )
+    }
+
     pub fn from_discover(disc: &DiscoverResponse, api_base: &str) -> Result<Self> {
+        Self::require_join(disc)?;
         disc.validate_ports()?;
         let base = normalize_api_base(api_base);
         let host = disc.tcp_host_at(&base)?;
-        let endpoint = |port| tcp_endpoint(&host, port);
-        let join = disc.supports_join();
-        Ok(Self {
-            broker_id: disc.broker_id.clone(),
-            api_url: base,
-            join,
-            message: MessagePeer {
-                xpub: endpoint(disc.message_xpub_port),
-                xsub: endpoint(disc.message_xsub_port),
-                broker_id: disc.broker_id.clone(),
-                fed: (join && disc.message_fed_port != 0).then(|| endpoint(disc.message_fed_port)),
-            },
-            service: ServicePeer {
-                backend: endpoint(disc.service_backend_port),
-                broker_id: disc.broker_id.clone(),
-                join,
-            },
-            action: ActionPeer {
-                backend: endpoint(disc.action_backend_port),
-                broker_id: disc.broker_id.clone(),
-                join,
-            },
-        })
+        Ok(Self::endpoints(
+            disc,
+            base,
+            tcp_endpoint(&host, disc.message_fed_port),
+            tcp_endpoint(&host, disc.service_backend_port),
+            tcp_endpoint(&host, disc.action_backend_port),
+        ))
     }
 
     /// Like [`Self::from_discover`], but connect over the peer's `ipc://` endpoints.
@@ -121,6 +126,7 @@ impl FederationPeerEndpoints {
     /// Fails when the peer advertises no `ipc_dir` (e.g. `--tcp-only`) or its socket
     /// files are not visible here (different host, container, or filesystem namespace).
     pub fn from_discover_ipc(disc: &DiscoverResponse, api_base: &str) -> Result<Self> {
+        Self::require_join(disc)?;
         let dir = disc
             .ipc_dir
             .as_deref()
@@ -131,8 +137,7 @@ impl FederationPeerEndpoints {
                     disc.broker_id
                 )
             })?;
-        let join = disc.supports_join();
-        let endpoint = |channel: &str| -> Result<String> {
+        for channel in JOIN_CHANNELS {
             let file = Path::new(dir).join(format!("{}.ipc", channel.replace('/', "_")));
             if !file.exists() {
                 bail!(
@@ -142,33 +147,10 @@ impl FederationPeerEndpoints {
                     disc.broker_id
                 );
             }
-            Ok(ipc_endpoint_in(dir, channel))
-        };
-        Ok(Self {
-            broker_id: disc.broker_id.clone(),
-            api_url: normalize_api_base(api_base),
-            join,
-            message: MessagePeer {
-                xpub: endpoint(XPUB_CHANNEL)?,
-                xsub: endpoint(XSUB_CHANNEL)?,
-                broker_id: disc.broker_id.clone(),
-                fed: if join && disc.message_fed_port != 0 {
-                    Some(endpoint(MESSAGE_FED_CHANNEL)?)
-                } else {
-                    None
-                },
-            },
-            service: ServicePeer {
-                backend: endpoint(SERVICE_BACKEND_CHANNEL)?,
-                broker_id: disc.broker_id.clone(),
-                join,
-            },
-            action: ActionPeer {
-                backend: endpoint(ACTION_BACKEND_CHANNEL)?,
-                broker_id: disc.broker_id.clone(),
-                join,
-            },
-        })
+        }
+        Ok(Self::local(disc, api_base, |channel| {
+            ipc_endpoint_in(dir, channel)
+        }))
     }
 }
 
@@ -196,28 +178,22 @@ fn select_transport(
     disc: &DiscoverResponse,
     base: &str,
 ) -> Result<FederationPeerEndpoints> {
-    if disc.supports_join() && disc.message_fed_port != 0 {
-        if let Some(instance) = disc
-            .broker_instance
-            .as_deref()
-            .and_then(|s| Uuid::parse_str(s).ok())
-        {
-            let prefix = joinable_prefix(context, instance);
-            if let Some(prefix) = prefix {
+    FederationPeerEndpoints::require_join(disc)?;
+    if let Some(instance) = disc
+        .broker_instance
+        .as_deref()
+        .and_then(|s| Uuid::parse_str(s).ok())
+    {
+        if joinable_prefix(context, instance).is_some() {
+            return Ok(FederationPeerEndpoints::local(disc, base, |channel| {
+                federation_inproc_endpoint(instance, channel)
+            }));
+        }
+        if let Some(dir) = disc.ipc_dir.as_deref().filter(|_| ipc_supported()) {
+            if verify_ipc(context, dir, instance) {
                 return Ok(FederationPeerEndpoints::local(disc, base, |channel| {
-                    if JOIN_CHANNELS.contains(&channel) {
-                        federation_inproc_endpoint(instance, channel)
-                    } else {
-                        inproc_endpoint_with_prefix(&prefix, channel)
-                    }
+                    ipc_endpoint_in(dir, channel)
                 }));
-            }
-            if let Some(dir) = disc.ipc_dir.as_deref().filter(|_| ipc_supported()) {
-                if verify_ipc(context, dir, instance) {
-                    return Ok(FederationPeerEndpoints::local(disc, base, |channel| {
-                        ipc_endpoint_in(dir, channel)
-                    }));
-                }
             }
         }
     }
@@ -260,7 +236,7 @@ pub(super) fn apply_auto_peers(
             continue;
         }
         let peer = select_transport(context.zmq(), &disc, &base)
-            .with_context(|| format!("select transport for auto peer {base}"))?;
+            .map_err(|err| anyhow::anyhow!("select transport for auto peer {base}: {err:#}"))?;
         log::info!(
             "federation auto peer {} -> {}",
             peer.broker_id,
@@ -272,15 +248,6 @@ pub(super) fn apply_auto_peers(
 }
 
 fn add_peer(config: &mut super::RobotBusConfig, resolved: FederationPeerEndpoints) {
-    if !resolved.join {
-        log::warn!(
-            "peer {} ({}) does not support one-sided join: it only sees this broker \
-             if --peer is configured on both brokers (topics also need this broker to have \
-             local subscribers)",
-            resolved.broker_id,
-            resolved.api_url,
-        );
-    }
     config.message.peers.push(resolved.message);
     config.service.peers.push(resolved.service);
     config.action.peers.push(resolved.action);
@@ -294,8 +261,8 @@ pub fn apply_api_peers(config: &mut super::RobotBusConfig, peers: &[String]) -> 
             config.auto_peers.push(api.to_owned());
             continue;
         }
-        let resolved =
-            resolve_peer_from_api(peer).with_context(|| format!("invalid --peer {peer}"))?;
+        let resolved = resolve_peer_from_api(peer)
+            .map_err(|err| anyhow::anyhow!("invalid --peer {peer}: {err:#}"))?;
         add_peer(config, resolved);
     }
     Ok(())
@@ -320,9 +287,26 @@ mod tests {
             action_backend_port: 6,
             ipc_dir,
             inproc_prefix: None,
-            message_fed_port: 0,
-            federation: Vec::new(),
+            message_fed_port: 7,
+            federation: vec![crate::discovery::FEDERATION_JOIN.into()],
             broker_instance: None,
+        }
+    }
+
+    #[test]
+    fn rejects_peers_without_join_or_a_federation_port() {
+        let mut old = disc(None);
+        old.federation.clear();
+        let mut disabled = disc(None);
+        disabled.message_fed_port = 0;
+        for d in [old, disabled] {
+            for result in [
+                FederationPeerEndpoints::from_discover(&d, API),
+                FederationPeerEndpoints::from_discover_ipc(&d, API),
+                select_transport(&ZmqContext::new(), &d, API),
+            ] {
+                assert!(result.unwrap_err().to_string().contains("Join"));
+            }
         }
     }
 
@@ -331,13 +315,12 @@ mod tests {
         let mut disc = disc(None);
         let automatic = FederationPeerEndpoints::from_discover(&disc, API).unwrap();
         assert_eq!(automatic.api_url, API);
-        assert_eq!(automatic.message.xpub, "tcp://peer.example:2");
-        assert_eq!(automatic.message.xsub, "tcp://peer.example:1");
+        assert_eq!(automatic.message.fed, "tcp://peer.example:7");
         assert_eq!(automatic.service.backend, "tcp://peer.example:4");
         assert_eq!(automatic.action.backend, "tcp://peer.example:6");
         disc.advertise_host = Some("192.0.2.9".into());
         let explicit = FederationPeerEndpoints::from_discover(&disc, API).unwrap();
-        assert_eq!(explicit.message.xpub, "tcp://192.0.2.9:2");
+        assert_eq!(explicit.message.fed, "tcp://192.0.2.9:7");
     }
 
     #[test]
@@ -350,9 +333,6 @@ mod tests {
         assert_ne!(registration.prefix, second.prefix);
 
         let mut disc = disc(None);
-        disc.message_fed_port = 7;
-        disc.federation
-            .push(crate::discovery::FEDERATION_JOIN.into());
         disc.broker_instance = Some(instance.to_string());
         let tcp = FederationPeerEndpoints::from_discover(&disc, API).unwrap();
         assert_eq!(select_transport(&context, &disc, API).unwrap(), tcp);
@@ -361,7 +341,7 @@ mod tests {
         let local = select_transport(&context.clone(), &disc, API).unwrap();
         assert_eq!(
             local.message.fed,
-            Some(federation_inproc_endpoint(instance, MESSAGE_FED_CHANNEL))
+            federation_inproc_endpoint(instance, MESSAGE_FED_CHANNEL)
         );
         assert_eq!(
             local.service.backend,
@@ -414,9 +394,6 @@ mod tests {
             keep_bound.recv().unwrap();
         });
         let mut disc = disc(Some(path.into()));
-        disc.message_fed_port = 7;
-        disc.federation
-            .push(crate::discovery::FEDERATION_JOIN.into());
         disc.broker_instance = Some(instance.to_string());
         let tcp = FederationPeerEndpoints::from_discover(&disc, API).unwrap();
         assert_eq!(select_transport(&ctx, &disc, API).unwrap(), tcp);
@@ -445,12 +422,7 @@ mod tests {
     #[test]
     fn ipc_uses_peer_dir_endpoints() {
         let dir = tempfile::tempdir().unwrap();
-        for channel in [
-            XPUB_CHANNEL,
-            XSUB_CHANNEL,
-            SERVICE_BACKEND_CHANNEL,
-            ACTION_BACKEND_CHANNEL,
-        ] {
+        for channel in JOIN_CHANNELS {
             std::fs::write(
                 dir.path()
                     .join(format!("{}.ipc", channel.replace('/', "_"))),
@@ -460,8 +432,7 @@ mod tests {
         }
         let path = dir.path().to_str().unwrap().to_owned();
         let p = FederationPeerEndpoints::from_discover_ipc(&disc(Some(path.clone())), API).unwrap();
-        assert_eq!(p.message.xpub, ipc_endpoint_in(&path, XPUB_CHANNEL));
-        assert_eq!(p.message.xsub, ipc_endpoint_in(&path, XSUB_CHANNEL));
+        assert_eq!(p.message.fed, ipc_endpoint_in(&path, MESSAGE_FED_CHANNEL));
         assert_eq!(
             p.service.backend,
             ipc_endpoint_in(&path, SERVICE_BACKEND_CHANNEL)

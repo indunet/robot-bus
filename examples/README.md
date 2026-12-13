@@ -6,6 +6,8 @@ different languages communicate without ROS 2 or a browser. Start with
 the [ROS 2 bridge examples](ros2_bridge/README.md) or the
 [browser-to-ROS 2 lab](ros2_web/README.md).
 
+The [tank simulator](tank_simulator/README.md) pairs a Rust node with a browser client for topics, services and navigation actions.
+
 These examples are multi-process, so start a **standalone** broker first, then run a
 listener/server and a talker/client (or the bridge) in separate terminals.
 

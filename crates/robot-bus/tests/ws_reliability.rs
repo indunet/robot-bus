@@ -41,13 +41,7 @@ impl BrokerChild {
             "--action-backend-bind",
         ];
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_robot_bus_broker"));
-        cmd.args([
-            "--tcp-only",
-            "--no-tank",
-            "--no-docs",
-            "--advertise-host",
-            "127.0.0.1",
-        ]);
+        cmd.args(["--tcp-only", "--no-docs", "--advertise-host", "127.0.0.1"]);
         for (flag, port) in flags.into_iter().zip(ports) {
             cmd.arg(flag).arg(format!("127.0.0.1:{port}"));
         }

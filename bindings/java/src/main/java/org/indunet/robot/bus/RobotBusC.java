@@ -452,18 +452,18 @@ interface RobotBusC extends Library {
         "tcpOnly",
         "noConsole",
         "brokerId",
-        "messagePeers",
-        "messagePeerCount",
-        "servicePeers",
-        "servicePeerCount",
-        "actionPeers",
-        "actionPeerCount",
+        "reservedPtr1",
+        "reservedCount1",
+        "reservedPtr2",
+        "reservedCount2",
+        "reservedPtr3",
+        "reservedCount3",
         "reserved",
         "domainId",
         "advertiseHost",
         "peers",
         "peerCount",
-        "noTank",
+        "reservedUi",
         "noDocs"
     })
     class BrokerOptions extends Structure {
@@ -478,18 +478,18 @@ interface RobotBusC extends Library {
         public int tcpOnly;
         public int noConsole;
         public String brokerId;
-        public Pointer messagePeers;
-        public long messagePeerCount;
-        public Pointer servicePeers;
-        public long servicePeerCount;
-        public Pointer actionPeers;
-        public long actionPeerCount;
+        public Pointer reservedPtr1;
+        public long reservedCount1;
+        public Pointer reservedPtr2;
+        public long reservedCount2;
+        public Pointer reservedPtr3;
+        public long reservedCount3;
         public int reserved;
         public int domainId;
         public String advertiseHost;
         public Pointer peers;
         public long peerCount;
-        public int noTank;
+        public int reservedUi;
         public int noDocs;
     }
 

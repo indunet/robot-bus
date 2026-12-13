@@ -11,8 +11,6 @@ use tokio::sync::broadcast;
 use crate::broker::action_bus::{ActionMetrics, ActionMetricsSnapshot};
 use crate::broker::message_bus::{MessageMetrics, MessageMetricsSnapshot};
 use crate::broker::service_bus::{ServiceMetrics, ServiceMetricsSnapshot};
-#[cfg(feature = "demo-tank")]
-use crate::console::tank::TankManager;
 
 use crate::broker::graph::GraphLog;
 use crate::broker::graph::{GraphState, TopicTypeRegistry, TopologyRegistry, WorkerGauge};
@@ -182,11 +180,6 @@ pub struct ConsoleState {
     pub topic_types: Arc<TopicTypeRegistry>,
     pub topology: Arc<TopologyRegistry>,
     pub events: Arc<EventLog>,
-    /// Lazy tank singleton (started on first console TANK session).
-    #[cfg(feature = "demo-tank")]
-    pub tank: Arc<TankManager>,
-    /// When false, tank UI/API acquire is disabled (`--no-tank`).
-    pub tank_enabled: bool,
     /// When false, the docs sidebar entry is hidden (`--no-docs`).
     pub docs_enabled: bool,
     msg_rate: Mutex<Option<MsgRateSample>>,
@@ -208,8 +201,6 @@ impl ConsoleState {
         metrics: Arc<MessageMetrics>,
         service_metrics: Arc<ServiceMetrics>,
         action_metrics: Arc<ActionMetrics>,
-        #[cfg(feature = "demo-tank")] tank: Arc<TankManager>,
-        tank_enabled: bool,
         docs_enabled: bool,
     ) -> Arc<Self> {
         let graph = GraphState::new(Some(Arc::clone(&metrics)), WorkerGauge::detached());
@@ -219,9 +210,6 @@ impl ConsoleState {
             metrics,
             service_metrics,
             action_metrics,
-            #[cfg(feature = "demo-tank")]
-            tank,
-            tank_enabled,
             docs_enabled,
         )
     }
@@ -233,8 +221,6 @@ impl ConsoleState {
         metrics: Arc<MessageMetrics>,
         service_metrics: Arc<ServiceMetrics>,
         action_metrics: Arc<ActionMetrics>,
-        #[cfg(feature = "demo-tank")] tank: Arc<TankManager>,
-        tank_enabled: bool,
         docs_enabled: bool,
     ) -> Arc<Self> {
         let events = Arc::new(EventLog::new());
@@ -251,9 +237,6 @@ impl ConsoleState {
             topology: Arc::clone(&graph.topology),
             graph,
             events,
-            #[cfg(feature = "demo-tank")]
-            tank,
-            tank_enabled: tank_enabled && cfg!(feature = "demo-tank"),
             docs_enabled,
             msg_rate: Mutex::new(None),
             svc_rate: Mutex::new(None),
@@ -280,13 +263,6 @@ impl ConsoleState {
                 "INFO",
                 "ws",
                 format!("WebSocket RPC (/ws-rpc) server at {}", state.endpoints.ws),
-            );
-        }
-        if !state.tank_enabled {
-            state.events.emit(
-                "INFO",
-                "tank",
-                "tank demo disabled (--no-tank); console menu hidden",
             );
         }
         if !state.docs_enabled {

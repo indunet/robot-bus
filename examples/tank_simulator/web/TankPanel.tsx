@@ -1,5 +1,3 @@
-'use client'
-
 import {
   useEffect,
   useRef,
@@ -8,23 +6,23 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react'
 import { Node as RobotBusNode } from 'robot-bus'
-import { Pose2D } from 'robot-bus/geometry_msgs/msg/v1/pose2d'
-import { Twist } from 'robot-bus/geometry_msgs/msg/v1/twist'
+import { Pose2D } from 'robot-bus/geometry_msgs/msg/v1/pose2d.ts'
+import { Twist } from 'robot-bus/geometry_msgs/msg/v1/twist.ts'
 import {
   MultiWaypointNavigationFeedback,
   MultiWaypointNavigationGoal,
   MultiWaypointNavigationResult,
-} from 'robot-bus/robot_bus_interfaces/action/v1/multi_waypoint_navigation'
+} from 'robot-bus/robot_bus_interfaces/action/v1/multi_waypoint_navigation.ts'
 import {
   PointNavigationFeedback,
   PointNavigationGoal,
   PointNavigationResult,
-} from 'robot-bus/robot_bus_interfaces/action/v1/point_navigation'
+} from 'robot-bus/robot_bus_interfaces/action/v1/point_navigation.ts'
 import {
   ResetRequest,
   ResetResponse,
-} from 'robot-bus/robot_bus_interfaces/srv/v1/reset'
-import { useI18n } from '@/lib/i18n'
+} from 'robot-bus/robot_bus_interfaces/srv/v1/reset.ts'
+import { useI18n } from './i18n'
 import {
   CMD_VEL_TOPIC,
   HOME_POSE,
@@ -32,11 +30,7 @@ import {
   POINT_NAV_ACTION,
   POSE_TOPIC,
   RESET_SERVICE,
-  acquireTankSession,
-  heartbeatTankSession,
-  releaseTankSession,
-  resolveGrpcUrl,
-} from '@/lib/tank'
+} from './tank'
 import TankControls from './TankControls'
 import TankMap from './TankMap'
 import { drawWorld } from './drawWorld'
@@ -59,13 +53,8 @@ import {
   type Pose,
 } from './model'
 
-interface Props {
-  compact?: boolean
-  autoFocus?: boolean
-}
-
 /** Browser viz / ops panel — SUB pose, PUB cmd_vel, action/service clients. */
-export default function TankPanel({ compact = false, autoFocus = false }: Props) {
+export default function TankPanel() {
   const { t } = useI18n()
   const rootRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -113,8 +102,6 @@ export default function TankPanel({ compact = false, autoFocus = false }: Props)
   const [velocity, setVelocity] = useState({ linear: 0, angular: 0 })
   const [busOk, setBusOk] = useState<boolean | null>(null)
   const [simOnline, setSimOnline] = useState(false)
-  const [sessionReady, setSessionReady] = useState(false)
-  const [viewers, setViewers] = useState(0)
   const [waypoints, setWaypoints] = useState<Pose[]>([])
   const [pointGoal, setPointGoal] = useState<Pose | null>(null)
   const [navPhase, setNavPhase] = useState<NavPhase>('idle')
@@ -198,16 +185,9 @@ export default function TankPanel({ compact = false, autoFocus = false }: Props)
   }
 
   useEffect(() => {
-    if (autoFocus) rootRef.current?.focus()
-  }, [autoFocus])
-
-  useEffect(() => {
+    rootRef.current?.focus()
     let disposed = false
     let frame = 0
-    let pubTimer: ReturnType<typeof setInterval> | undefined
-    let heartbeatTimer: ReturnType<typeof setInterval> | undefined
-    let node: ReturnType<typeof RobotBusNode.wsAt> | undefined
-    let sessionId: string | undefined
     const current = { ...HOME_POSE }
     trailRef.current = [{ x: current.x, y: current.y }]
     dirtyRef.current = true
@@ -235,136 +215,96 @@ export default function TankPanel({ compact = false, autoFocus = false }: Props)
     img.src = TANK_SPRITE_SRC
     spriteRef.current = img
 
-    void (async () => {
-      let session: Awaited<ReturnType<typeof acquireTankSession>> | undefined
-      for (let attempt = 0; attempt < 5 && !disposed; attempt += 1) {
-        try {
-          session = await acquireTankSession()
-          break
-        } catch (err) {
-          console.warn('tank session acquire failed', err)
-          await new Promise((r) => setTimeout(r, 300 * (attempt + 1)))
+    const url = new URLSearchParams(location.search).get('broker') || 'http://127.0.0.1:15560'
+    const node = RobotBusNode.wsAt('tank_viz', url)
+    const publisher = node.createPublisher(CMD_VEL_TOPIC, Twist)
+    const publishTwist = (linear: number, angular: number) =>
+      publisher
+        .publish(
+          Twist.create({
+            linear: { x: linear, y: 0, z: 0 },
+            angular: { x: 0, y: 0, z: angular },
+          }),
+        )
+        .then(() => {
+          if (!disposed) setBusOk(true)
+        })
+        .catch(() => {
+          if (!disposed) setBusOk(false)
+        })
+
+    publishNowRef.current = (linear, angular) => {
+      void publishTwist(linear, angular)
+    }
+    publishStopRef.current = () => {
+      publishNowRef.current?.(0, 0)
+    }
+
+    pointNavRef.current = node.createActionClient(
+      POINT_NAV_ACTION,
+      PointNavigationGoal,
+      PointNavigationFeedback,
+      PointNavigationResult,
+    )
+    multiNavRef.current = node.createActionClient(
+      MULTI_WAYPOINT_NAV_ACTION,
+      MultiWaypointNavigationGoal,
+      MultiWaypointNavigationFeedback,
+      MultiWaypointNavigationResult,
+    )
+    resetClientRef.current = node.createClient(RESET_SERVICE, ResetRequest, ResetResponse)
+
+    node.createSubscription(
+      POSE_TOPIC,
+      (message: Pose2D) => {
+        current.x = message.x ?? HOME_POSE.x
+        current.y = message.y ?? HOME_POSE.y
+        current.theta = message.theta ?? 0
+        lastPoseAtRef.current = Date.now()
+        trailRef.current = appendTrail(trailRef.current, current)
+        dirtyRef.current = true
+        poseRef.current = { ...current }
+        setPose({ ...current })
+        setSimOnline(true)
+        const plan = navPlanRef.current
+        if (navPhaseRef.current !== 'running' || !plan) return
+        const p = estimateNavProgress(current, plan.start, plan.goals)
+        setNavProgress(Math.round(p * 100))
+        if (plan.goals.length > 1) {
+          syncOverlay(plan.goals, activeGoalIndex(plan.start, plan.goals, p), 'multi_waypoint')
         }
-      }
-      if (!session) {
-        if (!disposed) setBusOk(false)
-        return
-      }
-      if (disposed) {
-        await releaseTankSession(session.sessionId)
-        return
-      }
-      sessionId = session.sessionId
-      setViewers(session.viewers)
-      setSessionReady(true)
-      const beatMs = Math.max(2000, Math.floor(session.leaseMs / 3))
-      heartbeatTimer = setInterval(() => {
-        if (!sessionId) return
-        void heartbeatTankSession(sessionId)
-          .then((s) => {
-            if (!disposed) setViewers(s.viewers)
-          })
-          .catch((err) => {
-            console.warn('tank heartbeat failed', err)
-          })
-      }, beatMs)
+      },
+      Pose2D,
+    )
+    node.start()
+    forcePublishRef.current = true
+    void publishTwist(0, 0)
 
-      const url = await resolveGrpcUrl()
-      if (disposed) {
-        await releaseTankSession(session.sessionId)
-        return
-      }
-
-      node = RobotBusNode.wsAt('tank_viz', url)
-      const publisher = node.createPublisher(CMD_VEL_TOPIC, Twist)
-      const publishTwist = (linear: number, angular: number) =>
-        publisher
-          .publish(
-            Twist.create({
-              linear: { x: linear, y: 0, z: 0 },
-              angular: { x: 0, y: 0, z: angular },
-            }),
-          )
-          .then(() => {
-            if (!disposed) setBusOk(true)
-          })
-          .catch(() => {
-            if (!disposed) setBusOk(false)
-          })
-
-      publishNowRef.current = (linear, angular) => {
-        void publishTwist(linear, angular)
-      }
-      publishStopRef.current = () => {
-        publishNowRef.current?.(0, 0)
-      }
-
-      pointNavRef.current = node.createActionClient(
-        POINT_NAV_ACTION,
-        PointNavigationGoal,
-        PointNavigationFeedback,
-        PointNavigationResult,
-      )
-      multiNavRef.current = node.createActionClient(
-        MULTI_WAYPOINT_NAV_ACTION,
-        MultiWaypointNavigationGoal,
-        MultiWaypointNavigationFeedback,
-        MultiWaypointNavigationResult,
-      )
-      resetClientRef.current = node.createClient(RESET_SERVICE, ResetRequest, ResetResponse)
-
-      node.createSubscription(
-        POSE_TOPIC,
-        (message: Pose2D) => {
-          current.x = message.x ?? HOME_POSE.x
-          current.y = message.y ?? HOME_POSE.y
-          current.theta = message.theta ?? 0
-          lastPoseAtRef.current = Date.now()
-          trailRef.current = appendTrail(trailRef.current, current)
-          dirtyRef.current = true
-          poseRef.current = { ...current }
-          setPose({ ...current })
-          setSimOnline(true)
-          const plan = navPlanRef.current
-          if (navPhaseRef.current !== 'running' || !plan) return
-          const p = estimateNavProgress(current, plan.start, plan.goals)
-          setNavProgress(Math.round(p * 100))
-          if (plan.goals.length > 1) {
-            syncOverlay(plan.goals, activeGoalIndex(plan.start, plan.goals, p), 'multi_waypoint')
-          }
-        },
-        Pose2D,
-      )
-      node.start()
-      forcePublishRef.current = true
-      void publishTwist(0, 0)
-
-      pubTimer = setInterval(() => {
-        const { linear, angular } = velocityRef.current
-        const moving = linear !== 0 || angular !== 0
-        if (!moving && !forcePublishRef.current) {
-          if (lastPoseAtRef.current > 0) {
-            setSimOnline(Date.now() - lastPoseAtRef.current < SIM_STALE_MS)
-          }
-          return
-        }
-        forcePublishRef.current = false
-        void publishTwist(linear, angular)
+    const pubTimer = setInterval(() => {
+      const { linear, angular } = velocityRef.current
+      const moving = linear !== 0 || angular !== 0
+      if (!moving && !forcePublishRef.current) {
         if (lastPoseAtRef.current > 0) {
           setSimOnline(Date.now() - lastPoseAtRef.current < SIM_STALE_MS)
         }
-      }, 50)
+        return
+      }
+      forcePublishRef.current = false
+      void publishTwist(linear, angular)
+      if (lastPoseAtRef.current > 0) {
+        setSimOnline(Date.now() - lastPoseAtRef.current < SIM_STALE_MS)
+      }
+    }, 50)
 
-      const tick = () => {
-        if (disposed) return
-        if (dirtyRef.current) {
-          dirtyRef.current = false
-          paint()
-        }
-        frame = requestAnimationFrame(tick)
+    const tick = () => {
+      if (disposed) return
+      if (dirtyRef.current) {
+        dirtyRef.current = false
+        paint()
       }
       frame = requestAnimationFrame(tick)
-    })()
+    }
+    frame = requestAnimationFrame(tick)
 
     const onWindowBlur = () => stop()
     window.addEventListener('blur', onWindowBlur)
@@ -372,8 +312,7 @@ export default function TankPanel({ compact = false, autoFocus = false }: Props)
       disposed = true
       dropGoalHandle()
       cancelAnimationFrame(frame)
-      if (pubTimer) clearInterval(pubTimer)
-      if (heartbeatTimer) clearInterval(heartbeatTimer)
+      clearInterval(pubTimer)
       velocityRef.current = { linear: 0, angular: 0 }
       publishStopRef.current?.()
       publishStopRef.current = null
@@ -381,8 +320,7 @@ export default function TankPanel({ compact = false, autoFocus = false }: Props)
       pointNavRef.current = null
       multiNavRef.current = null
       resetClientRef.current = null
-      node?.shutdown()
-      if (sessionId) void releaseTankSession(sessionId)
+      node.shutdown()
       window.removeEventListener('blur', onWindowBlur)
       spriteRef.current = null
       resizeObserver?.disconnect()
@@ -627,18 +565,11 @@ export default function TankPanel({ compact = false, autoFocus = false }: Props)
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) stop()
       }}
-      className={`${compact ? 'h-full bg-transparent' : 'min-h-screen bg-bus-bg'} text-bus-text outline-none focus:ring-1 focus:ring-inset focus:ring-bus-cyan/40`}
+      className="min-h-screen bg-bus-bg text-bus-text outline-none focus:ring-1 focus:ring-inset focus:ring-bus-cyan/40"
     >
-      <div
-        className={`grid gap-3 h-full min-h-0 ${
-          compact
-            ? 'grid-cols-[minmax(0,1fr)_220px] p-2'
-            : 'max-w-5xl mx-auto p-3 grid-cols-1 lg:grid-cols-[minmax(0,1fr)_260px]'
-        }`}
-      >
+      <div className="grid gap-3 h-full min-h-0 max-w-5xl mx-auto p-3 grid-cols-1 lg:grid-cols-[minmax(0,1fr)_260px]">
         <TankMap
           canvasRef={canvasRef}
-          compact={compact}
           capability={capability}
           pose={pose}
           onPointerDown={onCanvasPointerDown}
@@ -646,12 +577,9 @@ export default function TankPanel({ compact = false, autoFocus = false }: Props)
           onPointerUp={onCanvasPointerUp}
         />
         <TankControls
-          compact={compact}
           capability={capability}
           busOk={busOk}
           simOnline={simOnline}
-          sessionReady={sessionReady}
-          viewers={viewers}
           pressed={pressed}
           velocity={velocity}
           pointGoal={pointGoal}

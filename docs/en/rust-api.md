@@ -8,7 +8,7 @@ English | [中文](../zh/rust-api.md)
 robot-bus = "3.5.1"
 # Local: robot-bus = { path = "../crates/robot-bus" }
 # `robot-bus` is a facade over `robot-bus-core` (SDK) and `robot-bus-broker` (broker,
-# WebSocket server, embedded console, tank demo). It has no features: you get everything.
+# WebSocket server, embedded console). It has no features: you get everything.
 # Client-only programs can depend on the SDK crate alone: robot-bus-core = "3.5.1"
 ```
 
@@ -33,7 +33,7 @@ cargo run --bin robot_bus_broker
 # API port: --api-listen 0.0.0.0:15560 (alias --console-listen)
 # Override the discovered TCP host if it differs from the API host: --advertise-host HOST
 # Federation: --peer 10.0.0.2:15560 (peer API port; repeatable)
-# Console sidebar: --no-tank / --no-docs (docs shown by default)
+# Console sidebar: --no-docs (docs shown by default)
 ```
 
 **Default endpoints:**
@@ -115,7 +115,7 @@ broker.stop()?;
 
 For [broker federation](architecture.md#broker-federation), start the target broker, then give the joining broker `--peer HOST:PORT` using the target’s HTTP API port. A target that advertises `federation: ["join"]` accepts a one-sided join for bidirectional topic, service, and action traffic. Plain `--peer` uses TCP, `--peer ipc+HOST:PORT` requires IPC, and `--peer auto+HOST:PORT` selects a transport at startup. In embedded Rust, add the peer API address without `auto+` to `RobotBusConfig::auto_peers`.
 
-For legacy peers without `join`, configure both brokers. Use `broker_id` and `peers` on `RobotBusConfig` (`MessagePeer` / `ServicePeer` / `ActionPeer`), or the CLI’s `--broker-id`, `--message-peer`, `--service-peer`, and `--action-peer` flags. For explicit IPC endpoints, use a fixed `--ipc-dir DIR` (`DiscoveryConfig::ipc_dir`) per broker so both sides can refer to `ipc://DIR/<channel>.ipc`. Embedded start APIs use the same peer strings. The reserved `/robot_bus` topic namespace stays local.
+The target must support `join` and enable its topic federation port. Embedded applications can pass the same addresses to `apply_api_peers`. For fixed IPC directories, set a distinct `--ipc-dir DIR` per broker. Reserved `/robot_bus` topics stay local.
 
 Typical flow: `Context` → `Node::with_context` → `create_*` → `node.spin()` (or convenience `Node::new`). For multiple nodes or parallelism, use `executor.add_node` + `executor.spin`. For WebSocket communication, use `Node::ws` / `Node::ws_at` (see “WebSocket RPC mode Node” below).
 

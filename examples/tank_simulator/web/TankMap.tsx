@@ -1,5 +1,3 @@
-'use client'
-
 import type { PointerEvent as ReactPointerEvent, RefObject } from 'react'
 import {
   CMD_VEL_TOPIC,
@@ -7,13 +5,12 @@ import {
   POINT_NAV_ACTION,
   POSE_TOPIC,
   RESET_SERVICE,
-} from '@/lib/tank'
-import { useI18n } from '@/lib/i18n'
+} from './tank'
+import { useI18n } from './i18n'
 import type { Capability, Pose } from './model'
 
 interface Props {
   canvasRef: RefObject<HTMLCanvasElement | null>
-  compact: boolean
   capability: Capability
   pose: Pose
   onPointerDown: (event: ReactPointerEvent<HTMLCanvasElement>) => void
@@ -23,7 +20,6 @@ interface Props {
 
 export default function TankMap({
   canvasRef,
-  compact,
   capability,
   pose,
   onPointerDown,
@@ -46,7 +42,7 @@ export default function TankMap({
           onPointerCancel={onPointerUp}
           className={`absolute inset-0 h-full w-full rounded-sm border border-bus-border touch-none ${
             placing ? 'cursor-crosshair' : 'cursor-default'
-          } ${compact ? 'bg-[#121518]/80' : 'bg-[#101214]'}`}
+          } bg-[#101214]`}
         />
         <div className="pointer-events-none absolute inset-0 font-mono text-[9px] leading-4">
           <div className="absolute top-2 left-2 max-w-[90%] space-y-0.5 break-all text-bus-text drop-shadow-[0_1px_2px_rgb(0_0_0_/80%)]">

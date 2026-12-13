@@ -24,31 +24,25 @@ def _ephemeral_binds(**extra: object) -> dict[str, object]:
     return binds
 
 
-def test_start_rejects_invalid_message_peer() -> None:
+def test_start_rejects_removed_message_peer() -> None:
     import robot_bus
 
     try:
-        robot_bus.RobotBusBroker.start(
-            **_ephemeral_binds(message_peers=["tcp://127.0.0.1:0"])
-        )
-    except RuntimeError as err:
-        assert "invalid message peer" in str(err)
+        robot_bus.RobotBusBroker.start(**_ephemeral_binds(message_peers=["localhost"]))
+    except TypeError as err:
+        assert "message_peers" in str(err)
     else:
-        raise AssertionError("expected invalid message peer to fail")
+        raise AssertionError("expected a retired option to fail")
 
 
 def test_start_with_federation_peers() -> None:
     import robot_bus
 
-    with robot_bus.RobotBusBroker.start(
-        **_ephemeral_binds(
-            broker_id="broker-a",
-            message_peers=["tcp://127.0.0.1:16561"],
-            service_peers=["broker-b=tcp://127.0.0.1:16562"],
-            action_peers=["broker-b=tcp://127.0.0.1:16563"],
-        )
-    ) as broker:
-        assert broker.message_xsub_bind.startswith("tcp://")
+    with robot_bus.RobotBusBroker.start(**_ephemeral_binds(no_console=False)) as target:
+        with robot_bus.RobotBusBroker.start(
+            **_ephemeral_binds(broker_id="broker-a", peers=[target.api_listen])
+        ) as broker:
+            assert broker.message_xsub_bind.startswith("tcp://")
 
 
 def main() -> int:
@@ -59,7 +53,7 @@ def main() -> int:
     if robot_bus.RobotBusBroker is None:
         raise SystemExit("native robot_bus is required (run: just python-dev)")
 
-    test_start_rejects_invalid_message_peer()
+    test_start_rejects_removed_message_peer()
     test_start_with_federation_peers()
     print("ok")
     return 0

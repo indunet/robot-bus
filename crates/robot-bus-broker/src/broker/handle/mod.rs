@@ -11,12 +11,18 @@ use std::io::ErrorKind;
 use std::net::TcpListener;
 use std::path::Path;
 use std::sync::Arc;
-use std::thread::{self, JoinHandle};
+use std::thread;
+#[cfg(any(feature = "ws", feature = "console-api"))]
+use std::thread::JoinHandle;
+#[cfg(any(feature = "ws", feature = "console-api"))]
 use std::time::Duration;
 
+#[cfg(feature = "console-api")]
 use super::action_bus::ActionMetrics;
 use super::graph::{GraphHandle, GraphState, WorkerGauge};
+#[cfg(feature = "console-api")]
 use super::message_bus::MessageMetrics;
+#[cfg(feature = "console-api")]
 use super::service_bus::ServiceMetrics;
 use crate::discovery::{
     DiscoverResponse, FEDERATION_JOIN, explicit_advertise_host, is_specific_tcp_bind,
@@ -31,8 +37,6 @@ use crate::transports::{
 
 #[cfg(all(feature = "console-api", not(feature = "ws")))]
 use crate::console::serve_on_listener as serve_console_on_listener;
-#[cfg(all(feature = "console-api", feature = "demo-tank"))]
-use crate::console::tank::{TankEndpoints, TankManager};
 #[cfg(feature = "console-api")]
 use crate::console::{BrokerEndpoints, ConsoleState, StatusPublisherHandle};
 #[cfg(feature = "ws")]
@@ -49,6 +53,7 @@ pub use config::RobotBusConfig;
 #[cfg(feature = "ws")]
 pub use config::WsConfig;
 
+#[cfg(any(feature = "ws", feature = "console-api"))]
 use bus_handles::join_broker_thread;
 
 #[cfg(any(feature = "ws", feature = "console-api"))]
@@ -270,8 +275,6 @@ pub struct RobotBusBroker {
     graph: GraphHandle,
     #[cfg(feature = "console-api")]
     console_listen: Option<SocketAddr>,
-    #[cfg(all(feature = "console-api", feature = "demo-tank"))]
-    tank: Option<Arc<TankManager>>,
     /// Snapshot served at `GET /api/v1/discover`.
     pub discover: DiscoverResponse,
     _ipc_dir: Option<tempfile::TempDir>,
@@ -563,23 +566,12 @@ impl RobotBusBroker {
                 web: web_addr,
                 discover: discover.clone(),
             };
-            #[cfg(feature = "demo-tank")]
-            let tank = TankManager::new(TankEndpoints {
-                message_xsub: bind_to_connect(&message.xsub_bind),
-                message_xpub: bind_to_connect(&message.xpub_bind),
-                service_frontend: bind_to_connect(&service.frontend_bind),
-                service_backend: bind_to_connect(&service.backend_bind),
-                action_backend: bind_to_connect(&action.backend_bind),
-            });
             Some(ConsoleState::from_graph(
                 endpoints,
                 Arc::clone(&graph),
                 message.metrics.clone(),
                 service.metrics.clone(),
                 action.metrics.clone(),
-                #[cfg(feature = "demo-tank")]
-                tank,
-                config.console.tank_enabled,
                 config.console.docs_enabled,
             ))
         } else {
@@ -653,9 +645,6 @@ impl RobotBusBroker {
             None
         };
 
-        #[cfg(all(feature = "console-api", feature = "demo-tank"))]
-        let tank = console_state.as_ref().map(|s| Arc::clone(&s.tank));
-
         #[cfg(feature = "console")]
         let show_console = config.console.enabled;
         #[cfg(not(feature = "console"))]
@@ -678,8 +667,6 @@ impl RobotBusBroker {
             graph: graph_plane,
             #[cfg(feature = "console-api")]
             console_listen,
-            #[cfg(all(feature = "console-api", feature = "demo-tank"))]
-            tank,
             discover,
             _ipc_dir: ipc_dir,
             inproc,
@@ -714,10 +701,6 @@ impl RobotBusBroker {
         // Ask the console background threads to wind down before tearing down
         // the server they publish/subscribe through; give them a moment to
         // notice before we start joining anything.
-        #[cfg(all(feature = "console-api", feature = "demo-tank"))]
-        if let Some(tank) = self.tank.as_ref() {
-            tank.shutdown();
-        }
         #[cfg(feature = "console-api")]
         if let Some(status_pub) = self.status_pub.as_ref() {
             status_pub.request_stop();

@@ -61,7 +61,17 @@ def test_console_index_and_status() -> None:
             flags = json.loads(resp.read().decode())
             assert resp.status == 200
         assert flags["docsEnabled"] is True
-        assert flags["tankEnabled"] is True
+        assert "tankEnabled" not in flags
+
+
+def test_console_listen_sets_the_shared_api_address() -> None:
+    import robot_bus
+
+    binds = _ephemeral_binds()
+    binds["console_listen"] = binds.pop("api_listen")
+    with robot_bus.RobotBusBroker.start(**binds) as broker:
+        assert broker.api_listen.startswith("127.0.0.1:")
+        assert broker.console_listen == broker.api_listen
 
 
 def test_no_console_skips_ui() -> None:
@@ -94,12 +104,13 @@ def test_no_docs_hides_sidebar_flag() -> None:
         with urllib.request.urlopen(f"http://{listen}/api/v1/console", timeout=3) as resp:
             flags = json.loads(resp.read().decode())
         assert flags["docsEnabled"] is False
-        assert flags["tankEnabled"] is True
+        assert "tankEnabled" not in flags
 
 
 def main() -> int:
     _require_native()
     test_console_index_and_status()
+    test_console_listen_sets_the_shared_api_address()
     test_no_console_skips_ui()
     test_no_docs_hides_sidebar_flag()
     print("ok")

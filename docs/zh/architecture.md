@@ -36,9 +36,9 @@ Broker 可以在应用内启动，也可以作为独立进程运行。话题用 
 
 Broker 之间可以连成环，例如 A→B、B→C、C→A。此时话题消息会经多条路径到达同一个 Broker：第一个转发它的 Broker 会给消息打上戳记，其他 Broker 丢弃已处理过的副本，订阅者只收到一份。服务调用和 Action 目标只会路由到一个 worker，只执行一次。对端只有在自己的某个订阅过滤器按节点规则选中该话题时才会收到它：精确名称，或以 `/` 结尾的命名空间。过滤器不是原始前缀。
 
-`--peer auto+A:15560` 仍需提供对端 HTTP API 地址，不会扫描局域网。启动时，话题、服务和 Action 整组选择一种传输：仅嵌入式 Broker 共享同一个 ZeroMQ `Context` 时优先用 inproc；否则三路 IPC 套接字都验证为该对端实例时用 IPC；其余情况走 TCP，包括旧版对端。Rust 嵌入式启动可将 API 地址加入 `RobotBusConfig::auto_peers`。运行中不会重新选传输；如果对端重启后端点变了，重启发起连接的 Broker 可重新选择。
+`--peer auto+A:15560` 仍需提供对端 HTTP API 地址，不会扫描局域网。启动时，话题、服务和 Action 整组选择一种传输：仅嵌入式 Broker 共享同一个 ZeroMQ `Context` 时优先用 inproc；否则三路 IPC 套接字都验证为该对端实例时用 IPC；其余情况走 TCP。Rust 嵌入式启动可将 API 地址加入 `RobotBusConfig::auto_peers`。运行中不会重新选传输；如果对端重启后端点变了，重启发起连接的 Broker 可重新选择。
 
-不带前缀的 `--peer A:15560` 固定走 TCP；`--peer ipc+A:15560` 强制走 IPC，不回退。与缺少 `join` 能力的旧版 Broker 互通时，仍需在两侧配置对端。显式端点和固定 IPC 目录见 [Broker 启动选项](rust-api.md#broker启动)。
+不带前缀的 `--peer A:15560` 固定走 TCP；`--peer ipc+A:15560` 强制走 IPC，不回退。对端必须声明 `join` 能力并提供非零的 `messageFedPort`。缺少这些条件时加入会失败，请先升级对端或开启联邦端口。双方都配置时，每条总线仍只使用一条有效连接。显式端点和固定 IPC 目录见 [Broker 启动选项](rust-api.md#broker启动)。
 
 ## 载荷编码
 

@@ -12,7 +12,7 @@ use crate::typed::WireMessage;
 use crate::zmq_helpers::HighWaterMark;
 
 use super::super::Node;
-use super::super::backend::NodeBackend;
+use super::super::NodeTransport;
 use super::super::publishers::{TopicPublisher, TopicPublisherRaw};
 
 impl Node {
@@ -65,9 +65,12 @@ impl Node {
         qos: QosProfile,
     ) -> Result<TopicPublisherRaw> {
         if qos.is_transient_local() {
-            return self
-                .backend
-                .open_retained_publisher(&mut self.core, topic.into(), qos);
+            let NodeTransport::Zmq(zmq) = &mut self.backend else {
+                return Err(BusError::Protocol(
+                    "transient_local requires a native topic publisher".into(),
+                ));
+            };
+            return zmq.open_retained_publisher(&mut self.core, topic.into(), qos);
         }
         self.create_publisher_raw_with_hwm(topic, Some(qos.to_hwm()))
     }
@@ -83,9 +86,12 @@ impl Node {
         if is_internal_topic(&topic) {
             return Err(BusError::Protocol("reserved topic name".into()));
         }
-        self.ensure_connected()?;
+        self.core.ensure_connected()?;
         let topology = Some(self.core.start_topology_guard("publisher", &topic));
-        let backend = self.backend.open_publisher(&mut self.core, hwm)?;
+        let backend = match &mut self.backend {
+            NodeTransport::Zmq(zmq) => zmq.open_publisher(&mut self.core, hwm)?,
+            NodeTransport::Ws(ws) => ws.open_publisher(&mut self.core)?,
+        };
         Ok(TopicPublisherRaw {
             backend,
             topic,
@@ -117,36 +123,68 @@ impl Node {
 
     /// Current shared publisher HWM, if any publisher was created.
     pub fn publisher_hwm(&self) -> Result<Option<HighWaterMark>> {
-        self.backend.publisher_hwm()
+        match &self.backend {
+            NodeTransport::Zmq(zmq) => zmq.publisher_hwm(),
+            NodeTransport::Ws(_) => Ok(None),
+        }
     }
 
     /// Update shared publisher HWM (error if no publisher created yet).
     pub fn set_publisher_hwm(&self, hwm: HighWaterMark) -> Result<()> {
-        self.backend.set_publisher_hwm(hwm)
+        match &self.backend {
+            NodeTransport::Zmq(zmq) => zmq.set_publisher_hwm(hwm),
+            NodeTransport::Ws(_) => Err(BusError::Protocol(
+                "create_publisher() before set_publisher_hwm()".into(),
+            )),
+        }
     }
 
     pub fn stream_hwm(&mut self) -> Result<HighWaterMark> {
-        self.backend.stream_hwm(&mut self.core)
+        match &mut self.backend {
+            NodeTransport::Zmq(zmq) => Ok(zmq.lock(&self.core)?.stream_hwm()),
+            NodeTransport::Ws(_) => Ok(HighWaterMark::STREAM),
+        }
     }
 
     pub fn set_stream_hwm(&mut self, hwm: HighWaterMark) -> Result<()> {
-        self.backend.set_stream_hwm(&mut self.core, hwm)
+        match &mut self.backend {
+            NodeTransport::Zmq(zmq) => zmq.lock(&self.core)?.set_stream_hwm(hwm),
+            NodeTransport::Ws(_) => Err(BusError::Protocol(
+                "set_stream_hwm is not available in WebSocket RPC node mode".into(),
+            )),
+        }
     }
 
     pub fn rpc_hwm(&mut self) -> Result<HighWaterMark> {
-        self.backend.rpc_hwm(&mut self.core)
+        match &mut self.backend {
+            NodeTransport::Zmq(zmq) => Ok(zmq.lock(&self.core)?.rpc_hwm()),
+            NodeTransport::Ws(_) => Ok(HighWaterMark::RPC),
+        }
     }
 
     pub fn set_rpc_hwm(&mut self, hwm: HighWaterMark) -> Result<()> {
-        self.backend.set_rpc_hwm(&mut self.core, hwm)
+        match &mut self.backend {
+            NodeTransport::Zmq(zmq) => zmq.lock(&self.core)?.set_rpc_hwm(hwm),
+            NodeTransport::Ws(_) => Err(BusError::Protocol(
+                "set_rpc_hwm is not available in WebSocket RPC node mode".into(),
+            )),
+        }
     }
 
     pub fn action_hwm(&mut self) -> Result<HighWaterMark> {
-        self.backend.action_hwm(&mut self.core)
+        match &mut self.backend {
+            NodeTransport::Zmq(zmq) => Ok(zmq.lock(&self.core)?.action_hwm()),
+            NodeTransport::Ws(_) => Ok(HighWaterMark::ACTION),
+        }
     }
 
     pub fn set_action_hwm(&mut self, hwm: HighWaterMark) -> Result<()> {
-        self.backend.set_action_hwm(&mut self.core, hwm)
+        match &mut self.backend {
+            NodeTransport::Zmq(zmq) => zmq.lock(&self.core)?.set_action_hwm(hwm),
+            NodeTransport::Ws(_) => Err(BusError::Protocol(
+                "set_action_hwm is not available in WebSocket RPC node mode".into(),
+            )),
+        }
     }
 
     /// Subscribe with a protobuf-typed callback (ROS 2 `create_subscription`).
@@ -168,9 +206,7 @@ impl Node {
         M: WireMessage,
         F: Fn(M) + Send + Sync + 'static,
     {
-        let group = callback_group
-            .cloned()
-            .unwrap_or_else(|| self.core.default_callback_group.clone());
+        let group = self.core.callback_group(callback_group);
         let topic_name = topic.to_string();
         let cb: MessageCallback = Arc::new(move |payload| match M::from_wire(payload) {
             Ok(msg) => callback(msg),
@@ -196,9 +232,7 @@ impl Node {
         M: WireMessage,
         F: Fn(M) + Send + Sync + 'static,
     {
-        let group = callback_group
-            .cloned()
-            .unwrap_or_else(|| self.core.default_callback_group.clone());
+        let group = self.core.callback_group(callback_group);
         let topic_name = topic.to_string();
         let cb: MessageCallback = Arc::new(move |payload| match M::from_wire(payload) {
             Ok(msg) => callback(msg),
@@ -239,18 +273,19 @@ impl Node {
         callback: MessageCallback,
         callback_group: Option<&CallbackGroup>,
     ) -> Result<SubscriptionHandle> {
-        let group = callback_group
-            .cloned()
-            .unwrap_or_else(|| self.core.default_callback_group.clone());
-        self.ensure_connected()?;
+        let group = self.core.callback_group(callback_group);
+        self.core.ensure_connected()?;
         crate::message_bus::validate_subscription_filter(topic)?;
         if is_internal_topic(topic) {
             return Err(BusError::Protocol("reserved topic name".into()));
         }
         let topology = self.core.start_topology_guard("subscriber", topic);
-        let handle = self
-            .backend
-            .subscribe(&mut self.core, topic, qos, callback, group)?;
+        let handle = match &mut self.backend {
+            NodeTransport::Zmq(zmq) => {
+                zmq.subscribe(&mut self.core, topic, qos, callback, group)?
+            }
+            NodeTransport::Ws(ws) => ws.subscribe(&mut self.core, topic, qos, callback, group)?,
+        };
         self.core
             .topology_subscriptions
             .insert(handle.id(), topology);
@@ -261,7 +296,10 @@ impl Node {
     /// / raw variants. Same `start()` constraint as [`cancel_timer`](Self::cancel_timer).
     pub fn destroy_subscription(&mut self, handle: SubscriptionHandle) -> Result<()> {
         self.core.topology_subscriptions.remove(&handle.id());
-        self.backend.destroy_subscription(&mut self.core, handle)
+        match &mut self.backend {
+            NodeTransport::Zmq(zmq) => zmq.lock(&self.core)?.destroy_subscription(handle),
+            NodeTransport::Ws(ws) => ws.runtime(&self.core)?.destroy_subscription(handle),
+        }
     }
 
     /// Periodic timer (ROS 2 `create_timer`).
@@ -273,11 +311,13 @@ impl Node {
         callback: TimerCallback,
         callback_group: Option<&CallbackGroup>,
     ) -> Result<TimerHandle> {
-        let group = callback_group
-            .cloned()
-            .unwrap_or_else(|| self.core.default_callback_group.clone());
-        self.backend
-            .create_timer(&mut self.core, period, callback, group)
+        let group = self.core.callback_group(callback_group);
+        match &mut self.backend {
+            NodeTransport::Zmq(zmq) => zmq.lock(&self.core)?.create_timer(period, callback, group),
+            NodeTransport::Ws(ws) => ws
+                .runtime(&self.core)?
+                .create_timer(period, callback, group),
+        }
     }
 
     /// Alias for [`create_timer`](Self::create_timer) (ROS 2 `create_wall_timer`).
@@ -291,6 +331,9 @@ impl Node {
     }
 
     pub fn cancel_timer(&mut self, handle: TimerHandle) -> Result<()> {
-        self.backend.cancel_timer(&mut self.core, handle)
+        match &mut self.backend {
+            NodeTransport::Zmq(zmq) => zmq.lock(&self.core)?.cancel_timer(handle),
+            NodeTransport::Ws(ws) => ws.runtime(&self.core)?.cancel_timer(handle),
+        }
     }
 }

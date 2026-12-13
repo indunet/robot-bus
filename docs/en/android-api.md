@@ -95,7 +95,7 @@ val node = Node.discover(
 // Optional arguments include brokerId and timeoutSecs.
 ```
 
-Cross-broker (federation):
+To join a running broker, pass its HTTP API address in `peers`. One entry connects all three buses.
 
 ```kotlin
 import org.indunet.robot.bus.Broker
@@ -104,9 +104,7 @@ import org.indunet.robot.bus.brokerOptions
 Broker(
   brokerOptions(
     brokerId = "broker-a",
-    messagePeers = listOf("tcp://10.0.0.2:15581"),
-    servicePeers = listOf("broker-b=tcp://10.0.0.2:15663"),
-    actionPeers = listOf("broker-b=tcp://10.0.0.2:15665"),
+    peers = listOf("10.0.0.2:15560"),
     tcpOnly = true,
     noConsole = true,
   ),

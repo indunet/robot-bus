@@ -1,11 +1,17 @@
 //! Config types for [`super::RobotBusBroker`].
 
-use std::net::SocketAddr;
+#[cfg(any(feature = "ws", feature = "console-api"))]
+use std::net::{Ipv4Addr, SocketAddr};
 
 use super::super::action_bus::ActionBusConfig;
 use super::super::message_bus::BusConfig;
 use super::super::service_bus::ServiceBusConfig;
 use crate::discovery::DiscoveryConfig;
+
+#[cfg(any(feature = "ws", feature = "console-api"))]
+fn default_api_listen() -> SocketAddr {
+    (Ipv4Addr::UNSPECIFIED, crate::transports::DEFAULT_API_PORT).into()
+}
 
 /// WebSocket RPC listen options (feature `ws`, enabled by default).
 #[cfg(feature = "ws")]
@@ -20,7 +26,7 @@ pub struct WsConfig {
 impl Default for WsConfig {
     fn default() -> Self {
         Self {
-            listen: "0.0.0.0:15560".parse().expect("default API listen"),
+            listen: default_api_listen(),
             cors_origins: Vec::new(),
         }
     }
@@ -37,13 +43,10 @@ impl Default for WsConfig {
 pub struct ConsoleBrokerConfig {
     /// When false, the console is not started.
     pub enabled: bool,
-    /// When false, the in-console tank demo is hidden and cannot be started
-    /// (`--no-tank`). Default true for local / sim use.
-    pub tank_enabled: bool,
     /// When false, the console docs sidebar entry is hidden (`--no-docs`).
     /// Default true.
     pub docs_enabled: bool,
-    /// Listen address used only when the `grpc` feature is disabled.
+    /// Listen address used only when the `ws` feature is disabled.
     pub listen: SocketAddr,
     /// Explicit CORS allowlist for cross-origin browser clients.
     /// Empty (default) disables CORS headers. Never uses `*`.
@@ -55,15 +58,14 @@ impl Default for ConsoleBrokerConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            tank_enabled: cfg!(feature = "demo-tank"),
             docs_enabled: true,
-            listen: "0.0.0.0:15560".parse().expect("default console listen"),
+            listen: default_api_listen(),
             cors_origins: Vec::new(),
         }
     }
 }
 
-/// Configuration for starting all buses (and gRPC / console) in one process.
+/// Configuration for starting all buses and the optional HTTP and WebSocket server.
 #[derive(Clone, Debug, Default)]
 pub struct RobotBusConfig {
     pub message: BusConfig,

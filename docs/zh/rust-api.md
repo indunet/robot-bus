@@ -8,7 +8,7 @@
 robot-bus = "3.5.1"
 # 本地：robot-bus = { path = "../crates/robot-bus" }
 # `robot-bus` 是 `robot-bus-core`（SDK）和 `robot-bus-broker`（broker、WebSocket 服务端、
-# 内嵌控制台、tank 演示）的门面，没有 feature：装上就是全部功能。
+# 内嵌控制台）的门面，没有 feature：装上就是全部功能。
 # 只写客户端时可以只依赖 SDK 包：robot-bus-core = "3.5.1"
 ```
 
@@ -33,7 +33,7 @@ cargo run --bin robot_bus_broker
 # API口：--api-listen 0.0.0.0:15560（别名 --console-listen）
 # TCP 数据主机与 API 入口不同时：--advertise-host HOST
 # 邦联：--peer 10.0.0.2:15560（对端 API口；可重复）
-# 控制台侧栏：--no-tank / --no-docs（文档默认显示）
+# 控制台侧栏：--no-docs（文档默认显示）
 ```
 
 **默认端点：**
@@ -115,7 +115,7 @@ broker.stop()?;
 
 配置 [Broker 联邦](architecture.md#broker-联邦)时，先启动目标 Broker，再给发起加入的一方传入 `--peer HOST:PORT`，端口填目标的 HTTP API 端口。目标在发现响应中声明 `federation: ["join"]` 时，只需在一侧配置，话题、服务和 Action 即可双向转发。普通 `--peer` 走 TCP，`--peer ipc+HOST:PORT` 强制使用 IPC，`--peer auto+HOST:PORT` 在启动时自动选传输。嵌入式 Rust 可给 `RobotBusConfig::auto_peers` 添加对端 API 地址（不带 `auto+`）。
 
-对接缺少 `join` 能力的旧版时，两侧都要配置对端。可以通过 `RobotBusConfig` 设置 `broker_id` 和 `peers`（`MessagePeer` / `ServicePeer` / `ActionPeer`），也可以使用 `--broker-id`、`--message-peer`、`--service-peer` 和 `--action-peer`。显式配置 IPC 端点时，为每个 Broker 用 `--ipc-dir DIR`（`DiscoveryConfig::ipc_dir`）固定独立目录，便于两侧引用 `ipc://DIR/<通道>.ipc`。嵌入式启动 API 使用同样的 peer 字符串。保留的 `/robot_bus` 话题只在本地传递。
+对端必须支持 `join` 并开启话题联邦端口。嵌入式应用可用 `apply_api_peers` 传入与 `--peer` 相同的地址。使用固定 IPC 目录时，每个 Broker 应设置独立的 `--ipc-dir DIR`。保留的 `/robot_bus` 话题只在本地传递。
 
 典型流程：`Context` → `Node::with_context` → `create_*` → `node.spin()`（或便捷 `Node::new`）。多节点或需并行时再 `executor.add_node` + `executor.spin`。仅连 WebSocket RPC服务端时用 `Node::ws` / `Node::ws_at`（见下文「WebSocket RPC模式 Node」）。
 

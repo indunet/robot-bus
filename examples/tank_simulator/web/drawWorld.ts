@@ -1,4 +1,4 @@
-import { WORLD_SIZE } from '@/lib/tank'
+import { WORLD_SIZE } from './tank'
 import { TANK_SPRITE_SIZE_M, type Overlay, type Point, type Pose } from './model'
 
 function syncCanvasSize(canvas: HTMLCanvasElement) {

@@ -7,7 +7,6 @@ import {
   Cpu,
   Zap,
   Network,
-  Bot,
   BookOpen,
   ArrowLeftRight,
 } from 'lucide-react'
@@ -26,11 +25,6 @@ export type Tab =
 interface Props {
   active: Tab
   onSelect: (tab: Tab) => void
-  onOpenTank: () => void
-  /** Floating TANK window is open — sidebar entry shows pressed/active. */
-  tankOpen?: boolean
-  /** When false, the TANK button is hidden (`--no-tank`). Default true. */
-  tankEnabled?: boolean
   /** When false, the DOCS button is hidden (`--no-docs`). Default true. */
   docsEnabled?: boolean
 }
@@ -38,9 +32,6 @@ interface Props {
 export default function Sidebar({
   active,
   onSelect,
-  onOpenTank,
-  tankOpen = false,
-  tankEnabled = true,
   docsEnabled = true,
 }: Props) {
   const { t } = useI18n()
@@ -75,21 +66,6 @@ export default function Sidebar({
           <span className="font-mono text-[9px] tracking-widest">{item.short}</span>
         </button>
       ))}
-      {tankEnabled && (
-        <>
-          <div className="w-8 border-t border-bus-border my-1" />
-          <button
-            type="button"
-            onClick={onOpenTank}
-            title={t('navTankWindows')}
-            aria-pressed={tankOpen}
-            className={navButtonClass(tankOpen)}
-          >
-            <Bot size={17} />
-            <span className="font-mono text-[9px] tracking-widest">{t('navTankShort')}</span>
-          </button>
-        </>
-      )}
       {docsEnabled && (
         <div className="mt-auto flex flex-col items-center gap-1.5 pt-1.5">
           <div className="w-8 border-t border-bus-border" />

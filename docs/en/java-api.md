@@ -37,7 +37,7 @@ python -m robot_bus.broker
 # or python -m robot_bus.broker --api-listen 0.0.0.0:15560 --tcp-only
 ```
 
-Cross-broker (federation) uses the same string conventions as the CLI:
+To join a running broker, pass its HTTP API address in `peers`. One entry connects all three buses.
 
 ```java
 import java.util.List;
@@ -57,9 +57,7 @@ BrokerOptions opts =
         true,
         true,
         "broker-a",
-        List.of("tcp://10.0.0.2:15581"),
-        List.of("broker-b=tcp://10.0.0.2:15663"),
-        List.of("broker-b=tcp://10.0.0.2:15665"));
+        0, null, List.of("10.0.0.2:15560"), false);
 try (Broker broker = new Broker(opts)) {
   // …
 }

@@ -49,9 +49,6 @@ pub const SNAPSHOT_PUBLISH: &[&str] = &[
     EVENTS,
 ];
 
-/// Built-in TANK endpoints (`/robot_bus/tank/*`).
-pub const TANK_PREFIX: &str = "/robot_bus/tank";
-
 /// True for names under the console namespace (`/robot_bus` and `/robot_bus/*`).
 ///
 /// Used to keep per-broker snapshots local: message federation does not forward
@@ -59,12 +56,6 @@ pub const TANK_PREFIX: &str = "/robot_bus/tank";
 pub fn is_reserved_name(name: &str) -> bool {
     let name = name.trim();
     name == PREFIX || name.starts_with("/robot_bus/")
-}
-
-/// True for built-in tank demo names.
-pub fn is_builtin_tank_name(name: &str) -> bool {
-    let name = name.trim();
-    name == TANK_PREFIX || name.starts_with("/robot_bus/tank/")
 }
 
 #[cfg(test)]
@@ -77,11 +68,7 @@ mod tests {
         assert!(is_reserved_name("/robot_bus/status"));
         assert!(is_reserved_name("/robot_bus/bridges"));
         assert!(is_reserved_name(" /robot_bus/topology/register "));
-        assert!(is_reserved_name("/robot_bus/tank/pose"));
         assert!(!is_reserved_name("/robot_bus_extra"));
         assert!(!is_reserved_name("/robot1/imu"));
-        assert!(is_builtin_tank_name("/robot_bus/tank/pose"));
-        assert!(!is_builtin_tank_name("/robot_bus/status"));
-        assert!(!is_builtin_tank_name("/robot_bus/bot_extra"));
     }
 }

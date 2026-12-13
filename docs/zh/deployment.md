@@ -49,6 +49,8 @@ curl --fail http://127.0.0.1:15560/api/v1/discover
 
 默认共享 API 端口是 `15560`。如果请求的端口已被占用，broker 会逐个尝试接下来的最多 32 个端口；`:0` 则直接由操作系统分配。WebSocket、HTTP 发现和控制台共用最终的端口。客户端与容器端口映射应使用启动日志或 SDK `api_listen` 给出的实际端口，不会自动扫描。
 
+在 Python、Node.js 和 C 接口中，建议用 `api_listen`（Node.js 为 `apiListen`）设置共享地址。若只传 `console_listen` / `consoleListen`，它会启用控制台并设置同一个监听地址。两个地址都传时，API 地址优先。命令行的 `--api-listen`、`--listen` 和 `--console-listen` 则按出现顺序生效，最后一个地址优先。
+
 ### 用 `rbus` 在终端排障
 
 在源码仓库准备好 [Rust 构建环境](../../CONTRIBUTING.md#python-and-rust-setup)后，可用 `cargo install --path crates/robot-bus --bin rbus` 安装命令行工具。
@@ -74,7 +76,7 @@ python -m robot_bus.broker --tcp-only \
   --service-frontend-bind tcp://0.0.0.0:15662 \
   --service-backend-bind tcp://0.0.0.0:15663 \
   --action-frontend-bind tcp://0.0.0.0:15664 \
-  --action-backend-bind tcp://0.0.0.0:15665 --no-tank
+  --action-backend-bind tcp://0.0.0.0:15665
 ```
 
 | 本例端口 | 用途 | 需要连接的参与者 |
@@ -84,7 +86,7 @@ python -m robot_bus.broker --tcp-only \
 | 15662 / 15663 | Service frontend / backend | 原生调用端 / 服务端 |
 | 15664 / 15665 | Action frontend / backend | 原生调用端 / 服务端 |
 
-原生客户端沿用访问 `/discover` 的 IP 或域名，从响应中取六个数字数据端口。使用 `--peer` 的 Broker 还会读取响应中提供的联邦能力和话题联邦端口。broker 默认不推断也不返回主机地址。排查时请从客户端检查**入口主机加数据端口**是否可达。broker 与使用发现功能的客户端要一起升级；旧版端点字符串格式不再受支持。
+原生客户端沿用访问 `/discover` 的 IP 或域名，从响应中取六个数字数据端口。使用 `--peer` 的 Broker 要求对端声明 `join` 能力并提供非零的 `messageFedPort`。broker 默认不推断也不返回主机地址。排查时请从客户端检查**入口主机加数据端口**是否可达。broker 与使用发现功能的客户端要一起升级；旧版端点字符串格式不再受支持。
 
 JSON 端口字段为 `messageXsubPort`、`messageXpubPort`、`serviceFrontendPort`、`serviceBackendPort`、`actionFrontendPort` 和 `actionBackendPort`。
 

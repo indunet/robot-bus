@@ -23,7 +23,7 @@ mod options;
 mod publishers;
 mod service_clients;
 
-use backend::{NodeBackend, NodeTransport};
+use backend::NodeTransport;
 
 pub use action_clients::{
     GoalHandle, NodeActionClient, NodeActionClientRaw, NodeActionServer, RawActionFeedbackCallback,
@@ -109,7 +109,9 @@ impl NodeCore {
 
     /// Pull discovered endpoints; for TCP/WS wait briefly so `create_*` still
     /// works when the broker is already up.
-    fn ensure_connected(&mut self, mut must_wait: impl FnMut(&NodeOptions) -> bool) -> Result<()> {
+    fn ensure_connected(&mut self) -> Result<()> {
+        // Native nodes with explicit endpoints can operate before discovery finishes.
+        let must_wait = |opts: &NodeOptions| opts.is_ws() || opts.needs_endpoint_discover();
         self.pull_options();
         if self.session.state() == ConnectionState::Connected {
             return Ok(());
@@ -132,15 +134,6 @@ impl NodeCore {
         group
             .cloned()
             .unwrap_or_else(|| self.default_callback_group.clone())
-    }
-
-    fn api_url_opt(&self, fallback: Option<String>) -> Option<String> {
-        self.options
-            .api_url
-            .as_ref()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .or(fallback)
     }
 
     fn start_topology_guard(&self, kind: &str, name: &str) -> Arc<TopologyEndpointGuard> {
@@ -275,7 +268,7 @@ impl Node {
     ) -> Self {
         options.settle_explicit_transport();
         let session = BrokerSession::start_in(options.clone(), Some(context.clone_zmq()));
-        let backend = NodeTransport::start(&options, &session);
+        let backend = NodeTransport::new(&options, &session);
         let control_plane = ControlPlaneLedger::new(context.clone_zmq());
         control_plane.update_endpoints(
             options.service_frontend.as_deref(),
@@ -365,12 +358,6 @@ impl Node {
         self.core
             .session
             .add_on_connection_event(Arc::new(callback));
-    }
-
-    /// Pull discovered endpoints; for TCP/WS wait briefly so `create_*` still
-    /// works when the broker is already up.
-    fn ensure_connected(&mut self) -> Result<()> {
-        self.backend.ensure_session(&mut self.core)
     }
 
     pub fn name(&self) -> &str {
@@ -473,35 +460,50 @@ impl Node {
     }
 
     pub fn shutdown_handle(&mut self) -> Result<ShutdownHandle> {
-        self.backend.shutdown_handle(&mut self.core)
-    }
-
-    fn api_url_opt(&self) -> Option<String> {
-        self.core
-            .api_url_opt(self.backend.api_url_fallback(&self.core.options))
+        match &mut self.backend {
+            NodeTransport::Zmq(zmq) => zmq.executor(&self.core).shutdown_handle(),
+            NodeTransport::Ws(ws) => Ok(ws.runtime(&self.core)?.shutdown_handle()),
+        }
     }
 
     /// Broker HTTP API base. Discovery fills this; readiness does not use it.
     pub fn api_url(&self) -> String {
-        console_ready::resolve_api_base(self.api_url_opt().as_deref())
+        let opts = &self.core.options;
+        let api = opts.api_url.as_deref().filter(|s| !s.trim().is_empty());
+        let fallback = if opts.is_ws() {
+            opts.ws_url.as_deref()
+        } else {
+            None
+        };
+        console_ready::resolve_api_base(api.or(fallback))
     }
 
     /// Block until one message arrives on `topic`, or `timeout` elapses.
     ///
-    /// ZMQ path uses a temporary SUB socket (dropped on return). gRPC/WS path
+    /// ZMQ path uses a temporary SUB socket (dropped on return). WS path
     /// registers a one-shot subscription callback and drives `spin_once`.
     pub fn wait_for_message(
         &mut self,
         topic: &str,
         timeout: Option<Duration>,
     ) -> Result<Option<Vec<u8>>> {
-        self.backend
-            .wait_for_message(&mut self.core, topic, timeout)
+        match &mut self.backend {
+            NodeTransport::Zmq(zmq) => zmq.wait_for_message(&mut self.core, topic, timeout),
+            NodeTransport::Ws(ws) => ws.wait_for_message(&mut self.core, topic, timeout),
+        }
     }
 
     pub fn shutdown(&mut self) -> Result<()> {
         self.core.session.shutdown();
-        self.backend.shutdown_transport(&mut self.core)
+        match &self.backend {
+            NodeTransport::Zmq(zmq) => {
+                if let Some(exec) = zmq.executor_handle() {
+                    exec.shutdown()?;
+                }
+            }
+            NodeTransport::Ws(ws) => ws.shutdown(),
+        }
+        Ok(())
     }
 
     /// Spin until [`shutdown`](Self::shutdown) (ROS 2–style `spin(node)`).
@@ -511,27 +513,48 @@ impl Node {
     ///
     /// In WebSocket RPC mode, drives subscription callbacks and timers over the server.
     pub fn spin_once(&mut self, timeout: Option<Duration>) -> Result<bool> {
-        self.backend.spin_once(&mut self.core, timeout)
+        match &mut self.backend {
+            NodeTransport::Zmq(zmq) => zmq.executor(&self.core).spin_once(timeout),
+            NodeTransport::Ws(ws) => ws.runtime(&self.core)?.spin_once(timeout),
+        }
     }
 
     pub fn spin_some(&mut self, timeout: Option<Duration>) -> Result<()> {
-        self.backend.spin_some(&mut self.core, timeout)
+        match &mut self.backend {
+            NodeTransport::Zmq(zmq) => zmq.executor(&self.core).spin_some(timeout),
+            NodeTransport::Ws(ws) => ws.runtime(&self.core)?.spin_some(timeout),
+        }
     }
 
     pub fn spin(&mut self) -> Result<()> {
-        self.backend.spin(&mut self.core)
+        match &mut self.backend {
+            NodeTransport::Zmq(zmq) => zmq.executor(&self.core).spin(),
+            NodeTransport::Ws(ws) => ws.runtime(&self.core)?.spin(),
+        }
     }
 
     pub fn start(&mut self) -> Result<()> {
-        self.backend.start(&mut self.core)
+        self.backend
+            .native("start (use spin / spin_once)")?
+            .executor(&self.core)
+            .start()
     }
 
     pub fn stop(&mut self) -> Result<()> {
-        self.backend.stop(&mut self.core)
+        match &mut self.backend {
+            NodeTransport::Zmq(zmq) => zmq.executor(&self.core).stop(),
+            NodeTransport::Ws(ws) => {
+                ws.shutdown();
+                Ok(())
+            }
+        }
     }
 
     pub fn wait(&mut self) -> Result<()> {
-        self.backend.wait(&mut self.core)
+        match &mut self.backend {
+            NodeTransport::Zmq(zmq) => zmq.executor(&self.core).wait(),
+            NodeTransport::Ws(_) => Ok(()),
+        }
     }
 }
 

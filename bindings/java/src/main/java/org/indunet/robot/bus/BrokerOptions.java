@@ -17,25 +17,16 @@ public final class BrokerOptions {
     private final boolean tcpOnly;
     private final boolean noConsole;
     private final String brokerId;
-    private final List<String> messagePeers;
-    private final List<String> servicePeers;
-    private final List<String> actionPeers;
     private final int domainId;
     private final String advertiseHost;
     private final List<String> peers;
-    private final boolean noTank;
     private final boolean noDocs;
 
     /** Keep-alive for native {@code char**} peer arrays until {@link Broker} start returns. */
-    private transient StringArray messagePeersNative;
-    private transient StringArray servicePeersNative;
-    private transient StringArray actionPeersNative;
     private transient StringArray peersNative;
 
     public BrokerOptions() {
-        this(
-                null, null, null, null, null, null, null, null, false, false, null, null, null, null,
-                0, null, null, false);
+        this(null, null, null, null, null, null, null, null, false, false);
     }
 
     public BrokerOptions(
@@ -61,9 +52,6 @@ public final class BrokerOptions {
                 tcpOnly,
                 noConsole,
                 null,
-                null,
-                null,
-                null,
                 0,
                 null,
                 null,
@@ -82,90 +70,9 @@ public final class BrokerOptions {
             boolean tcpOnly,
             boolean noConsole,
             String brokerId,
-            List<String> messagePeers,
-            List<String> servicePeers,
-            List<String> actionPeers) {
-        this(
-                messageXsubBind,
-                messageXpubBind,
-                serviceFrontendBind,
-                serviceBackendBind,
-                actionFrontendBind,
-                actionBackendBind,
-                apiListen,
-                consoleListen,
-                tcpOnly,
-                noConsole,
-                brokerId,
-                messagePeers,
-                servicePeers,
-                actionPeers,
-                0,
-                null,
-                null,
-                false);
-    }
-
-    public BrokerOptions(
-            String messageXsubBind,
-            String messageXpubBind,
-            String serviceFrontendBind,
-            String serviceBackendBind,
-            String actionFrontendBind,
-            String actionBackendBind,
-            String apiListen,
-            String consoleListen,
-            boolean tcpOnly,
-            boolean noConsole,
-            String brokerId,
-            List<String> messagePeers,
-            List<String> servicePeers,
-            List<String> actionPeers,
             int domainId,
             String advertiseHost,
             List<String> peers,
-            boolean noTank) {
-        this(
-                messageXsubBind,
-                messageXpubBind,
-                serviceFrontendBind,
-                serviceBackendBind,
-                actionFrontendBind,
-                actionBackendBind,
-                apiListen,
-                consoleListen,
-                tcpOnly,
-                noConsole,
-                brokerId,
-                messagePeers,
-                servicePeers,
-                actionPeers,
-                domainId,
-                advertiseHost,
-                peers,
-                noTank,
-                false);
-    }
-
-    public BrokerOptions(
-            String messageXsubBind,
-            String messageXpubBind,
-            String serviceFrontendBind,
-            String serviceBackendBind,
-            String actionFrontendBind,
-            String actionBackendBind,
-            String apiListen,
-            String consoleListen,
-            boolean tcpOnly,
-            boolean noConsole,
-            String brokerId,
-            List<String> messagePeers,
-            List<String> servicePeers,
-            List<String> actionPeers,
-            int domainId,
-            String advertiseHost,
-            List<String> peers,
-            boolean noTank,
             boolean noDocs) {
         this.messageXsubBind = messageXsubBind;
         this.messageXpubBind = messageXpubBind;
@@ -178,13 +85,9 @@ public final class BrokerOptions {
         this.tcpOnly = tcpOnly;
         this.noConsole = noConsole;
         this.brokerId = brokerId;
-        this.messagePeers = messagePeers;
-        this.servicePeers = servicePeers;
-        this.actionPeers = actionPeers;
         this.domainId = domainId;
         this.advertiseHost = advertiseHost;
         this.peers = peers;
-        this.noTank = noTank;
         this.noDocs = noDocs;
     }
 
@@ -228,28 +131,12 @@ public final class BrokerOptions {
         return noConsole;
     }
 
-    public boolean isNoTank() {
-        return noTank;
-    }
-
     public boolean isNoDocs() {
         return noDocs;
     }
 
     public String getBrokerId() {
         return brokerId;
-    }
-
-    public List<String> getMessagePeers() {
-        return messagePeers == null ? Collections.emptyList() : messagePeers;
-    }
-
-    public List<String> getServicePeers() {
-        return servicePeers == null ? Collections.emptyList() : servicePeers;
-    }
-
-    public List<String> getActionPeers() {
-        return actionPeers == null ? Collections.emptyList() : actionPeers;
     }
 
     public List<String> getPeers() {
@@ -277,21 +164,6 @@ public final class BrokerOptions {
         o.tcpOnly = tcpOnly ? 1 : 0;
         o.noConsole = noConsole ? 1 : 0;
         o.brokerId = brokerId;
-        if (messagePeers != null && !messagePeers.isEmpty()) {
-            messagePeersNative = new StringArray(messagePeers.toArray(new String[0]));
-            o.messagePeers = messagePeersNative;
-            o.messagePeerCount = messagePeers.size();
-        }
-        if (servicePeers != null && !servicePeers.isEmpty()) {
-            servicePeersNative = new StringArray(servicePeers.toArray(new String[0]));
-            o.servicePeers = servicePeersNative;
-            o.servicePeerCount = servicePeers.size();
-        }
-        if (actionPeers != null && !actionPeers.isEmpty()) {
-            actionPeersNative = new StringArray(actionPeers.toArray(new String[0]));
-            o.actionPeers = actionPeersNative;
-            o.actionPeerCount = actionPeers.size();
-        }
         o.domainId = domainId;
         o.advertiseHost = advertiseHost;
         if (peers != null && !peers.isEmpty()) {
@@ -299,7 +171,6 @@ public final class BrokerOptions {
             o.peers = peersNative;
             o.peerCount = peers.size();
         }
-        o.noTank = noTank ? 1 : 0;
         o.noDocs = noDocs ? 1 : 0;
         o.write();
         return o;

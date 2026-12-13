@@ -1,66 +1,12 @@
 //! Peer DEALER links and the RemoteActions routing table.
 
-use crate::broker::rpc_link::{self, RpcBackend};
-use crate::zmq::{self, Context as ZmqContext, Socket, SocketType};
-use anyhow::{Context, Result};
+pub(super) use crate::broker::rpc_link::{
+    LinkKind, PeerLink, connect_peer, find_in_link, find_join_link, parse_fed_broker_id,
+};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use super::super::broker::{GoalReply, extend_hops};
-use super::protocol::FED_ID_PREFIX;
-
-/// How a link reaches the peer.
-pub(super) enum LinkKind {
-    /// Our DEALER connected to the peer's action backend (a configured `--peer`).
-    Out(Socket),
-    /// The peer joined our backend (`fed/<id>` identity); we talk to it through the ROUTER.
-    In(Vec<u8>),
-}
-
-pub(super) struct PeerLink {
-    pub(super) kind: LinkKind,
-    /// Peer broker id (from config, a `JOIN`, or learned from reverse READY_FED).
-    pub(super) peer_broker_id: Option<String>,
-    /// action -> (origin, hop) currently advertised on this link.
-    pub(super) advertised: HashMap<String, (String, String)>,
-    /// Out: the peer supports one-sided join (we send `JOIN` and use its actions).
-    pub(super) join: bool,
-    /// Out + join: the peer owns this pair's link; we only keep the connection.
-    pub(super) passive: bool,
-    /// Out + join: the peer answered `JOIN` recently. In: the peer sent `JOIN` recently.
-    pub(super) alive: bool,
-    pub(super) last_seen: Instant,
-    /// The peer's process epoch (from `JOIN` / `JOIN_ACK`); a change means it restarted.
-    pub(super) epoch: Option<String>,
-    pub(super) next_join: Instant,
-}
-
-impl PeerLink {
-    /// Advertisements and heartbeats flow on this link.
-    pub(super) fn enabled(&self) -> bool {
-        match &self.kind {
-            // A joining link speaks only after the peer acknowledged our `JOIN`, so the peer
-            // has a link for us before the first advertisement arrives.
-            LinkKind::Out(_) => !self.join || (self.alive && !self.passive),
-            LinkKind::In(_) => self.alive,
-        }
-    }
-
-    pub(super) fn dealer(&self) -> Option<&Socket> {
-        match &self.kind {
-            LinkKind::Out(sock) => Some(sock),
-            LinkKind::In(_) => None,
-        }
-    }
-
-    /// Send frames toward the peer without blocking.
-    pub(super) fn send(&self, backend: &RpcBackend, frames: &[&[u8]]) -> bool {
-        match &self.kind {
-            LinkKind::Out(dealer) => rpc_link::send_from_dealer(dealer, self.join, frames),
-            LinkKind::In(identity) => backend.send_to(identity, frames, zmq::DONTWAIT).is_ok(),
-        }
-    }
-}
 
 #[derive(Clone, Debug)]
 pub(super) struct RemoteRoute {
@@ -202,93 +148,6 @@ pub(super) struct PendingGoal {
     pub(super) queued_at: Instant,
 }
 
-pub(super) fn connect_peer(
-    context: &ZmqContext,
-    backend: &str,
-    broker_id: &str,
-    peer_broker_id: &str,
-    join: bool,
-    snd_hwm: i32,
-    rcv_hwm: i32,
-) -> Result<PeerLink> {
-    let dealer = context
-        .socket(SocketType::DEALER)
-        .context("create action federation DEALER")?;
-    dealer.set_linger(0).context("set linger")?;
-    // Goals and control frames share this pipe and are sent without blocking.
-    dealer.set_sndhwm(snd_hwm.max(1000)).context("set sndhwm")?;
-    dealer.set_rcvhwm(rcv_hwm.max(1000)).context("set rcvhwm")?;
-    dealer.set_immediate(true).context("set immediate")?;
-    let identity = format!("{FED_ID_PREFIX}{broker_id}");
-    dealer
-        .set_identity(identity.as_bytes())
-        .context("set federation identity")?;
-    dealer
-        .connect(backend)
-        .with_context(|| format!("connect action federation DEALER to {backend}"))?;
-    let now = Instant::now();
-    Ok(PeerLink {
-        kind: LinkKind::Out(dealer),
-        peer_broker_id: if peer_broker_id.is_empty() {
-            None
-        } else {
-            Some(peer_broker_id.to_string())
-        },
-        advertised: HashMap::new(),
-        join,
-        passive: false,
-        alive: false,
-        last_seen: now,
-        epoch: None,
-        next_join: now,
-    })
-}
-
-pub(super) fn parse_fed_broker_id(identity: &[u8]) -> Option<String> {
-    let s = std::str::from_utf8(identity).ok()?;
-    s.strip_prefix(FED_ID_PREFIX)
-        .filter(|id| !id.is_empty())
-        .map(str::to_string)
-}
-
 pub(in crate::broker::action_bus) fn is_fed_identity(identity: &[u8]) -> bool {
     parse_fed_broker_id(identity).is_some()
-}
-
-/// The link a message from `fed/<via>` on our backend belongs to: the link that peer joined
-/// us through, else a configured link (mutual legacy configuration).
-pub(super) fn learn_peer_broker_id(peers: &mut [PeerLink], via: &str) -> Option<usize> {
-    if let Some(idx) = peers
-        .iter()
-        .position(|p| matches!(p.kind, LinkKind::In(_)) && p.peer_broker_id.as_deref() == Some(via))
-    {
-        return Some(idx);
-    }
-    if let Some(idx) = peers.iter().position(|p| {
-        matches!(p.kind, LinkKind::Out(_)) && p.peer_broker_id.as_deref() == Some(via)
-    }) {
-        return Some(idx);
-    }
-    if let Some((idx, link)) = peers
-        .iter_mut()
-        .enumerate()
-        .find(|(_, p)| matches!(p.kind, LinkKind::Out(_)) && p.peer_broker_id.is_none())
-    {
-        link.peer_broker_id = Some(via.to_string());
-        return Some(idx);
-    }
-    None
-}
-
-pub(super) fn find_in_link(peers: &[PeerLink], identity: &[u8]) -> Option<usize> {
-    peers
-        .iter()
-        .position(|p| matches!(&p.kind, LinkKind::In(id) if id == identity))
-}
-
-/// Our own joining link to `peer_id`.
-pub(super) fn find_join_link(peers: &[PeerLink], peer_id: &str) -> Option<usize> {
-    peers.iter().position(|p| {
-        matches!(p.kind, LinkKind::Out(_)) && p.join && p.peer_broker_id.as_deref() == Some(peer_id)
-    })
 }

@@ -4,8 +4,7 @@
 //! `fed/<broker_id>`. Local (and transitively reachable) services are advertised with
 //! `READY_FED`; the peer registers them as federated workers and calls them as before.
 //!
-//! **One-sided join.** When the peer supports it (`ServicePeer::join`), the same DEALER
-//! also carries the other direction, so the peer needs no configuration: we announce
+//! This link is bidirectional. To join a running peer, we announce
 //! ourselves with `JOIN`, the peer answers `JOIN_ACK` and advertises its services over the
 //! link (`READY_FED` through its backend ROUTER). We register them under the identity
 //! `fedlink/<peer>` and call them with `FED_CALL`; replies come back as `FED_REPLY`.
@@ -26,7 +25,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
-use self::advertise::{send_peer_heartbeats, sync_all_advertisements};
+use self::advertise::sync_all_advertisements;
 use self::dispatch::{
     deliver_reply, dispatch_request, expire_calls, forget_link_refs, reclaim_worker_inflight,
     retry_pending,
@@ -38,16 +37,13 @@ use self::protocol::{
 pub(super) use self::remote::is_fed_identity;
 use self::remote::{
     CorrEntry, LinkKind, PeerLink, PendingRequest, ReplyTarget, connect_peer, find_in_link,
-    find_join_link, learn_peer_broker_id, parse_corr_id, parse_fed_broker_id,
+    find_join_link, parse_corr_id, parse_fed_broker_id,
 };
 use super::broker::{
     ERR_NO_WORKER, InFlightTable, WorkerRegistry, build_error_body, extend_hops, hop_contains,
 };
 use super::{ServiceBusConfig, ServiceMetrics};
 use crate::broker::graph::{WorkerGauge, WorkerKind};
-
-/// How often a joining link announces itself.
-const JOIN_INTERVAL: Duration = Duration::from_secs(1);
 
 struct State {
     broker_id: String,
@@ -92,7 +88,6 @@ pub fn run_federated(
             &peer.backend,
             &broker_id,
             peer.broker_id.as_str(),
-            peer.join,
             config.snd_hwm,
             config.rcv_hwm,
         )?);
@@ -119,7 +114,8 @@ pub fn run_federated(
         workers,
     };
     let pending_timeout = Duration::from_millis(config.pending_timeout_ms);
-    let join_interval = JOIN_INTERVAL.min(Duration::from_millis(config.heartbeat_interval_ms));
+    let join_interval =
+        rpc_link::JOIN_INTERVAL.min(Duration::from_millis(config.heartbeat_interval_ms));
 
     let mut next_sweep = Instant::now() + Duration::from_millis(config.heartbeat_interval_ms);
 
@@ -129,7 +125,7 @@ pub fn run_federated(
         }
 
         let now = Instant::now();
-        st.send_joins(now, join_interval);
+        rpc_link::send_joins(&mut st.peers, &st.epoch, now, join_interval);
 
         let sweep_in = next_sweep.saturating_duration_since(now);
         let timeout_ms = (sweep_in.as_millis() as i64).min(POLL_CAP_MS).max(0);
@@ -186,24 +182,6 @@ impl State {
             m.set_workers(name, count);
         }
         self.workers.set(WorkerKind::Service, name, count);
-    }
-
-    /// Refresh the join or, on static links, the single-frame capability.
-    fn send_joins(&mut self, now: Instant, interval: Duration) {
-        for link in &mut self.peers {
-            let LinkKind::Out(dealer) = &link.kind else {
-                continue;
-            };
-            if now < link.next_join {
-                continue;
-            }
-            link.next_join = now + interval;
-            if link.join {
-                let _ = dealer.send_multipart([CMD_JOIN, self.epoch.as_bytes()], zmq::DONTWAIT);
-            } else {
-                rpc_link::announce(dealer);
-            }
-        }
     }
 
     fn sync(&mut self, backend: &RpcBackend) -> Result<()> {
@@ -358,60 +336,58 @@ impl State {
             return self.handle_join_ack(peer_idx, &frames, now, frontend, backend, metrics);
         }
         // Everything below comes from the peer's side of a link we joined.
-        if self.peers[peer_idx].join {
-            if self.peers[peer_idx].passive {
+        if !self.peers[peer_idx].enabled() {
+            return Ok(());
+        }
+        self.peers[peer_idx].last_seen = now;
+        let Some(link_id) = self.peers[peer_idx].link_identity() else {
+            return Ok(());
+        };
+        match first.as_slice() {
+            f if f == CMD_READY_FED && frames.len() == 4 => {
+                let svc = String::from_utf8_lossy(&frames[1]).into_owned();
+                let origin = String::from_utf8_lossy(&frames[2]).into_owned();
+                let hop = String::from_utf8_lossy(&frames[3]).into_owned();
+                self.register_link_service(&link_id, svc, origin, hop, now, backend)?;
                 return Ok(());
             }
-            self.peers[peer_idx].last_seen = now;
-            let Some(link_id) = self.peers[peer_idx].link_identity() else {
-                return Ok(());
-            };
-            match first.as_slice() {
-                f if f == CMD_READY_FED && frames.len() == 4 => {
-                    let svc = String::from_utf8_lossy(&frames[1]).into_owned();
-                    let origin = String::from_utf8_lossy(&frames[2]).into_owned();
-                    let hop = String::from_utf8_lossy(&frames[3]).into_owned();
-                    self.register_link_service(&link_id, svc, origin, hop, now, backend)?;
-                    return Ok(());
-                }
-                f if f == CMD_DISCONNECT && frames.len() == 2 => {
-                    let svc = String::from_utf8_lossy(&frames[1]).into_owned();
-                    self.registry.remove_service_binding(&link_id, &svc);
-                    if !self.registry.is_alive(&link_id) {
-                        reclaim_worker_inflight(
-                            frontend,
-                            backend,
-                            &self.peers,
-                            &mut self.corr,
-                            &mut self.in_flight,
-                            &link_id,
-                            metrics,
-                        )?;
-                    }
-                    self.sync(backend)?;
-                    return Ok(());
-                }
-                f if f == CMD_HEARTBEAT => {
-                    self.registry.heartbeat(&link_id, now);
-                    return Ok(());
-                }
-                f if f == CMD_FED_REPLY && frames.len() == 5 => {
-                    return deliver_reply(
+            f if f == CMD_DISCONNECT && frames.len() == 2 => {
+                let svc = String::from_utf8_lossy(&frames[1]).into_owned();
+                self.registry.remove_service_binding(&link_id, &svc);
+                if !self.registry.is_alive(&link_id) {
+                    reclaim_worker_inflight(
                         frontend,
                         backend,
                         &self.peers,
-                        &link_id,
                         &mut self.corr,
                         &mut self.in_flight,
-                        &frames[1],
-                        &frames[2],
-                        &frames[3],
-                        &frames[4],
+                        &link_id,
                         metrics,
-                    );
+                    )?;
                 }
-                _ => {}
+                self.sync(backend)?;
+                return Ok(());
             }
+            f if f == CMD_HEARTBEAT => {
+                self.registry.heartbeat(&link_id, now);
+                return Ok(());
+            }
+            f if f == CMD_FED_REPLY && frames.len() == 5 => {
+                return deliver_reply(
+                    frontend,
+                    backend,
+                    &self.peers,
+                    &link_id,
+                    &mut self.corr,
+                    &mut self.in_flight,
+                    &frames[1],
+                    &frames[2],
+                    &frames[3],
+                    &frames[4],
+                    metrics,
+                );
+            }
+            _ => {}
         }
 
         // Inbound request as worker: [client_id][svc][req_id][body]
@@ -433,7 +409,7 @@ impl State {
         backend: &RpcBackend,
         metrics: Option<&Arc<ServiceMetrics>>,
     ) -> Result<()> {
-        if frames.len() < 3 || !self.peers[peer_idx].join {
+        if frames.len() < 3 {
             return Ok(());
         }
         let peer_id = String::from_utf8_lossy(&frames[1]).into_owned();
@@ -550,46 +526,39 @@ impl State {
         let now = Instant::now();
         backend.observe(&frames, now);
 
+        if frames.len() == 3 && frames[1] == CMD_JOIN {
+            return self.handle_join(backend, worker_id, &frames[2], now);
+        }
+        // Ordinary workers never need a peer lookup. A federation identity
+        // is only allowed to register routes or send calls after JOIN.
+        let joined = if is_fed_identity(worker_id) {
+            let Some(idx) =
+                find_in_link(&self.peers, worker_id).filter(|&i| self.peers[i].enabled())
+            else {
+                return Ok(());
+            };
+            Some(idx)
+        } else {
+            None
+        };
         match frames.len() {
-            3 if frames[1] == CMD_JOIN => {
-                self.handle_join(backend, worker_id, &frames[2], now)?;
-                Ok(())
-            }
             3 => {
                 let cmd = &frames[1];
                 let svc = &frames[2];
-                if cmd == CMD_READY
-                    || (cmd == CMD_HEARTBEAT
-                        && !is_fed_identity(worker_id)
-                        && !self.registry.is_alive(worker_id))
+                if joined.is_none()
+                    && (cmd == CMD_READY
+                        || (cmd == CMD_HEARTBEAT && !self.registry.is_alive(worker_id)))
                 {
-                    if is_fed_identity(worker_id) {
-                        if let Some(via) = parse_fed_broker_id(worker_id) {
-                            let svc_str = String::from_utf8_lossy(svc).into_owned();
-                            learn_peer_broker_id(&mut self.peers, &via);
-                            self.registry.register_federated(
-                                worker_id.to_vec(),
-                                svc_str.clone(),
-                                now,
-                                via.clone(),
-                                via.clone(),
-                                via,
-                            );
-                            self.note_workers(metrics, &svc_str);
-                            self.sync(backend)?;
-                        }
-                    } else {
-                        let svc_str = String::from_utf8_lossy(svc).into_owned();
-                        self.registry
-                            .register(worker_id.to_vec(), svc_str.clone(), now);
-                        self.note_workers(metrics, &svc_str);
-                        self.sync(backend)?;
-                    }
+                    let svc_str = String::from_utf8_lossy(svc).into_owned();
+                    self.registry
+                        .register(worker_id.to_vec(), svc_str.clone(), now);
+                    self.note_workers(metrics, &svc_str);
+                    self.sync(backend)?;
                 } else if cmd == CMD_HEARTBEAT {
                     self.registry.heartbeat(worker_id, now);
                 } else if cmd == CMD_DISCONNECT {
                     let svc_str = String::from_utf8_lossy(svc).into_owned();
-                    if is_fed_identity(worker_id) {
+                    if joined.is_some() {
                         self.registry.remove_service_binding(worker_id, &svc_str);
                         self.note_workers(metrics, &svc_str);
                         // Only reclaim when the identity is fully gone.
@@ -624,7 +593,7 @@ impl State {
                 }
                 Ok(())
             }
-            5 if frames[1] == CMD_READY_FED => {
+            5 if joined.is_some() && frames[1] == CMD_READY_FED => {
                 let svc = String::from_utf8_lossy(&frames[2]).into_owned();
                 let origin = String::from_utf8_lossy(&frames[3]).into_owned();
                 let hop = String::from_utf8_lossy(&frames[4]).into_owned();
@@ -634,7 +603,6 @@ impl State {
                 if hop_contains(&hop, &self.broker_id) {
                     return Ok(());
                 }
-                learn_peer_broker_id(&mut self.peers, &via);
                 if self.registry.federated_meta(worker_id, &svc)
                     == Some((via.clone(), origin.clone(), hop.clone()))
                 {
@@ -654,15 +622,9 @@ impl State {
                 Ok(())
             }
             6 if frames[1] == CMD_FED_CALL => {
-                // A broker that joined us calls one of our services.
-                let Some(via) = parse_fed_broker_id(worker_id) else {
+                let Some(peer_idx) = joined else {
                     return Ok(());
                 };
-                let peer_idx = match find_in_link(&self.peers, worker_id) {
-                    Some(i) => i,
-                    None => self.add_in_link(worker_id, via, None, now),
-                };
-                self.peers[peer_idx].alive = true;
                 self.peers[peer_idx].last_seen = now;
                 self.serve_peer_request(
                     peer_idx, frontend, backend, &frames[2], &frames[3], &frames[4], &frames[5],
@@ -704,7 +666,6 @@ impl State {
             kind: LinkKind::In(identity.to_vec()),
             peer_broker_id: Some(peer_id),
             advertised: HashMap::new(),
-            join: true,
             passive: false,
             alive: true,
             last_seen: now,
@@ -820,7 +781,7 @@ impl State {
                 continue;
             }
             match link.kind {
-                LinkKind::Out(_) if link.join => {
+                LinkKind::Out(_) => {
                     log::warn!(
                         "service federation: broker {} stopped answering",
                         link.peer_broker_id.as_deref().unwrap_or("?")
@@ -840,12 +801,11 @@ impl State {
                     link.advertised.clear();
                     forget_link_refs(&mut self.pending, &mut self.corr, idx);
                 }
-                LinkKind::Out(_) => {}
             }
         }
 
         self.sync(backend)?;
-        send_peer_heartbeats(&self.peers, backend)?;
+        rpc_link::refresh_routes(&self.peers, backend);
         retry_pending(
             frontend,
             backend,

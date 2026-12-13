@@ -28,6 +28,6 @@ manifest-path = "native/Cargo.toml"
 python-source = "."
 module-name = "robot_bus._native"
 features = ["extension-module"]
-# The native crate depends on the full `robot-bus` (broker, WebSocket, console, tank).
+# The native crate depends on the full `robot-bus` (broker, WebSocket, console).
 # Note: `cargo-extra-args` was removed in maturin 0.13; use this flag instead.
 no-default-features = true

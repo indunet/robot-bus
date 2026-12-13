@@ -70,15 +70,13 @@ typedef struct RobotBusBrokerOptions {
   int no_console;
   /** Hop-path id for federation (NULL / empty → random UUID at start). */
   const char *broker_id;
-  /** Peer XPUB endpoints; XSUB derived as port - 1. Length: message_peer_count. */
-  const char *const *message_peers;
-  size_t message_peer_count;
-  /** Peer service backends (`[id=]tcp://host:port`). Length: service_peer_count. */
-  const char *const *service_peers;
-  size_t service_peer_count;
-  /** Peer action backends (`[id=]tcp://host:port`). Length: action_peer_count. */
-  const char *const *action_peers;
-  size_t action_peer_count;
+  /** Reserved for ABI compatibility. Zero-initialize all reserved fields. */
+  const char *const *reserved_ptr_1;
+  size_t reserved_count_1;
+  const char *const *reserved_ptr_2;
+  size_t reserved_count_2;
+  const char *const *reserved_ptr_3;
+  size_t reserved_count_3;
   /** Reserved for ABI compatibility. Set to zero. */
   int reserved;
   /** Soft label returned in /api/v1/discover (default 0). */
@@ -88,8 +86,7 @@ typedef struct RobotBusBrokerOptions {
   /** Federation peers as API URLs / host:port (GET /api/v1/discover). */
   const char *const *peers;
   size_t peer_count;
-  /** When non-zero, hide tank demo and reject /api/v1/tank/session. */
-  int no_tank;
+  int reserved_ui;
   /** When non-zero, hide docs in the console sidebar (shown by default). */
   int no_docs;
 } RobotBusBrokerOptions;

@@ -49,6 +49,8 @@ Expect JSON containing the broker's advertised connection information. Open `htt
 
 The shared API defaults to port `15560`. If the requested port is in use, the broker tries up to 32 following ports in order; `:0` lets the OS allocate a port. WebSocket, HTTP discovery, and the console share the resulting port. Use the actual port from the startup log or the SDK's `api_listen` for clients and container port mappings; clients do not scan for it.
 
+In Python, Node.js and the C API, use `api_listen` (`apiListen` in Node.js) to set the shared address. Supplying only `console_listen` / `consoleListen` enables the console and sets that same listener. If you supply both, the API address wins. On the command line, the last of `--api-listen`, `--listen` and `--console-listen` sets the address.
+
 ### Diagnose from a terminal with `rbus`
 
 From a source checkout with the [Rust build prerequisites](../../CONTRIBUTING.md#python-and-rust-setup), install the CLI with `cargo install --path crates/robot-bus --bin rbus`.
@@ -74,7 +76,7 @@ python -m robot_bus.broker --tcp-only \
   --service-frontend-bind tcp://0.0.0.0:15662 \
   --service-backend-bind tcp://0.0.0.0:15663 \
   --action-frontend-bind tcp://0.0.0.0:15664 \
-  --action-backend-bind tcp://0.0.0.0:15665 --no-tank
+  --action-backend-bind tcp://0.0.0.0:15665
 ```
 
 | Example port | Purpose | Connecting participants |
@@ -84,7 +86,7 @@ python -m robot_bus.broker --tcp-only \
 | 15662 / 15663 | Service frontend / backend | Native clients / servers |
 | 15664 / 15665 | Action frontend / backend | Native clients / servers |
 
-Native clients use the IP address or DNS name they contacted at `/discover` and take the six numeric data ports from the response. A broker using `--peer` also reads the advertised federation capability and topic federation port, when present. The broker does not infer or report a host by default. From the client machine, check that the data ports are reachable on the discovery host. Upgrade discovery clients and brokers together; the previous endpoint-string response format is not supported.
+Native clients use the IP address or DNS name they contacted at `/discover` and take the six numeric data ports from the response. A broker using `--peer` requires the target to advertise `join` and a nonzero `messageFedPort`. The broker does not infer or report a host by default. From the client machine, check that the data ports are reachable on the discovery host. Upgrade discovery clients and brokers together; the previous endpoint-string response format is not supported.
 
 The JSON fields are `messageXsubPort`, `messageXpubPort`, `serviceFrontendPort`, `serviceBackendPort`, `actionFrontendPort`, and `actionBackendPort`.
 

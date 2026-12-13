@@ -10,8 +10,8 @@ use crate::typed::{Action, WireMessage};
 use crate::zmq_helpers::HighWaterMark;
 
 use super::super::Node;
+use super::super::NodeTransport;
 use super::super::action_clients::{NodeActionClient, NodeActionClientRaw, NodeActionServer};
-use super::super::backend::NodeBackend;
 
 impl Node {
     /// Register a typed streaming action server.
@@ -110,13 +110,16 @@ impl Node {
         hwm: Option<HighWaterMark>,
     ) -> Result<NodeActionServer> {
         self.backend
+            .native("create_action_server")?
             .create_action_server(&mut self.core, action_name, handler, callback_group, hwm)
     }
 
     /// Destroy an action server created by [`create_action_server`](Self::create_action_server).
     /// Same `start()` constraint as [`cancel_timer`](Self::cancel_timer).
     pub fn destroy_action_server(&mut self, handle: &NodeActionServer) -> Result<()> {
-        self.backend.destroy_action_server(&mut self.core, handle)
+        self.backend
+            .native("destroy_action_server")?
+            .destroy_action_server(&mut self.core, handle)
     }
 
     /// Create a typed action client (ROS 2–style `create_action_client`).
@@ -166,17 +169,24 @@ impl Node {
         hwm: HighWaterMark,
     ) -> Result<NodeActionClientRaw> {
         let action_name = action_name.into();
-        self.backend
-            .open_action_client(&mut self.core, &action_name, hwm)
+        match &mut self.backend {
+            NodeTransport::Zmq(zmq) => zmq.open_action_client(&mut self.core, &action_name, hwm),
+            NodeTransport::Ws(ws) => ws.open_action_client(&mut self.core, &action_name),
+        }
     }
 
     fn client_action_hwm(&self) -> HighWaterMark {
-        self.backend.client_action_hwm()
+        match &self.backend {
+            NodeTransport::Zmq(zmq) => zmq.client_action_hwm(),
+            NodeTransport::Ws(_) => HighWaterMark::ACTION,
+        }
     }
 
     /// Connect the executor-owned action client used by callback-style [`send_goal`](Self::send_goal).
     pub fn connect_action_client(&mut self) -> Result<()> {
-        self.backend.connect_action_client(&mut self.core)
+        self.backend
+            .native("connect_action_client (use create_action_client)")?
+            .connect_action_client(&mut self.core)
     }
 
     /// Submit a goal via the executor (callback receives FEEDBACK / RESULT). Prefer
@@ -189,11 +199,13 @@ impl Node {
         goal_id: Option<&str>,
     ) -> Result<String> {
         self.backend
+            .native("send_goal (use create_action_client)")?
             .send_goal(&mut self.core, action_name, body, callback, goal_id)
     }
 
     pub fn cancel_goal(&mut self, action_name: &str, goal_id: &str, body: &[u8]) -> Result<()> {
         self.backend
+            .native("cancel_goal (use create_action_client)")?
             .cancel_goal(&mut self.core, action_name, goal_id, body)
     }
 }

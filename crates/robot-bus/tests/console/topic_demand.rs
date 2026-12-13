@@ -13,7 +13,6 @@ use robot_bus::{MessageCallback, Node, NodeOptions};
 fn console_on_config() -> robot_bus::RobotBusConfig {
     let mut config = ephemeral_robot_bus_config();
     config.console.enabled = true;
-    config.console.tank_enabled = false;
     config
 }
 

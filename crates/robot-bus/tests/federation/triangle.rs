@@ -14,7 +14,6 @@ use std::time::{Duration, Instant};
 use crate::common::lock_brokers;
 use crate::message_bus_federation::{
     MessageBrokerPorts, alloc_message_broker_ports, connect_addr, federated_bus_config, join_peer,
-    msg_peer,
 };
 use robot_bus::action_bus::{ActionClient, ActionKind};
 use robot_bus::broker::action_bus::ActionPeer;
@@ -31,7 +30,7 @@ const IDS: [&str; 3] = ["broker-a", "broker-b", "broker-c"];
 enum Wiring {
     /// Each broker lists only the next one (the production, one-sided path).
     JoinRing,
-    /// Each broker lists both others (legacy, two-sided configuration).
+    /// Each broker lists both others (mutual Join configuration).
     FullMesh,
 }
 
@@ -40,21 +39,10 @@ fn config(index: usize, ports: &[MessageBrokerPorts], wiring: Wiring) -> RobotBu
         Wiring::JoinRing => vec![(index + 1) % 3],
         Wiring::FullMesh => (0..3).filter(|i| *i != index).collect(),
     };
-    let join = matches!(wiring, Wiring::JoinRing);
     let msg_peers: Vec<MessagePeer> = others
         .iter()
-        .map(|&i| {
-            if join {
-                join_peer(IDS[i], &ports[i])
-            } else {
-                MessagePeer {
-                    broker_id: IDS[i].to_string(),
-                    ..msg_peer(&ports[i])
-                }
-            }
-        })
+        .map(|&i| join_peer(IDS[i], &ports[i]))
         .collect();
-
     let mut cfg = federated_bus_config(IDS[index], msg_peers, &ports[index]);
     // `federated_bus_config` lays the other binds out as
     // [svc frontend, svc backend, act frontend, act backend, ws, console].
@@ -67,7 +55,6 @@ fn config(index: usize, ports: &[MessageBrokerPorts], wiring: Wiring) -> RobotBu
         .map(|&i| ServicePeer {
             backend: backend(i, 1),
             broker_id: IDS[i].to_string(),
-            join,
         })
         .collect();
     cfg.action.broker_id = IDS[index].to_string();
@@ -78,7 +65,6 @@ fn config(index: usize, ports: &[MessageBrokerPorts], wiring: Wiring) -> RobotBu
         .map(|&i| ActionPeer {
             backend: backend(i, 3),
             broker_id: IDS[i].to_string(),
-            join,
         })
         .collect();
     cfg

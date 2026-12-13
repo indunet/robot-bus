@@ -291,21 +291,14 @@ robot_bus::Broker broker;  // 默认 bind
 robot_bus_broker
 ```
 
-跨 broker（federation）通过 `RobotBusBrokerOptions`（与 CLI同款字符串）：
+在 `peers` 中填写已运行的对端 Broker 的 HTTP API 地址，即可同时加入三条总线。
 
 ```cpp
-const char *message_peers[] = {"tcp://10.0.0.2:15581"};
-const char *service_peers[] = {"broker-b=tcp://10.0.0.2:15663"};
-const char *action_peers[] = {"broker-b=tcp://10.0.0.2:15665"};
-
+const char *peers[] = {"10.0.0.2:15560"};
 RobotBusBrokerOptions opts{};
 opts.broker_id = "broker-a";
-opts.message_peers = message_peers;
-opts.message_peer_count = 1;
-opts.service_peers = service_peers;
-opts.service_peer_count = 1;
-opts.action_peers = action_peers;
-opts.action_peer_count = 1;
+opts.peers = peers;
+opts.peer_count = 1;
 opts.tcp_only = 1;
 opts.no_console = 1;
 

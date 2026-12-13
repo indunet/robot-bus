@@ -9,8 +9,8 @@ use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 
 use robot_bus::broker::{
-    RobotBusBroker as RustRobotBusBroker, RobotBusConfig, apply_federation_opts,
-    parse_robot_bus_config, robot_bus_broker_help, strip_runtime_argv,
+    RobotBusBroker as RustRobotBusBroker, parse_config::BrokerOptions, parse_robot_bus_config,
+    robot_bus_broker_help, strip_runtime_argv,
 };
 use robot_bus::shutdown;
 
@@ -25,7 +25,7 @@ pub(crate) struct PyRobotBusBroker {
 
 #[pymethods]
 impl PyRobotBusBroker {
-    /// Start all buses (and the WebSocket RPC API). Keyword args override [`RobotBusConfig`] defaults.
+    /// Start all buses (and the WebSocket RPC API). Keyword args override [`robot_bus::RobotBusConfig`] defaults.
     #[staticmethod]
     #[pyo3(signature = (
         *,
@@ -58,12 +58,8 @@ impl PyRobotBusBroker {
         cors_origins = None,
         console_listen = None,
         no_console = false,
-        no_tank = false,
         no_docs = false,
         broker_id = None,
-        message_peers = None,
-        service_peers = None,
-        action_peers = None,
         domain_id = 0,
         advertise_host = None,
         peers = None,
@@ -98,150 +94,50 @@ impl PyRobotBusBroker {
         cors_origins: Option<Vec<String>>,
         console_listen: Option<String>,
         no_console: bool,
-        no_tank: bool,
         no_docs: bool,
         broker_id: Option<String>,
-        message_peers: Option<Vec<String>>,
-        service_peers: Option<Vec<String>>,
-        action_peers: Option<Vec<String>>,
         domain_id: u32,
         advertise_host: Option<String>,
         peers: Option<Vec<String>>,
     ) -> PyResult<Self> {
-        let mut config = RobotBusConfig::default();
-
-        if let Some(v) = message_xsub_bind {
-            config.message.xsub_bind = normalize_bind(&v);
+        let config = BrokerOptions {
+            message_xsub_bind,
+            message_xpub_bind,
+            message_snd_hwm,
+            message_rcv_hwm,
+            service_frontend_bind,
+            service_backend_bind,
+            service_snd_hwm,
+            service_rcv_hwm,
+            service_heartbeat_interval_ms,
+            service_heartbeat_timeout_ms,
+            service_pending_timeout_ms,
+            service_max_pending,
+            action_frontend_bind,
+            action_backend_bind,
+            action_snd_hwm,
+            action_rcv_hwm,
+            action_heartbeat_interval_ms,
+            action_heartbeat_timeout_ms,
+            action_pending_timeout_ms,
+            snd_hwm,
+            rcv_hwm,
+            heartbeat_interval_ms,
+            heartbeat_timeout_ms,
+            tcp_only,
+            api_listen,
+            cors_origins: cors_origins.unwrap_or_default(),
+            console_listen,
+            no_console,
+            no_docs,
+            broker_id,
+            domain_id,
+            advertise_host,
+            peers: peers.unwrap_or_default(),
+            ..Default::default()
         }
-        if let Some(v) = message_xpub_bind {
-            config.message.xpub_bind = normalize_bind(&v);
-        }
-        if let Some(v) = message_snd_hwm {
-            config.message.snd_hwm = v;
-        }
-        if let Some(v) = message_rcv_hwm {
-            config.message.rcv_hwm = v;
-        }
-
-        if let Some(v) = service_frontend_bind {
-            config.service.frontend_bind = normalize_bind(&v);
-        }
-        if let Some(v) = service_backend_bind {
-            config.service.backend_bind = normalize_bind(&v);
-        }
-        if let Some(v) = service_snd_hwm {
-            config.service.snd_hwm = v;
-        }
-        if let Some(v) = service_rcv_hwm {
-            config.service.rcv_hwm = v;
-        }
-        if let Some(v) = service_heartbeat_interval_ms {
-            config.service.heartbeat_interval_ms = v;
-        }
-        if let Some(v) = service_heartbeat_timeout_ms {
-            config.service.heartbeat_timeout_ms = v;
-        }
-        if let Some(v) = service_pending_timeout_ms {
-            config.service.pending_timeout_ms = v;
-        }
-        if let Some(v) = service_max_pending {
-            config.service.max_pending = v as usize;
-        }
-
-        if let Some(v) = action_frontend_bind {
-            config.action.frontend_bind = normalize_bind(&v);
-        }
-        if let Some(v) = action_backend_bind {
-            config.action.backend_bind = normalize_bind(&v);
-        }
-        if let Some(v) = action_snd_hwm {
-            config.action.snd_hwm = v;
-        }
-        if let Some(v) = action_rcv_hwm {
-            config.action.rcv_hwm = v;
-        }
-        if let Some(v) = action_heartbeat_interval_ms {
-            config.action.heartbeat_interval_ms = v;
-        }
-        if let Some(v) = action_heartbeat_timeout_ms {
-            config.action.heartbeat_timeout_ms = v;
-        }
-        if let Some(v) = action_pending_timeout_ms {
-            config.action.pending_timeout_ms = v;
-        }
-
-        if let Some(v) = snd_hwm {
-            config.message.snd_hwm = v;
-            config.service.snd_hwm = v;
-            config.action.snd_hwm = v;
-        }
-        if let Some(v) = rcv_hwm {
-            config.message.rcv_hwm = v;
-            config.service.rcv_hwm = v;
-            config.action.rcv_hwm = v;
-        }
-        if let Some(v) = heartbeat_interval_ms {
-            config.service.heartbeat_interval_ms = v;
-            config.action.heartbeat_interval_ms = v;
-        }
-        if let Some(v) = heartbeat_timeout_ms {
-            config.service.heartbeat_timeout_ms = v;
-            config.action.heartbeat_timeout_ms = v;
-        }
-        if tcp_only {
-            config.message.bind_all_transports = false;
-            config.service.bind_all_transports = false;
-            config.action.bind_all_transports = false;
-        }
-
-        if let Some(v) = cors_origins {
-            config.ws.cors_origins = v;
-        }
-
-        if no_console {
-            config.console.enabled = false;
-        }
-        if no_tank {
-            config.console.tank_enabled = false;
-        }
-        if no_docs {
-            config.console.docs_enabled = false;
-        }
-        if let Some(v) = console_listen {
-            config.console.listen = v
-                .parse()
-                .map_err(|e| PyRuntimeError::new_err(format!("invalid console_listen: {e}")))?;
-            config.console.enabled = true;
-        }
-
-        apply_federation_opts(
-            &mut config,
-            broker_id.as_deref(),
-            message_peers.as_deref().unwrap_or(&[]),
-            service_peers.as_deref().unwrap_or(&[]),
-            action_peers.as_deref().unwrap_or(&[]),
-        )
+        .into_config()
         .map_err(anyhow_err)?;
-
-        if let Some(peer_list) = peers {
-            robot_bus::broker::apply_api_peers(&mut config, &peer_list).map_err(anyhow_err)?;
-        }
-
-        config.discovery.domain_id = domain_id;
-        if let Some(v) = advertise_host {
-            if !v.is_empty() {
-                config.discovery.advertise_host = Some(v);
-            }
-        }
-        let listen = api_listen;
-        if let Some(v) = listen {
-            if !v.is_empty() {
-                config.ws.listen = v
-                    .parse()
-                    .map_err(|e| PyRuntimeError::new_err(format!("invalid api_listen: {e}")))?;
-                config.console.listen = config.ws.listen;
-            }
-        }
 
         let broker = match context {
             Some(c) => RustRobotBusBroker::start_with_context(&c.inner, config),
@@ -313,14 +209,6 @@ impl PyRobotBusBroker {
     #[getter]
     fn console_listen(&self) -> PyResult<Option<String>> {
         self.with_broker(|b| b.console_listen().map(|a| a.to_string()))
-    }
-}
-
-pub(crate) fn normalize_bind(addr: &str) -> String {
-    if addr.contains("://") {
-        addr.to_string()
-    } else {
-        format!("tcp://{addr}")
     }
 }
 

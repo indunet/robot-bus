@@ -18,6 +18,32 @@ const ephemeralTcp = {
 };
 
 describe("RobotBusBroker.start", () => {
+  it("rejects retired per-bus options in JavaScript", async (t) => {
+    const native = await loadNativeOrSkip(t, ["RobotBusBroker"]);
+    if (!native) return;
+
+    const oldOptions = { ...ephemeralTcp, messagePeers: ["localhost:15581"] };
+    assert.throws(() => native.RobotBusBroker.start(oldOptions), /Use peers/);
+  });
+
+  it("uses consoleListen for the shared API address", async (t) => {
+    const native = await loadNativeOrSkip(t, ["RobotBusBroker"]);
+    if (!native) return;
+
+    const { apiListen, ...binds } = ephemeralTcp;
+    const broker = native.RobotBusBroker.start({
+      ...binds,
+      consoleListen: apiListen,
+      tcpOnly: true,
+    });
+    try {
+      assert.match(broker.apiListen, /^127\.0\.0\.1:[1-9]\d*$/);
+      assert.equal(broker.consoleListen, broker.apiListen);
+    } finally {
+      broker.stop();
+    }
+  });
+
   it("honors apiListen and serves the web console", async (t) => {
     const native = await loadNativeOrSkip(t, ["RobotBusBroker"]);
     if (!native) {

@@ -81,7 +81,6 @@ pub(crate) fn federated_service_config(
         discovery: DiscoveryConfig::default(),
         console: ConsoleBrokerConfig {
             enabled: false,
-            tank_enabled: false,
             docs_enabled: true,
             listen: format!("127.0.0.1:{}", other[5])
                 .parse()
@@ -95,7 +94,6 @@ pub(crate) fn peer(broker_id: &str, backend: u16) -> ServicePeer {
     ServicePeer {
         backend: format!("tcp://127.0.0.1:{backend}"),
         broker_id: broker_id.to_string(),
-        join: false,
     }
 }
 

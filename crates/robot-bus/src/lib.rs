@@ -1,5 +1,5 @@
 //! ZeroMQ message bus: participant SDK (`Node`, executors, topic / service / action
-//! clients) plus the broker, WebSocket server, embedded console, and tank demo.
+//! clients) plus the broker, WebSocket server and embedded console.
 //!
 //! This crate is a facade: the SDK lives in `robot-bus-core` and the broker in
 //! `robot-bus-broker`, and everything is re-exported here under the original paths

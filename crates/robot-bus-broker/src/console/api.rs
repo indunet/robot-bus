@@ -325,178 +325,14 @@ fn event_from_dto(e: &LogEntryDto) -> Event {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ConsoleUiResponse {
-    /// False when broker was started with `--no-tank`.
-    tank_enabled: bool,
     /// False when broker was started with `--no-docs`. Default true.
     docs_enabled: bool,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-#[cfg(feature = "demo-tank")]
-struct TankStatusResponse {
-    /// False when broker was started with `--no-tank` (menu hidden / acquire rejected).
-    enabled: bool,
-    running: bool,
-    viewers: usize,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-#[cfg(feature = "demo-tank")]
-struct TankSessionResponse {
-    session_id: String,
-    lease_ms: u64,
-    viewers: usize,
-}
-
 pub async fn console_ui(Extension(state): Extension<Arc<ConsoleState>>) -> impl IntoResponse {
     Json(ConsoleUiResponse {
-        tank_enabled: state.tank_enabled,
         docs_enabled: state.docs_enabled,
     })
-}
-
-#[cfg(feature = "demo-tank")]
-pub async fn tank_status(Extension(state): Extension<Arc<ConsoleState>>) -> impl IntoResponse {
-    let st = state.tank.status();
-    Json(TankStatusResponse {
-        enabled: state.tank_enabled,
-        running: st.running && state.tank_enabled,
-        viewers: if state.tank_enabled { st.viewers } else { 0 },
-    })
-}
-
-#[cfg(feature = "demo-tank")]
-pub async fn tank_session(Extension(state): Extension<Arc<ConsoleState>>) -> impl IntoResponse {
-    if !state.tank_enabled {
-        return (
-            StatusCode::FORBIDDEN,
-            Json(serde_json::json!({
-                "error": "tank disabled",
-                "enabled": false,
-            })),
-        )
-            .into_response();
-    }
-    // `acquire` may block briefly while tank publishes the first pose — keep it
-    // off the async worker so long-lived server streams stay responsive.
-    let acquired = tokio::task::spawn_blocking({
-        let tank = Arc::clone(&state.tank);
-        move || tank.acquire()
-    })
-    .await;
-
-    match acquired {
-        Ok(Ok(session)) => {
-            state.events.emit(
-                "INFO",
-                "tank",
-                format!(
-                    "session {} acquired (viewers={})",
-                    &session.session_id[..8.min(session.session_id.len())],
-                    session.viewers
-                ),
-            );
-            (
-                StatusCode::OK,
-                Json(TankSessionResponse {
-                    session_id: session.session_id,
-                    lease_ms: session.lease.as_millis() as u64,
-                    viewers: session.viewers,
-                }),
-            )
-                .into_response()
-        }
-        Ok(Err(err)) => {
-            state
-                .events
-                .emit("ERROR", "tank", format!("acquire failed: {err}"));
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({ "error": err.to_string() })),
-            )
-                .into_response()
-        }
-        Err(err) => {
-            state
-                .events
-                .emit("ERROR", "tank", format!("acquire task join failed: {err}"));
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({ "error": "tank acquire interrupted" })),
-            )
-                .into_response()
-        }
-    }
-}
-
-#[cfg(feature = "demo-tank")]
-pub async fn tank_heartbeat(
-    Extension(state): Extension<Arc<ConsoleState>>,
-    Path(id): Path<String>,
-) -> impl IntoResponse {
-    match state.tank.heartbeat(&id) {
-        Ok(session) => (
-            StatusCode::OK,
-            Json(TankSessionResponse {
-                session_id: session.session_id,
-                lease_ms: session.lease.as_millis() as u64,
-                viewers: session.viewers,
-            }),
-        )
-            .into_response(),
-        Err(_) => (
-            StatusCode::NOT_FOUND,
-            Json(serde_json::json!({ "error": "session not found" })),
-        )
-            .into_response(),
-    }
-}
-
-#[cfg(feature = "demo-tank")]
-pub async fn tank_release(
-    Extension(state): Extension<Arc<ConsoleState>>,
-    Path(id): Path<String>,
-) -> impl IntoResponse {
-    match state.tank.release(&id) {
-        Ok(st) => {
-            state.events.emit(
-                "INFO",
-                "tank",
-                format!(
-                    "session released (running={}, viewers={})",
-                    st.running, st.viewers
-                ),
-            );
-            (
-                StatusCode::OK,
-                Json(TankStatusResponse {
-                    enabled: state.tank_enabled,
-                    running: st.running && state.tank_enabled,
-                    viewers: if state.tank_enabled { st.viewers } else { 0 },
-                }),
-            )
-                .into_response()
-        }
-        Err(err) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({ "error": err.to_string() })),
-        )
-            .into_response(),
-    }
-}
-
-#[cfg(not(feature = "demo-tank"))]
-pub async fn tank_status() -> impl IntoResponse {
-    Json(serde_json::json!({"enabled": false, "running": false, "viewers": 0}))
-}
-#[cfg(not(feature = "demo-tank"))]
-pub async fn tank_session() -> impl IntoResponse {
-    (
-        StatusCode::FORBIDDEN,
-        Json(serde_json::json!({"error": "tank demo not included in this build"})),
-    )
 }
 
 #[cfg(test)]
@@ -541,15 +377,6 @@ mod tests {
             MessageMetrics::new(),
             ServiceMetrics::new(),
             ActionMetrics::new(),
-            #[cfg(feature = "demo-tank")]
-            crate::console::tank::TankManager::new(crate::console::tank::TankEndpoints {
-                message_xsub: "tcp://127.0.0.1:1".into(),
-                message_xpub: "tcp://127.0.0.1:2".into(),
-                service_frontend: "tcp://127.0.0.1:3".into(),
-                service_backend: "tcp://127.0.0.1:4".into(),
-                action_backend: "tcp://127.0.0.1:6".into(),
-            }),
-            false,
             true,
         )
     }

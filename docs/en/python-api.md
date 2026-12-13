@@ -24,7 +24,7 @@ with robot_bus.RobotBusBroker.start(
     tcp_only=True,
 ) as broker:
     # broker.message_xsub_bind / message_xpub_bind / api_listen / console_listen
-    # Web console: http://127.0.0.1:15560  (pass no_console=True to disable; no_tank / no_docs hide sidebar entries)
+    # Web console: http://127.0.0.1:15560  (pass no_console=True to disable; no_docs hides the docs entry)
     pass
 ```
 
@@ -36,14 +36,12 @@ python -m robot_bus.broker --help
 python -m robot_bus.broker --api-listen 0.0.0.0:15560 --tcp-only
 ```
 
-Cross-broker (federation) uses the same string conventions as the CLI:
+To join a running broker, pass its HTTP API address in `peers`. One entry connects all three buses.
 
 ```python
 with robot_bus.RobotBusBroker.start(
     broker_id="broker-a",
-    message_peers=["tcp://10.0.0.2:15581"],          # peer XPUB; XSUB = port - 1
-    service_peers=["broker-b=tcp://10.0.0.2:15663"],  # optional id=
-    action_peers=["broker-b=tcp://10.0.0.2:15665"],
+    peers=["10.0.0.2:15560"],
     tcp_only=True,
     no_console=True,
 ) as broker:

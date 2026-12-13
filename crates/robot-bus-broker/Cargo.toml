@@ -24,7 +24,7 @@ name = "robot_bus_broker"
 crate-type = ["rlib"]
 
 [features]
-default = ["ws", "console", "demo-tank"]
+default = ["ws", "console"]
 # WebSocket RPC server. axum shares one listener with the console when both are enabled.
 ws = [
     "axum/ws",
@@ -46,8 +46,6 @@ console-api = [
 ]
 # Embedded Web console (static UI + REST shim; same port as the WebSocket server when both are enabled).
 console = ["console-api", "dep:rust-embed", "dep:mime_guess"]
-# In-process tank demo, driven through the console API.
-demo-tank = ["console-api"]
 
 [dependencies]
 robot-bus-core = { path = "../robot-bus-core", version = "=3.5.1" }

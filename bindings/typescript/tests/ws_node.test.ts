@@ -54,8 +54,8 @@ describe("coalesceSubscribeFilters", () => {
   });
 
   it("passes through a single topic", () => {
-    assert.deepEqual(coalesceSubscribeFilters(["/robot_bus/tank/pose"]), [
-      "/robot_bus/tank/pose",
+    assert.deepEqual(coalesceSubscribeFilters(["/robot_bus/status/detail"]), [
+      "/robot_bus/status/detail",
     ]);
   });
 });

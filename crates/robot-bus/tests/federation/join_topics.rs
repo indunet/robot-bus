@@ -9,7 +9,6 @@ use std::time::{Duration, Instant};
 use crate::common::lock_brokers;
 use crate::message_bus_federation::{
     alloc_message_broker_ports, connect_addr, count_matching, federated_bus_config, join_peer,
-    msg_peer, recv_exact,
 };
 use robot_bus::{Node, NodeOptions, Publisher, QosProfile, RobotBusBroker, Subscriber};
 
@@ -339,31 +338,6 @@ fn leaving_broker_leaves_no_demand_behind() {
 }
 
 #[test]
-fn legacy_peers_still_work_with_mutual_configuration() {
-    let _guard = lock_brokers();
-    let ports = alloc_message_broker_ports(2);
-    let (a, b) = (&ports[0], &ports[1]);
-
-    let broker_a = RobotBusBroker::start(federated_bus_config("broker-a", vec![msg_peer(b)], a))
-        .expect("broker a");
-    let broker_b = RobotBusBroker::start(federated_bus_config("broker-b", vec![msg_peer(a)], b))
-        .expect("broker b");
-    thread::sleep(Duration::from_millis(100));
-
-    let sub_b = subscriber(&broker_b, "legacy");
-    thread::sleep(Duration::from_millis(300));
-    let pub_a = publisher(&broker_a);
-    pub_a.publish("legacy", b"old-style").expect("publish");
-    assert_eq!(
-        recv_exact(&sub_b, b"old-style", Duration::from_secs(2)),
-        "legacy"
-    );
-
-    broker_a.stop().expect("stop a");
-    broker_b.stop().expect("stop b");
-}
-
-#[test]
 fn transient_local_late_join_across_federated_brokers() {
     let _guard = lock_brokers();
     let ports = alloc_message_broker_ports(2);
@@ -417,4 +391,35 @@ fn transient_local_late_join_across_federated_brokers() {
             "retained state did not cross brokers"
         );
     }
+}
+
+#[test]
+fn client_xsub_does_not_accept_old_federation_frames() {
+    let _guard = lock_brokers();
+    let broker = RobotBusBroker::start(crate::common::ephemeral_robot_bus_config()).unwrap();
+    let sub = subscriber(&broker, "shape");
+    let ctx = zmq::Context::new();
+    let publisher = ctx.socket(zmq::SocketType::XPUB).unwrap();
+    publisher.connect(&broker.message.xsub_bind).unwrap();
+    // Internal graph subscriptions may arrive before the test subscription.
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        assert!(Instant::now() < deadline, "missing shape subscription");
+        if publisher.poll(zmq::POLLIN, 100).unwrap() > 0
+            && publisher.recv_bytes(0).unwrap() == b"\x01shape"
+        {
+            break;
+        }
+    }
+
+    // Same pipe, in order. Only the ordinary two-frame publication should arrive.
+    publisher
+        .send_multipart([b"shape".as_slice(), b"peer-id", b"old"], 0)
+        .unwrap();
+    publisher
+        .send_multipart([b"shape".as_slice(), b"current"], 0)
+        .unwrap();
+    let (_, body) = sub.receive(Some(Duration::from_secs(2))).unwrap();
+    assert_eq!(body, b"current");
+    broker.stop().unwrap();
 }

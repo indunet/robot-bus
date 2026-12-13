@@ -61,7 +61,7 @@ def start_broker():
         "service_backend_bind", "action_frontend_bind", "action_backend_bind",
     )}
     return robot_bus.RobotBusBroker.start(
-        **binds, api_listen="127.0.0.1:0", tcp_only=True, no_tank=True,
+        **binds, api_listen="127.0.0.1:0", tcp_only=True,
     )
 
 

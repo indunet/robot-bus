@@ -95,7 +95,7 @@ val node = Node.discover(
 // 可选参数包括 brokerId 和 timeoutSecs。
 ```
 
-跨 broker（federation）：
+在 `peers` 中填写已运行的对端 Broker 的 HTTP API 地址，即可同时加入三条总线。
 
 ```kotlin
 import org.indunet.robot.bus.Broker
@@ -104,9 +104,7 @@ import org.indunet.robot.bus.brokerOptions
 Broker(
   brokerOptions(
     brokerId = "broker-a",
-    messagePeers = listOf("tcp://10.0.0.2:15581"),
-    servicePeers = listOf("broker-b=tcp://10.0.0.2:15663"),
-    actionPeers = listOf("broker-b=tcp://10.0.0.2:15665"),
+    peers = listOf("10.0.0.2:15560"),
     tcpOnly = true,
     noConsole = true,
   ),

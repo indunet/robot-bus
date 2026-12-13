@@ -89,14 +89,6 @@ pub(crate) fn node_options(
     })
 }
 
-pub(crate) fn normalize_bind(addr: &str) -> String {
-    if addr.contains("://") {
-        addr.to_string()
-    } else {
-        format!("tcp://{addr}")
-    }
-}
-
 pub(crate) fn action_kind_str(kind: ActionKind) -> &'static str {
     match kind {
         ActionKind::Goal => "GOAL",

@@ -6,9 +6,6 @@
 //!   broker's federation ROUTER. Both sides exchange their subscription demand and send
 //!   `DATA` frames only for topics the other side wants. Only the joining broker needs
 //!   `--peer`; the joined broker learns about the link when it connects.
-//! - **Legacy links** (peer without one-sided join support): a PUB into the peer's XSUB
-//!   plus a SUB on the peer's XPUB, 3-frame `[topic][hop_path][payload]` pushes. Both
-//!   brokers must configure each other.
 //!
 //! `hop_path` is a comma-separated list of `broker_id`s (loop prevention). Reserved
 //! `/robot_bus` console / status topics stay local: never sent to peers, never accepted
@@ -27,7 +24,7 @@ use std::time::Instant;
 use self::dedup::{Dedup, epoch_tag, hop_id, parse_stamp};
 use self::link::{
     CMD_DATA, CMD_HELLO, CMD_RESYNC, CMD_SET, CMD_SUB, CMD_UNSUB, CMD_WELCOME, DEFER,
-    FULL_SYNC_INTERVAL, HELLO_INTERVAL, LINK_TIMEOUT, Link, Side, topic_wanted,
+    FULL_SYNC_INTERVAL, HELLO_INTERVAL, LINK_TIMEOUT, Link, Side,
 };
 use super::BusConfig;
 use super::metrics::MessageMetrics;
@@ -37,21 +34,11 @@ use crate::console_topics;
 const HOP_SEP: char = ',';
 const POLL_MS: i64 = 100;
 
-/// Legacy (pre one-sided join) peer: push 3-frame messages, receive via XPUB copies.
-struct LegacyLink {
-    /// Push federated 3-frame messages into the peer's XSUB.
-    pub_sock: Socket,
-    /// Express demand on the peer's XPUB; data copies are drained (push is authoritative).
-    sub_sock: Socket,
-}
-
 /// Where a message entered the forwarder.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Source {
     /// A local client (2-frame message on XSUB).
     Local,
-    /// A legacy peer's push (3-frame message on XSUB).
-    Legacy,
     /// A join link (index into `Forwarder::links`).
     Link(usize),
 }
@@ -71,11 +58,10 @@ struct Forwarder {
     router: Option<Socket>,
     instance: Option<uuid::Uuid>,
     metrics: Option<Arc<MessageMetrics>>,
-    /// Topic prefixes with a subscriber on our XPUB (local clients and legacy SUB peers).
+    /// Topic prefixes with a subscriber on our XPUB.
     client_demand: HashSet<String>,
     /// Topic prefixes currently subscribed on our XSUB (what local publishers see).
     upstream: HashSet<String>,
-    legacy: Vec<LegacyLink>,
     links: Vec<Link>,
     /// Peers we configured with a join link; used to decide link ownership.
     configured_join: HashSet<String>,
@@ -122,7 +108,6 @@ pub(super) fn run_federated(
         metrics,
         client_demand: HashSet::new(),
         upstream: HashSet::new(),
-        legacy: Vec::new(),
         links: Vec::new(),
         configured_join: HashSet::new(),
         demand_dirty: false,
@@ -144,30 +129,26 @@ pub(super) fn run_federated(
 
 impl Forwarder {
     fn add_peer(&mut self, context: &ZmqContext, peer: &MessagePeer, now: Instant) -> Result<()> {
-        if let Some(fed) = &peer.fed {
-            let socket = context
-                .socket(SocketType::DEALER)
-                .context("create federation DEALER")?;
-            socket.set_linger(0).context("federation linger")?;
-            socket
-                .set_sndhwm(self.snd_hwm.max(1000))
-                .context("federation sndhwm")?;
-            socket
-                .set_rcvhwm(self.rcv_hwm.max(1000))
-                .context("federation rcvhwm")?;
-            socket.set_immediate(true).context("federation immediate")?;
-            socket
-                .connect(fed)
-                .with_context(|| format!("connect federation DEALER -> {fed}"))?;
-            if !peer.broker_id.is_empty() {
-                self.configured_join.insert(peer.broker_id.clone());
-            }
-            self.links
-                .push(Link::new_out(socket, peer.broker_id.clone(), now));
-        } else {
-            self.legacy
-                .push(connect_legacy(context, peer, self.snd_hwm, self.rcv_hwm)?);
+        let fed = &peer.fed;
+        let socket = context
+            .socket(SocketType::DEALER)
+            .context("create federation DEALER")?;
+        socket.set_linger(0).context("federation linger")?;
+        socket
+            .set_sndhwm(self.snd_hwm.max(1000))
+            .context("federation sndhwm")?;
+        socket
+            .set_rcvhwm(self.rcv_hwm.max(1000))
+            .context("federation rcvhwm")?;
+        socket.set_immediate(true).context("federation immediate")?;
+        socket
+            .connect(fed)
+            .with_context(|| format!("connect federation DEALER -> {fed}"))?;
+        if !peer.broker_id.is_empty() {
+            self.configured_join.insert(peer.broker_id.clone());
         }
+        self.links
+            .push(Link::new_out(socket, peer.broker_id.clone(), now));
         Ok(())
     }
 
@@ -181,17 +162,13 @@ impl Forwarder {
                 .map(|(i, _)| i)
                 .collect();
 
-            let mut items = Vec::with_capacity(3 + self.legacy.len() + out_links.len());
+            let mut items = Vec::with_capacity(3 + out_links.len());
             items.push(self.xsub.as_poll_item(zmq::POLLIN));
             items.push(self.xpub.as_poll_item(zmq::POLLIN));
             let router_slot = self.router.as_ref().map(|r| {
                 items.push(r.as_poll_item(zmq::POLLIN));
                 items.len() - 1
             });
-            let legacy_base = items.len();
-            for l in &self.legacy {
-                items.push(l.sub_sock.as_poll_item(zmq::POLLIN));
-            }
             let out_base = items.len();
             for &i in &out_links {
                 if let Side::Out(sock) = &self.links[i].side {
@@ -205,9 +182,6 @@ impl Forwarder {
             let xsub_ready = items[0].is_readable();
             let xpub_ready = items[1].is_readable();
             let router_ready = router_slot.is_some_and(|s| items[s].is_readable());
-            let legacy_ready: Vec<bool> = (0..self.legacy.len())
-                .map(|i| items[legacy_base + i].is_readable())
-                .collect();
             let out_ready: Vec<bool> = (0..out_links.len())
                 .map(|i| items[out_base + i].is_readable())
                 .collect();
@@ -226,11 +200,6 @@ impl Forwarder {
             if router_ready {
                 self.on_router()?;
             }
-            for (i, ready) in legacy_ready.into_iter().enumerate() {
-                if ready {
-                    drain_peer_sub(&self.legacy[i].sub_sock);
-                }
-            }
             for (slot, ready) in out_ready.into_iter().enumerate() {
                 if ready {
                     self.on_dealer(out_links[slot])?;
@@ -247,10 +216,6 @@ impl Forwarder {
     fn on_xsub(&mut self, frames: &[Vec<u8>]) -> Result<()> {
         match frames.len() {
             2 => self.route(&frames[0], &frames[1], "", Source::Local),
-            3 => {
-                let hops = std::str::from_utf8(&frames[1]).unwrap_or("");
-                self.route(&frames[0], &frames[2], hops, Source::Legacy)
-            }
             // Ignore unexpected shapes (e.g. malformed clients).
             _ => Ok(()),
         }
@@ -279,7 +244,7 @@ impl Forwarder {
             }
         }
         deliver_local(&self.xpub, topic, payload, topic_str, self.metrics.as_ref())?;
-        if !federate || (self.legacy.is_empty() && self.links.is_empty()) {
+        if !federate || self.links.is_empty() {
             return Ok(());
         }
 
@@ -288,9 +253,6 @@ impl Forwarder {
         } else {
             extend_hops(hops, &self.id)
         };
-        if !self.legacy.is_empty() && topic_wanted(&self.client_demand, topic_str) {
-            push_to_legacy(&self.legacy, topic, out_hops.as_bytes(), payload);
-        }
         for (i, link) in self.links.iter().enumerate() {
             if src == Source::Link(i) || !link.active() || hop_contains(hops, &link.peer_id) {
                 continue;
@@ -314,7 +276,7 @@ impl Forwarder {
 
     // ── demand ───────────────────────────────────────────────────────────
 
-    /// A subscription event from our XPUB (local client or legacy SUB peer).
+    /// A subscription event from our XPUB (local client).
     fn on_subscription(&mut self, frames: &[Vec<u8>]) -> Result<()> {
         let Some((topic, is_sub)) = parse_subscription(frames) else {
             return Ok(());
@@ -326,9 +288,6 @@ impl Forwarder {
         };
         if changed {
             self.refresh_upstream(&topic)?;
-            if should_federate(&topic) {
-                sync_legacy_subs(&self.legacy, &topic, is_sub)?;
-            }
             self.demand_dirty = true;
         }
         Ok(())
@@ -664,9 +623,13 @@ impl Forwarder {
             match &self.links[idx].side {
                 Side::Out(_) => {
                     if now >= self.links[idx].next_hello {
-                        self.links[idx].next_hello = now + HELLO_INTERVAL;
                         let (id, epoch) = (self.id.clone(), self.epoch.clone());
-                        self.links[idx].send(None, &[CMD_HELLO, id.as_bytes(), epoch.as_bytes()]);
+                        let sent = self.links[idx]
+                            .send(None, &[CMD_HELLO, id.as_bytes(), epoch.as_bytes()]);
+                        // IMMEDIATE can reject the first HELLO before connect completes.
+                        let retry = std::time::Duration::from_millis(POLL_MS as u64);
+                        self.links[idx].next_hello =
+                            now + if sent { HELLO_INTERVAL } else { retry };
                     }
                     let link = &self.links[idx];
                     if link.alive && now.duration_since(link.last_seen) > LINK_TIMEOUT {
@@ -696,75 +659,6 @@ impl Forwarder {
         }
         Ok(())
     }
-}
-
-// ── legacy links ─────────────────────────────────────────────────────────
-
-fn connect_legacy(
-    context: &ZmqContext,
-    peer: &MessagePeer,
-    snd_hwm: i32,
-    rcv_hwm: i32,
-) -> Result<LegacyLink> {
-    log::warn!(
-        "federation: peer {} does not support one-sided join; it only sees this broker's \
-         topics if --peer is configured on both brokers",
-        if peer.broker_id.is_empty() {
-            peer.xpub.as_str()
-        } else {
-            peer.broker_id.as_str()
-        }
-    );
-    let pub_sock = context
-        .socket(SocketType::PUB)
-        .context("create federation PUB")?;
-    pub_sock.set_linger(0).context("peer PUB linger")?;
-    pub_sock.set_sndhwm(snd_hwm).context("peer PUB sndhwm")?;
-    pub_sock.set_immediate(true).context("peer PUB immediate")?;
-    pub_sock
-        .connect(&peer.xsub)
-        .with_context(|| format!("connect federation PUB -> {}", peer.xsub))?;
-
-    let sub_sock = context
-        .socket(SocketType::SUB)
-        .context("create federation SUB")?;
-    sub_sock.set_linger(0).context("peer SUB linger")?;
-    sub_sock
-        .set_rcvhwm(rcv_hwm.max(100))
-        .context("peer SUB rcvhwm")?;
-    sub_sock
-        .connect(&peer.xpub)
-        .with_context(|| format!("connect federation SUB -> {}", peer.xpub))?;
-
-    Ok(LegacyLink { pub_sock, sub_sock })
-}
-
-fn push_to_legacy(peers: &[LegacyLink], topic: &[u8], hops: &[u8], payload: &[u8]) {
-    for link in peers {
-        // DONTWAIT: slow / disconnected peers must not stall the local bus.
-        let _ = link
-            .pub_sock
-            .send_multipart([topic, hops, payload], zmq::DONTWAIT);
-    }
-}
-
-fn sync_legacy_subs(peers: &[LegacyLink], topic: &str, subscribe: bool) -> Result<()> {
-    for link in peers {
-        if subscribe {
-            link.sub_sock
-                .set_subscribe(topic.as_bytes())
-                .with_context(|| format!("peer SUB subscribe {topic}"))?;
-        } else {
-            link.sub_sock
-                .set_unsubscribe(topic.as_bytes())
-                .with_context(|| format!("peer SUB unsubscribe {topic}"))?;
-        }
-    }
-    Ok(())
-}
-
-fn drain_peer_sub(sub: &Socket) {
-    while sub.recv_multipart(zmq::DONTWAIT).is_ok() {}
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────
@@ -820,6 +714,7 @@ fn extend_hops(hops: &str, broker_id: &str) -> String {
 
 #[cfg(test)]
 mod hop_tests {
+    use super::link::topic_wanted;
     use super::*;
 
     #[test]
@@ -858,7 +753,7 @@ mod hop_tests {
         assert!(!should_federate("/robot_bus/status"));
         assert!(!should_federate("/robot_bus/topics"));
         assert!(!should_federate("/robot_bus/topology"));
-        assert!(!should_federate("/robot_bus/tank/pose"));
+        assert!(!should_federate("/robot_bus/status/detail"));
         assert!(!should_federate("/robot_bus"));
         assert!(should_federate("fleet/pose"));
         assert!(should_federate("/robot1/imu"));

@@ -60,14 +60,12 @@ const node = Node.discover("talker", {
 
 The browser entry has no HTTP discover factory; use an explicit `wsUrl` (HTTP origin; the SDK connects to `ws://…/ws-rpc`).
 
-Cross-broker (federation) uses the same string conventions as the CLI:
+To join a running broker, pass its HTTP API address in `peers`. One entry connects all three buses.
 
 ```ts
 const broker = RobotBusBroker.start({
   brokerId: "broker-a",
-  messagePeers: ["tcp://10.0.0.2:15581"],
-  servicePeers: ["broker-b=tcp://10.0.0.2:15663"],
-  actionPeers: ["broker-b=tcp://10.0.0.2:15665"],
+  peers: ["10.0.0.2:15560"],
   tcpOnly: true,
   noConsole: true,
 });

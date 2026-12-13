@@ -12,7 +12,8 @@ use robot_bus::broker::message_bus::MessagePeer;
 use robot_bus::broker::service_bus::ServicePeer;
 use robot_bus::service_bus::ServiceClient;
 use robot_bus::transports::{
-    ACTION_BACKEND_CHANNEL, SERVICE_BACKEND_CHANNEL, XPUB_CHANNEL, ipc_endpoint_in, ipc_supported,
+    ACTION_BACKEND_CHANNEL, MESSAGE_FED_CHANNEL, SERVICE_BACKEND_CHANNEL, ipc_endpoint_in,
+    ipc_supported,
 };
 use robot_bus::worker_thread::WorkerThread;
 use robot_bus::{Publisher, Subscriber};
@@ -77,24 +78,18 @@ fn bidirectional_federation_over_ipc() {
 
     // B starts first, so it can only name A's sockets from A's fixed IPC dir.
     let mut config_b = ipc_broker_config("broker-b", dir_b);
-    config_b
-        .message
-        .peers
-        .push(MessagePeer::from_xpub(&ipc_endpoint_in(dir_a, XPUB_CHANNEL)).unwrap());
-    config_b.service.peers.push(
-        ServicePeer::from_backend(&format!(
-            "broker-a={}",
-            ipc_endpoint_in(dir_a, SERVICE_BACKEND_CHANNEL)
-        ))
-        .unwrap(),
-    );
-    config_b.action.peers.push(
-        ActionPeer::from_backend(&format!(
-            "broker-a={}",
-            ipc_endpoint_in(dir_a, ACTION_BACKEND_CHANNEL)
-        ))
-        .unwrap(),
-    );
+    config_b.message.peers.push(MessagePeer {
+        broker_id: "broker-a".into(),
+        fed: ipc_endpoint_in(dir_a, MESSAGE_FED_CHANNEL),
+    });
+    config_b.service.peers.push(ServicePeer {
+        broker_id: "broker-a".into(),
+        backend: ipc_endpoint_in(dir_a, SERVICE_BACKEND_CHANNEL),
+    });
+    config_b.action.peers.push(ActionPeer {
+        broker_id: "broker-a".into(),
+        backend: ipc_endpoint_in(dir_a, ACTION_BACKEND_CHANNEL),
+    });
     let broker_b = RobotBusBroker::start(config_b).expect("broker b");
 
     // A resolves B the way `--peer ipc+HOST:PORT` does after fetching discover.
@@ -103,7 +98,10 @@ fn bidirectional_federation_over_ipc() {
         &robot_bus::discovery::DiscoverOpts::default().api_url,
     )
     .expect("ipc peer");
-    assert_eq!(peer_b.message.xpub, ipc_endpoint_in(dir_b, XPUB_CHANNEL));
+    assert_eq!(
+        peer_b.message.fed,
+        ipc_endpoint_in(dir_b, MESSAGE_FED_CHANNEL)
+    );
     let mut config_a = ipc_broker_config("broker-a", dir_a);
     config_a.message.peers.push(peer_b.message);
     config_a.service.peers.push(peer_b.service);

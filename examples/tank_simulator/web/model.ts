@@ -1,4 +1,4 @@
-import { WORLD_SIZE } from '@/lib/tank'
+import { WORLD_SIZE } from './tank'
 
 export type Pose = { x: number; y: number; theta: number }
 export type Point = Pick<Pose, 'x' | 'y'>

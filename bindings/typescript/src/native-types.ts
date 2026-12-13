@@ -276,12 +276,8 @@ export interface BrokerStartOptions {
   corsOrigins?: string[];
   consoleListen?: string;
   noConsole?: boolean;
-  noTank?: boolean;
   noDocs?: boolean;
   brokerId?: string;
-  messagePeers?: string[];
-  servicePeers?: string[];
-  actionPeers?: string[];
   peers?: string[];
   domainId?: number;
   advertiseHost?: string;

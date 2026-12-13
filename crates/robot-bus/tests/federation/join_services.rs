@@ -18,7 +18,6 @@ fn join_peer(broker_id: &str, ports: &ServiceBrokerPorts) -> ServicePeer {
     ServicePeer {
         backend: format!("tcp://127.0.0.1:{}", ports.svc_be),
         broker_id: broker_id.to_string(),
-        join: true,
     }
 }
 
@@ -290,27 +289,33 @@ fn leaving_broker_takes_its_services_with_it() {
 }
 
 #[test]
-fn legacy_peers_still_work_with_mutual_configuration() {
+fn advertisements_before_join_do_not_register_a_service() {
+    use robot_bus::zmq_helpers as zmq;
     let _guard = lock_brokers();
-    let ports = alloc_service_broker_ports(2);
-    let (a, b) = (&ports[0], &ports[1]);
-    let legacy = |id: &str, p: &ServiceBrokerPorts| ServicePeer {
-        join: false,
-        ..join_peer(id, p)
-    };
-
-    let broker_a = RobotBusBroker::start(config("broker-a", vec![legacy("broker-b", b)], a))
-        .expect("broker a");
-    let broker_b = RobotBusBroker::start(config("broker-b", vec![legacy("broker-a", a)], b))
-        .expect("broker b");
-    let w_a = worker(&broker_a, "svc.a", "a");
-    let w_b = worker(&broker_b, "svc.b", "b");
-
-    assert_eq!(call_until(&client(&broker_a), "svc.b", b"1"), b"b:1");
-    assert_eq!(call_until(&client(&broker_b), "svc.a", b"2"), b"a:2");
-
-    w_a.stop();
-    w_b.stop();
-    broker_a.stop().expect("stop a");
-    broker_b.stop().expect("stop b");
+    let mut cfg = crate::common::ephemeral_robot_bus_config();
+    cfg.service.pending_timeout_ms = 100;
+    cfg.service.heartbeat_interval_ms = 100;
+    let broker = RobotBusBroker::start(cfg).unwrap();
+    let ctx = zmq::Context::new();
+    let dealer = ctx.socket(zmq::SocketType::DEALER).unwrap();
+    dealer.set_identity(b"fed/early").unwrap();
+    dealer.connect(&broker.service.backend_bind).unwrap();
+    dealer
+        .send_multipart(
+            [b"READY_FED".as_slice(), b"early.svc", b"early", b"early"],
+            0,
+        )
+        .unwrap();
+    // JOIN_ACK is a barrier: the broker has already processed the earlier frame.
+    dealer
+        .send_multipart([b"JOIN".as_slice(), b"epoch"], 0)
+        .unwrap();
+    assert!(dealer.poll(zmq::POLLIN, 3000).unwrap() > 0);
+    assert_eq!(dealer.recv_multipart(0).unwrap()[0], b"JOIN_ACK");
+    let result = client(&broker).call("early.svc", b"ping", None, Some(Duration::from_secs(2)));
+    assert!(
+        matches!(result, Err(robot_bus::BusError::NoWorker { .. })),
+        "{result:?}"
+    );
+    broker.stop().unwrap();
 }

@@ -2,19 +2,7 @@
 
 Broker monitoring console: status, topic / service / action traffic, event logs, and live topology.
 
-The sidebar **TANK** entry opens one **TANK** floating window (also `/tank/`). Opening it acquires a console session that lazy-starts the in-process `tank` inside the broker. Multiple browsers share one world (`cmd_vel` is last-writer-wins).
-
-| Node | Where | Role |
-|------|---------|------|
-| `tank` | broker (on session acquire) | Sim: SUB `/robot_bus/tank/cmd_vel`, integrate pose, PUB `/robot_bus/tank/pose` |
-| `tank_viz` | console TANK / `/tank/` | Viz/ops: session + SUB pose + PUB cmd_vel |
-
-```bash
-cargo run --bin robot_bus_broker          # terminal 1
-# open console TANK window or /tank  (starts tank automatically)
-```
-
-Both Tank pages and the Dashboard use the in-repo TypeScript `WsNode` and connect to
+The Dashboard uses the in-repo TypeScript WebSocket client and connects to
 **same-origin** WebSocket RPC at `/ws-rpc` (broker default `http://127.0.0.1:15560` → `ws://127.0.0.1:15560/ws-rpc`).
 
 Monitoring data is published by the broker on system topics:
@@ -27,7 +15,7 @@ Monitoring data is published by the broker on system topics:
 - `/robot_bus/events`
 - `/robot_bus/bridges` (published by each `Ros2Bridge`, not the broker 1 Hz loop)
 
-A REST shim remains for CLI tooling (`rbus`): `GET /api/v1/status|topics|services|actions|topology|console` and `SSE /api/v1/events`. `GET /api/v1/console` returns `{ tankEnabled, docsEnabled }` for sidebar flags (`--no-tank` / `--no-docs`).
+A REST shim remains for CLI tooling (`rbus`): `GET /api/v1/status|topics|services|actions|topology|console` and `SSE /api/v1/events`. `GET /api/v1/console` returns `{ docsEnabled }` for the documentation sidebar (`--no-docs`).
 
 UI copy supports EN / 中文 (default EN; preference in `localStorage` key `robot-bus-console-locale`).
 

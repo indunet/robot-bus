@@ -1,0 +1,16 @@
+@import "tailwindcss";
+@theme {
+  --color-bus-bg:       #141618;
+  --color-bus-panel:    #1a1d20;
+  --color-bus-border:   #2a2f35;
+  --color-bus-border2:  #323840;
+  --color-bus-cyan:     #00d4ff;
+  --color-bus-cyan-dim: #007fa0;
+  --color-bus-amber:    #f59e0b;
+  --color-bus-red:      #ef4444;
+  --color-bus-green:    #22c55e;
+  --color-bus-text:     #c8ced6;
+  --color-bus-muted:    #5a6370;
+  --color-bus-mono:     'JetBrains Mono', 'Fira Code', 'Cascadia Mono', ui-monospace, monospace;
+}
+body { background: var(--color-bus-bg); }

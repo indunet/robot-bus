@@ -24,7 +24,7 @@ with robot_bus.RobotBusBroker.start(
     tcp_only=True,
 ) as broker:
     # broker.message_xsub_bind / message_xpub_bind / api_listen / console_listen
-    # Web console: http://127.0.0.1:15560（no_console=True可关；no_tank / no_docs可隐藏侧栏菜单）
+    # Web console: http://127.0.0.1:15560（no_console=True可关；no_docs可隐藏文档入口）
     pass
 ```
 
@@ -36,14 +36,12 @@ python -m robot_bus.broker --help
 python -m robot_bus.broker --api-listen 0.0.0.0:15560 --tcp-only
 ```
 
-跨 broker（federation）与 CLI同款字符串约定：
+在 `peers` 中填写已运行的对端 Broker 的 HTTP API 地址，即可同时加入三条总线。
 
 ```python
 with robot_bus.RobotBusBroker.start(
     broker_id="broker-a",
-    message_peers=["tcp://10.0.0.2:15581"],          # peer XPUB；XSUB = 端口 - 1
-    service_peers=["broker-b=tcp://10.0.0.2:15663"],  # 可选 id=
-    action_peers=["broker-b=tcp://10.0.0.2:15665"],
+    peers=["10.0.0.2:15560"],
     tcp_only=True,
     no_console=True,
 ) as broker:

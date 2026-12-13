@@ -1,7 +1,7 @@
 //! The same API assertions run for headless and embedded-console builds.
 //!
 //! This lives in the broker crate because the assertions depend on which broker
-//! features are compiled in (`console`, `demo-tank`, `ws`); the `robot-bus` facade
+//! features are compiled in (`console`, `ws`); the `robot-bus` facade
 //! always enables all of them.
 #![cfg(feature = "console-api")]
 
@@ -44,7 +44,6 @@ mod common {
             discovery: DiscoveryConfig::default(),
             console: ConsoleBrokerConfig {
                 enabled: false,
-                tank_enabled: false,
                 docs_enabled: true,
                 listen: "127.0.0.1:0".parse().expect("console listen"),
                 cors_origins: vec![],
@@ -53,12 +52,10 @@ mod common {
     }
 }
 #[test]
-fn monitoring_works_without_assets_and_demo_flag_matches_build() {
+fn monitoring_works_without_demo_endpoints() {
     common::lock_brokers();
     let mut config = common::ephemeral_robot_bus_config();
     config.console.enabled = true;
-    // Even an explicitly enabled runtime flag cannot resurrect omitted code.
-    config.console.tank_enabled = true;
     let broker = robot_bus_broker::RobotBusBroker::start(config).unwrap();
     let base = format!("http://{}", broker.console_listen().unwrap());
     let status: serde_json::Value = ureq::get(&format!("{base}/api/v1/status"))
@@ -72,7 +69,7 @@ fn monitoring_works_without_assets_and_demo_flag_matches_build() {
         .unwrap()
         .into_json()
         .unwrap();
-    assert_eq!(flags["tankEnabled"], cfg!(feature = "demo-tank"));
+    assert_eq!(flags, serde_json::json!({"docsEnabled":true}));
     let discovery: serde_json::Value = ureq::get(&format!("{base}/api/v1/discover"))
         .call()
         .unwrap()
@@ -86,10 +83,9 @@ fn monitoring_works_without_assets_and_demo_flag_matches_build() {
     assert!(root.unwrap().into_string().unwrap().contains("<html"));
     #[cfg(not(feature = "console"))]
     assert!(matches!(root, Err(ureq::Error::Status(404, _))));
-    #[cfg(not(feature = "demo-tank"))]
     assert!(matches!(
-        ureq::post(&format!("{base}/api/v1/tank/session")).call(),
-        Err(ureq::Error::Status(403, _))
+        ureq::get(&format!("{base}/api/v1/tank")).call(),
+        Err(ureq::Error::Status(404, _))
     ));
     broker.stop().unwrap();
 }

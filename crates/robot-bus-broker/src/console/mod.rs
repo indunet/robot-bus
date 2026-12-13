@@ -3,8 +3,6 @@
 mod api;
 mod bus_publish;
 mod state;
-#[cfg(feature = "demo-tank")]
-pub mod tank;
 
 pub use crate::broker::graph::{TopicTypeRegistry, TopologyRegistry};
 pub use bus_publish::StatusPublisherHandle;
@@ -21,17 +19,12 @@ use axum::body::Body;
 use axum::extract::Extension;
 use axum::http::{StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
-#[cfg(feature = "demo-tank")]
-use axum::routing::delete;
-use axum::routing::{get, post};
+use axum::routing::get;
 #[cfg(feature = "console")]
 use rust_embed::Embed;
 use tokio::net::TcpListener;
 
-use api::{
-    actions, console_ui, discover, events, services, status, tank_session, tank_status, topic_info,
-    topics, topology,
-};
+use api::{actions, console_ui, discover, events, services, status, topic_info, topics, topology};
 
 /// Compile-time embedded `assets/console/` (Next.js static export).
 #[cfg(feature = "console")]
@@ -51,16 +44,7 @@ pub fn api_router(state: Arc<ConsoleState>) -> Router {
         .route("/api/v1/services", get(services))
         .route("/api/v1/actions", get(actions))
         .route("/api/v1/events", get(events))
-        .route("/api/v1/console", get(console_ui))
-        .route("/api/v1/tank", get(tank_status))
-        .route("/api/v1/tank/session", post(tank_session));
-    #[cfg(feature = "demo-tank")]
-    let router = router
-        .route(
-            "/api/v1/tank/session/{id}/heartbeat",
-            post(api::tank_heartbeat),
-        )
-        .route("/api/v1/tank/session/{id}", delete(api::tank_release));
+        .route("/api/v1/console", get(console_ui));
     router.layer(Extension(state))
 }
 

@@ -26,7 +26,7 @@ Platforms: **Windows**, **Linux**, **macOS**, **Android**, **Web browsers** (via
 
 The stable public API includes `Context`, `Node`, topics, services, actions, and `spin`. Nodes also support timers and parameters.
 
-Need a smaller build? See [build profiles](docs/en/build-profiles.md) for native ZMQ SDK, WebSocket communication, monitoring API, embedded console, and the optional tank demo. WS subscription overflow policies and queue metrics are documented in the [Rust QoS guide](docs/en/rust-api.md#high-water-mark-hwm-and-qos).
+Need a smaller build? See [build profiles](docs/en/build-profiles.md) for native ZMQ SDK, WebSocket communication, monitoring API, and embedded console. WS subscription overflow policies and queue metrics are documented in the [Rust QoS guide](docs/en/rust-api.md#high-water-mark-hwm-and-qos).
 
 ### *Install*
 
@@ -274,13 +274,7 @@ For a hands-on walkthrough, try the [Tank demo](#21-tank-demo). Sidebar **DOCS**
 
 ### *2.1 Tank demo*
 
-1. Start the broker (`python -m robot_bus.broker`).
-2. Open **http://127.0.0.1:15560** and choose **TANK** (or go to `/tank/`).
-3. Click the panel and drive with the arrow keys, or switch to point navigation and click on the map.
-
-Opening the panel starts an in-process node that subscribes to `/robot_bus/tank/cmd_vel` and publishes `/robot_bus/tank/pose`. Browsers share one simulation (teleoperation is last-writer-wins). Disable it with `--no-tank`.
-
-![Tank sim in the Web console](docs/images/tank-sim.gif)
+The [standalone example](examples/tank_simulator/README.md) pairs a Rust simulation node with a browser client. Start the broker, run `just tank`, then run `cd examples/tank_simulator/web && npm ci && npm run dev` in another terminal. Open the displayed URL to drive with the arrow keys or pick a navigation goal on the map. The simulator keeps running after you close the tab. Press Ctrl+C in its terminal to stop it.
 
 ## *3. ROS2 bridge*
 

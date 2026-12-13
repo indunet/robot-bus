@@ -59,7 +59,6 @@ fn test_broker_config(
         },
         console: ConsoleBrokerConfig {
             enabled: true,
-            tank_enabled: false,
             docs_enabled: true,
             listen: format!("127.0.0.1:{http}").parse().unwrap(),
             cors_origins: vec![],
@@ -202,7 +201,6 @@ struct TopologyEdgeRow {
 fn console_enabled_config() -> RobotBusConfig {
     let mut config = ephemeral_robot_bus_config();
     config.console.enabled = true;
-    config.console.tank_enabled = false;
     config
 }
 

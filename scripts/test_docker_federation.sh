@@ -68,7 +68,7 @@ make_container "$b" "$ip_b" "$wan_b" "$wan_ip_b"
 start_broker() {
     local container=$1 ip=$2
     shift 2
-    local opts=(--tcp-only --no-tank --broker-id "$container" --api-listen 0.0.0.0:15560
+    local opts=(--tcp-only --broker-id "$container" --api-listen 0.0.0.0:15560
         --message-xsub-bind tcp://0.0.0.0:15580 --message-xpub-bind tcp://0.0.0.0:15581
         --service-frontend-bind tcp://0.0.0.0:15662 --service-backend-bind tcp://0.0.0.0:15663
         --action-frontend-bind tcp://0.0.0.0:15664 --action-backend-bind tcp://0.0.0.0:15665)

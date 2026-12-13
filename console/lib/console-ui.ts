@@ -1,8 +1,6 @@
 import { resolveBusUrl } from '@/lib/console-bus'
 
 export type ConsoleUiFlags = {
-  /** False when broker started with `--no-tank`. Default true. */
-  tankEnabled: boolean
   /** False when broker started with `--no-docs`. Default true. */
   docsEnabled: boolean
 }

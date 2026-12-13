@@ -6,7 +6,7 @@ ZeroMQ message bus for Rust: the participant SDK (`Node`, executors, and topic, 
 robot-bus = "3"
 ```
 
-This crate is a facade with no Cargo features. It re-exports `robot-bus-core` (the participant SDK) and `robot-bus-broker` (broker, WebSocket server, console, tank demo), so installing it gives you everything. Programs that only create `Node`s can depend on the SDK alone:
+This crate is a facade with no Cargo features. It re-exports `robot-bus-core` (the participant SDK) and `robot-bus-broker` (broker, WebSocket server, console), so installing it gives you everything. Programs that only create `Node`s can depend on the SDK alone:
 
 ```toml
 robot-bus-core = "3"

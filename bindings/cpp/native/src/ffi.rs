@@ -20,14 +20,6 @@ pub(crate) fn set_error(msg: impl AsRef<str>) {
     LAST_ERROR.with(|slot| *slot.borrow_mut() = Some(c));
 }
 
-pub(crate) fn last_error_message() -> Option<String> {
-    LAST_ERROR.with(|slot| {
-        slot.borrow()
-            .as_ref()
-            .map(|s| s.to_string_lossy().into_owned())
-    })
-}
-
 pub(crate) fn clear_error() {
     LAST_ERROR.with(|slot| *slot.borrow_mut() = None);
 }
@@ -70,14 +62,6 @@ pub(crate) fn bytes_slice<'a>(data: *const u8, len: usize) -> Result<&'a [u8], c
         return Err(err("null bytes"));
     }
     Ok(unsafe { slice::from_raw_parts(data, len) })
-}
-
-pub(crate) fn normalize_bind(addr: &str) -> String {
-    if addr.contains("://") {
-        addr.to_string()
-    } else {
-        format!("tcp://{addr}")
-    }
 }
 
 pub(crate) fn node_options(
@@ -228,4 +212,3 @@ pub extern "C" fn robot_bus_message_xpub_endpoint(
         Err(e) => err(e),
     }
 }
-

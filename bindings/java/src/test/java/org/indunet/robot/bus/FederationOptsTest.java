@@ -9,47 +9,24 @@ import org.junit.jupiter.api.Test;
 /** Smoke: broker start accepts federation peer options (CLI-compatible strings). */
 class FederationOptsTest {
     @Test
-    void startWithFederationPeers() {
-        BrokerOptions opts =
-                new BrokerOptions(
-                        "tcp://127.0.0.1:0",
-                        "tcp://127.0.0.1:0",
-                        "tcp://127.0.0.1:0",
-                        "tcp://127.0.0.1:0",
-                        "tcp://127.0.0.1:0",
-                        "tcp://127.0.0.1:0",
-                        "127.0.0.1:0",
-                        null,
-                        true,
-                        true,
-                        "broker-a",
-                        List.of("tcp://127.0.0.1:16561"),
-                        List.of("broker-b=tcp://127.0.0.1:16562"),
-                        List.of("broker-b=tcp://127.0.0.1:16563"));
-        try (Broker broker = new Broker(opts)) {
-            assertTrue(broker.messageXsubBind().startsWith("tcp://"));
-        }
+    void startRejectsInvalidJoinAddress() {
+        BrokerOptions opts = options("broker-a", List.of("auto+"));
+        RobotBusException err = assertThrows(RobotBusException.class, () -> new Broker(opts));
+        assertTrue(err.getMessage().contains("needs an API address"), err.getMessage());
     }
 
     @Test
-    void startRejectsInvalidMessagePeer() {
-        BrokerOptions opts =
-                new BrokerOptions(
-                        "tcp://127.0.0.1:0",
-                        "tcp://127.0.0.1:0",
-                        "tcp://127.0.0.1:0",
-                        "tcp://127.0.0.1:0",
-                        "tcp://127.0.0.1:0",
-                        "tcp://127.0.0.1:0",
-                        "127.0.0.1:0",
-                        null,
-                        true,
-                        true,
-                        null,
-                        List.of("tcp://127.0.0.1:0"),
-                        null,
-                        null);
-        RobotBusException err = assertThrows(RobotBusException.class, () -> new Broker(opts));
-        assertTrue(err.getMessage().contains("invalid message peer"), err.getMessage());
+    void joinsRunningPeer() {
+        try (Broker target = new Broker(options("broker-a", List.of()));
+                Broker joining = new Broker(options("broker-b", List.of(target.apiListen())))) {
+            assertTrue(joining.messageXsubBind().startsWith("tcp://"));
+        }
+    }
+
+    private static BrokerOptions options(String id, List<String> peers) {
+        String bind = "tcp://127.0.0.1:0";
+        return new BrokerOptions(
+                bind, bind, bind, bind, bind, bind, "127.0.0.1:0", null, true, false,
+                id, 0, null, peers, false);
     }
 }
