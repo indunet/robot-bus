@@ -107,6 +107,10 @@ pub(super) fn run_bound(
     bound_tx: Option<SyncSender<(String, String, String)>>,
     instance: Option<uuid::Uuid>,
 ) -> Result<()> {
+    super::validate_broker_id(&config.broker_id)?;
+    for peer in &config.peers {
+        super::validate_broker_id(&peer.broker_id)?;
+    }
     let xsub = context
         .socket(SocketType::XSUB)
         .context("create XSUB socket")?;

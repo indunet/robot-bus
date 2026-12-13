@@ -9,13 +9,19 @@ use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 const MAGIC: &[u8] = b"RBF\x01";
-const EPOCH_PREFIX: &str = "rbf1:";
 const MAX_FIELDS: usize = 5;
 
-/// JOIN epochs are opaque to older brokers. Include the capability in the
-/// very first JOIN so even the first JOIN_ACK (including DEFER) is packed.
+/// Discovery and JOIN both identify the required ROUTER-to-DEALER wire format.
+pub(super) const RPC_FRAME: &str = "rbf1";
+
 pub(super) fn epoch() -> String {
-    format!("{EPOCH_PREFIX}{}", Uuid::new_v4().simple())
+    format!("{RPC_FRAME}:{}", Uuid::new_v4().simple())
+}
+
+pub(super) fn join_epoch(raw: &[u8]) -> Option<&str> {
+    let epoch = std::str::from_utf8(raw).ok()?;
+    let (version, id) = epoch.split_once(':')?;
+    (version == RPC_FRAME && !id.is_empty()).then_some(epoch)
 }
 
 pub(super) const FED_ID_PREFIX: &str = "fed/";
@@ -69,12 +75,14 @@ impl PeerLink {
     }
 
     /// Send control / reply frames toward the peer without blocking.
-    pub(super) fn send(&self, backend: &RpcBackend, frames: &[&[u8]]) -> bool {
+    pub(super) fn send(&self, backend: &Socket, frames: &[&[u8]]) -> bool {
         match &self.kind {
             LinkKind::Out(dealer) => dealer
                 .send_multipart(frames.iter().copied(), zmq::DONTWAIT)
                 .is_ok(),
-            LinkKind::In(identity) => backend.send_to(identity, frames, zmq::DONTWAIT).is_ok(),
+            LinkKind::In(identity) => {
+                send_to_peer(backend, identity, frames, zmq::DONTWAIT).is_ok()
+            }
         }
     }
 }
@@ -99,7 +107,7 @@ pub(super) fn send_joins(peers: &mut [PeerLink], epoch: &str, now: Instant, inte
 }
 
 /// Refreshing the full set also repairs missed advertisements after a restart.
-pub(super) fn refresh_routes(peers: &[PeerLink], backend: &RpcBackend) {
+pub(super) fn refresh_routes(peers: &[PeerLink], backend: &Socket) {
     for link in peers.iter().filter(|p| p.enabled()) {
         for (name, (origin, hop)) in &link.advertised {
             link.send(
@@ -157,7 +165,7 @@ pub(super) fn connect_peer(
 pub(super) fn parse_fed_broker_id(identity: &[u8]) -> Option<String> {
     let s = std::str::from_utf8(identity).ok()?;
     s.strip_prefix(FED_ID_PREFIX)
-        .filter(|id| !id.is_empty())
+        .filter(|id| !id.is_empty() && super::validate_broker_id(id).is_ok())
         .map(str::to_string)
 }
 
@@ -173,53 +181,16 @@ pub(super) fn find_in_link(peers: &[PeerLink], identity: &[u8]) -> Option<usize>
     peers.iter().position(|p| p.is_in(identity))
 }
 
-pub(super) struct RpcBackend {
-    pub(super) socket: Socket,
-    packed: HashMap<Vec<u8>, Instant>,
-}
-
-impl RpcBackend {
-    pub(super) fn new(socket: Socket) -> Self {
-        Self {
-            socket,
-            packed: HashMap::new(),
-        }
-    }
-
-    /// Learn support per ROUTER identity, never from the payload of a worker.
-    pub(super) fn observe(&mut self, frames: &[Vec<u8>], now: Instant) {
-        let Some(id) = frames.first().filter(|id| id.starts_with(b"fed/")) else {
-            return;
-        };
-        match frames {
-            [_, command, epoch] if command == CMD_JOIN => {
-                if !epoch.starts_with(EPOCH_PREFIX.as_bytes()) {
-                    // The broker may have rolled back while retaining its id.
-                    self.packed.remove(id);
-                    return;
-                }
-            }
-            _ => return,
-        }
-        self.packed.insert(id.clone(), now);
-    }
-
-    pub(super) fn expire(&mut self, now: Instant, timeout: Duration) {
-        self.packed
-            .retain(|_, seen| now.duration_since(*seen) <= timeout);
-    }
-
-    pub(super) fn send_to(&self, id: &[u8], fields: &[&[u8]], flags: i32) -> Result<()> {
-        if self.packed.contains_key(id) {
-            let payload = encode(fields)?;
-            self.socket.send_multipart([id, &payload], flags)?;
-        } else {
-            // Ordinary workers and older brokers keep their original wire format.
-            self.socket
-                .send_multipart(std::iter::once(id).chain(fields.iter().copied()), flags)?;
-        }
-        Ok(())
-    }
+/// Only broker links use the envelope. Local workers use their own protocol.
+pub(super) fn send_to_peer(
+    backend: &Socket,
+    id: &[u8],
+    fields: &[&[u8]],
+    flags: i32,
+) -> Result<()> {
+    let payload = encode(fields)?;
+    backend.send_multipart([id, &payload], flags)?;
+    Ok(())
 }
 
 /// V1: magic, u8 count, then a big-endian u32 byte length and opaque bytes per field.
@@ -263,13 +234,12 @@ fn decode(payload: &[u8]) -> Option<Vec<Vec<u8>>> {
     rest.is_empty().then_some(fields)
 }
 
-/// Multipart Join replies contain at least two frames. Ignore malformed
-/// single frames without passing them to dispatch or stopping the broker.
+/// Drain the entire message, ignoring malformed envelopes and multipart replies.
 pub(super) fn recv(dealer: &Socket) -> Result<Option<Vec<Vec<u8>>>> {
     match dealer.recv_multipart(zmq::DONTWAIT) {
         Ok(frames) => match frames.as_slice() {
             [payload] => Ok(decode(payload)),
-            _ => Ok(Some(frames)),
+            _ => Ok(None),
         },
         Err(zmq::Error::EAGAIN) => Ok(None),
         Err(e) => Err(e).context("peer dealer receive"),
@@ -296,7 +266,7 @@ mod tests {
         assert!(decode(b"RBF\x01\x02\xff\xff\xff\xff").is_none());
     }
 
-    fn sockets() -> (RpcBackend, Socket) {
+    fn sockets() -> (Socket, Socket) {
         let ctx = zmq::Context::new();
         let router = ctx.socket(SocketType::ROUTER).unwrap();
         let dealer = ctx.socket(SocketType::DEALER).unwrap();
@@ -308,68 +278,37 @@ mod tests {
         router.bind("inproc://rpc-test").unwrap();
         dealer.set_identity(b"fed/a").unwrap();
         dealer.connect("inproc://rpc-test").unwrap();
-        (RpcBackend::new(router), dealer)
+        (router, dealer)
     }
 
     #[test]
-    fn join_ack_is_one_frame_only_for_an_opted_in_dealer() {
-        let (mut backend, dealer) = sockets();
-        let ack: &[&[u8]] = &[b"JOIN_ACK", b"b", b"epoch", b"DEFER"];
-        for (epoch, packed) in [(epoch(), true), ("unpacked-join".to_owned(), false)] {
-            dealer
-                .send_multipart([CMD_JOIN, epoch.as_bytes()], 0)
-                .unwrap();
-            let join = backend.socket.recv_multipart(0).unwrap();
-            backend.observe(&join, Instant::now());
-            backend.send_to(&join[0], ack, 0).unwrap();
-            let wire = dealer.recv_multipart(0).unwrap();
-            if packed {
-                assert_eq!(wire.len(), 1);
-                assert_eq!(decode(&wire[0]).unwrap(), ack);
-            } else {
-                assert_eq!(wire, ack);
-            }
+    fn join_requires_current_framing() {
+        let epoch = epoch();
+        assert_eq!(join_epoch(epoch.as_bytes()), Some(epoch.as_str()));
+        for invalid in ["old-epoch", "rbf1:", "rbf2:epoch"] {
+            assert_eq!(join_epoch(invalid.as_bytes()), None);
         }
     }
 
     #[test]
-    fn join_capability_expires() {
-        let (mut backend, dealer) = sockets();
-        let now = Instant::now();
-        backend.observe(
-            &[b"fed/a".to_vec(), b"JOIN".to_vec(), epoch().into_bytes()],
-            now,
-        );
-        let call: &[&[u8]] = &[b"cid", b"svc", b"id", b"payload"];
-        backend.send_to(b"fed/a", call, 0).unwrap();
-        let wire = dealer.recv_multipart(0).unwrap();
-        assert_eq!(wire.len(), 1);
-        assert_eq!(decode(&wire[0]).unwrap(), call);
-        backend.expire(now + Duration::from_secs(2), Duration::from_secs(1));
-        backend.send_to(b"fed/a", call, 0).unwrap();
-        assert_eq!(dealer.recv_multipart(0).unwrap(), call);
-    }
-
-    #[test]
-    fn dealer_ignores_bad_envelopes_then_accepts_both_wire_formats() {
+    fn dealer_ignores_multipart_and_damaged_replies_then_accepts_one_frame() {
         let (backend, dealer) = sockets();
-        dealer.send(b"hello", 0).unwrap();
-        backend.socket.recv_multipart(0).unwrap();
-        let reply: &[&[u8]] = &[b"FED_REPLY", b"id", b"svc", b"req", b""];
-        backend
-            .socket
-            .send_multipart([b"fed/a".as_slice(), b"RBF\x01\x05"], 0)
+        dealer
+            .send_multipart([CMD_JOIN, epoch().as_bytes()], 0)
             .unwrap();
-        backend.send_to(b"fed/a", reply, 0).unwrap();
+        let join = backend.recv_multipart(0).unwrap();
+        let id = join[0].as_slice();
+        let ack: &[&[u8]] = &[CMD_JOIN_ACK, b"b", b"rbf1:epoch", DEFER];
         backend
-            .socket
-            .send_multipart([b"fed/a".as_slice(), &encode(reply).unwrap()], 0)
+            .send_multipart(std::iter::once(id).chain(ack.iter().copied()), 0)
             .unwrap();
-        assert!(dealer.poll(zmq::POLLIN, 2000).unwrap() > 0);
-        assert!(recv(&dealer).unwrap().is_none());
+        backend.send_multipart([id, b"RBF\x01\x05"], 0).unwrap();
+        send_to_peer(&backend, id, ack, 0).unwrap();
         for _ in 0..2 {
             assert!(dealer.poll(zmq::POLLIN, 2000).unwrap() > 0);
-            assert_eq!(recv(&dealer).unwrap().unwrap(), reply);
+            assert!(recv(&dealer).unwrap().is_none());
         }
+        assert!(dealer.poll(zmq::POLLIN, 2000).unwrap() > 0);
+        assert_eq!(recv(&dealer).unwrap().unwrap(), ack);
     }
 }

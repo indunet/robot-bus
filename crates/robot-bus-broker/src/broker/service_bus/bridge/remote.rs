@@ -1,9 +1,9 @@
 //! Peer DEALER links and federation correlation helpers.
 
-use crate::broker::rpc_link::RpcBackend;
 pub(super) use crate::broker::rpc_link::{
     LinkKind, PeerLink, connect_peer, find_in_link, find_join_link, parse_fed_broker_id,
 };
+use crate::zmq::Socket;
 use std::time::Instant;
 use uuid::Uuid;
 
@@ -16,7 +16,7 @@ impl PeerLink {
     /// expects. In (the peer joined us): a `FED_REPLY`.
     pub(super) fn send_reply(
         &self,
-        backend: &RpcBackend,
+        backend: &Socket,
         client_id: &[u8],
         svc: &[u8],
         req_id: &[u8],
@@ -41,6 +41,7 @@ pub(super) fn link_identity(peer_id: &str) -> Vec<u8> {
     format!("{LINK_ID_PREFIX}{peer_id}").into_bytes()
 }
 
+#[derive(Clone, Copy)]
 pub(super) enum ReplyTarget {
     Frontend { has_req_delim: bool },
     Peer { peer_idx: usize },
@@ -57,12 +58,11 @@ pub(super) struct CorrEntry {
 
 pub(super) struct PendingRequest {
     pub(super) client_identity: Vec<u8>,
-    pub(super) service: Vec<u8>,
+    pub(super) service: String,
     pub(super) request_id: Vec<u8>,
     pub(super) body: Vec<u8>,
-    pub(super) has_req_delim: bool,
+    pub(super) target: ReplyTarget,
     pub(super) hop_path: String,
-    pub(super) peer_idx: Option<usize>,
     pub(super) queued_at: Instant,
 }
 

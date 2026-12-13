@@ -58,3 +58,74 @@ fn auto_joins_over_tcp_when_peer_has_no_local_aliases() {
     b.stop().unwrap();
     a.stop().unwrap();
 }
+
+#[test]
+fn readiness_follows_remote_workers_in_both_join_directions() {
+    use robot_bus::{Node, NodeOptions};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    fn node(name: &str, broker: &RobotBusBroker) -> Node {
+        Node::with_options(
+            name,
+            NodeOptions {
+                message_xsub: Some(broker.message.xsub_bind.clone()),
+                message_xpub: Some(broker.message.xpub_bind.clone()),
+                service_frontend: Some(broker.service.frontend_bind.clone()),
+                service_backend: Some(broker.service.backend_bind.clone()),
+                action_frontend: Some(broker.action.frontend_bind.clone()),
+                action_backend: Some(broker.action.backend_bind.clone()),
+                ..NodeOptions::tcp()
+            },
+        )
+    }
+
+    let _guard = lock_brokers();
+    let hub = RobotBusBroker::start(ephemeral_robot_bus_config()).unwrap();
+    let mut config = ephemeral_robot_bus_config();
+    config.auto_peers.push(hub.api_url());
+    let leaf = RobotBusBroker::start(config).unwrap();
+    for (provider, consumer, name) in [(&hub, &leaf, "/hub"), (&leaf, &hub, "/leaf")] {
+        let mut server = node("provider", provider);
+        server
+            .create_service_raw(name, Arc::new(|b| b.to_vec()), None)
+            .unwrap();
+        server
+            .create_action_server_raw(name, Arc::new(|b, _| b.to_vec()), None)
+            .unwrap();
+        server.start().unwrap();
+        let mut client = node("consumer", consumer);
+        let svc = client.create_client_raw(name).unwrap();
+        let act = client.create_action_client_raw(name).unwrap();
+        let timeout = Duration::from_secs(6);
+        assert!(
+            svc.wait_for_service(Some(timeout)),
+            "{name} service never ready"
+        );
+        assert!(
+            act.wait_for_action_server(Some(timeout)),
+            "{name} action never ready"
+        );
+        server.shutdown().unwrap();
+        let deadline = Instant::now() + timeout;
+        while svc.service_is_ready() || act.action_server_is_ready() {
+            assert!(
+                Instant::now() < deadline,
+                "{name} still ready after shutdown"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    leaf.stop().unwrap();
+    hub.stop().unwrap();
+}
+
+#[test]
+fn rejects_comma_in_embedded_broker_id() {
+    let mut config = ephemeral_robot_bus_config();
+    config.message.broker_id = "rack,a".into();
+    let err = RobotBusBroker::start(config)
+        .err()
+        .expect("invalid broker id");
+    assert!(err.to_string().contains("comma"), "{err}");
+}

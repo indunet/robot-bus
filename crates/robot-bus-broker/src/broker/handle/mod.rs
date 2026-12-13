@@ -330,6 +330,8 @@ impl RobotBusBroker {
         mut config: RobotBusConfig,
         ipc_root: Option<&Path>,
     ) -> Result<Self> {
+        let broker_id = normalize_broker_id(&mut config);
+        super::validate_broker_id(&broker_id)?;
         super::federation::apply_auto_peers(context, &mut config)?;
         #[cfg(feature = "ws")]
         let ws_listener = {
@@ -347,7 +349,6 @@ impl RobotBusBroker {
             None
         };
 
-        let broker_id = normalize_broker_id(&mut config);
         let use_ipc = ipc_supported()
             && (config.message.bind_all_transports
                 || config.service.bind_all_transports
@@ -519,7 +520,10 @@ impl RobotBusBroker {
                 .then(|| bind_opts.inproc_prefix.clone()),
             message_fed_port,
             federation: if message_fed_port != 0 {
-                vec![FEDERATION_JOIN.to_string()]
+                vec![
+                    FEDERATION_JOIN.to_string(),
+                    super::rpc_link::RPC_FRAME.into(),
+                ]
             } else {
                 Vec::new()
             },

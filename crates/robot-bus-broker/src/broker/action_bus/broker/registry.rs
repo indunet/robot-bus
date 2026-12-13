@@ -7,7 +7,6 @@ use std::time::{Duration, Instant};
 struct WorkerInfo {
     identity: Vec<u8>,
     last_heartbeat: Instant,
-    in_flight: usize,
 }
 
 pub struct WorkerRegistry {
@@ -36,7 +35,6 @@ impl WorkerRegistry {
         self.workers.entry(action).or_default().push(WorkerInfo {
             identity,
             last_heartbeat: now,
-            in_flight: 0,
         });
     }
 
@@ -91,31 +89,21 @@ impl WorkerRegistry {
         dead
     }
 
-    /// Pick the next worker for an action (round-robin) and bump its in-flight count.
+    /// Pick the next worker for an action (round-robin).
     pub fn select_worker(&mut self, action: &str) -> Option<Vec<u8>> {
-        let list = self.workers.get_mut(action)?;
+        let list = self.workers.get(action)?;
         if list.is_empty() {
             return None;
         }
         let cursor = self.rr_cursor.entry(action.to_string()).or_insert(0);
         let idx = *cursor % list.len();
         *cursor = (*cursor + 1) % list.len();
-        list[idx].in_flight += 1;
         Some(list[idx].identity.clone())
     }
 
-    /// Decrement a worker's in-flight count (called when its result arrives).
-    pub fn release_worker(&mut self, identity: &[u8]) {
-        if let Some(act) = self.by_identity.get(identity).cloned() {
-            if let Some(list) = self.workers.get_mut(&act) {
-                if let Some(w) = list.iter_mut().find(|w| &w.identity == identity) {
-                    if w.in_flight > 0 {
-                        w.in_flight -= 1;
-                    }
-                }
-            }
-        }
-    }
+    /// Retained for compatibility. Worker selection does not reserve capacity.
+    #[deprecated(note = "no release is required after selecting a worker")]
+    pub fn release_worker(&mut self, _identity: &[u8]) {}
 
     /// Number of workers registered for an action.
     pub fn worker_count(&self, action: &str) -> usize {

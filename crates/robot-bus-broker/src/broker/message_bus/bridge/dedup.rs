@@ -6,8 +6,7 @@
 //! directly and again through B, and a local subscriber on C would see it twice.
 //!
 //! The broker that first forwards a locally published message stamps it. The stamp rides in
-//! the first element of the existing hop path, so no frame is added and older brokers keep
-//! working (they read it as an unknown broker id and append their own id as before):
+//! the first element of the hop path. Receivers drop DATA without a valid stamp.
 //!
 //! ```text
 //! hops = "<origin>#<epoch>#<seq>[,<relay>...]"
@@ -22,8 +21,6 @@
 //! number is accepted, later copies are dropped. The window tolerates reordering between
 //! paths; a copy older than the window is treated as a duplicate, because on a single path
 //! messages never overtake each other, so only a second path can deliver it that late.
-//!
-//! Messages without a stamp (from brokers older than this change) are not deduplicated.
 
 use std::collections::HashMap;
 use std::time::Instant;

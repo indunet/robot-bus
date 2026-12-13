@@ -32,13 +32,15 @@ Constructing a `Node` alone leaves the connection unestablished. For readiness, 
 
 ![Broker B discovers Broker A over HTTP and opens bidirectional ZeroMQ links for topics, services, and actions](../images/architecture-federation.svg)
 
-With two current brokers, start A first and pass `--peer A:15560` when starting B. A advertises `federation: ["join"]` and `messageFedPort` in discovery. B uses the advertised endpoints to join A. That one configuration enables traffic in both directions while clients stay connected to their local brokers. Topic links exchange subscription demand, and the reserved `/robot_bus` topic namespace stays on each broker.
+With two current brokers, start A first and pass `--peer A:15560` when starting B. A advertises `federation: ["join", "rbf1"]` and `messageFedPort` in discovery. B uses the advertised endpoints to join A. That one configuration enables traffic in both directions while clients stay connected to their local brokers. Topic links exchange subscription demand, and the reserved `/robot_bus` topic namespace stays on each broker.
+
+Clients query their own broker for service and action readiness. A local worker or a remote route makes the endpoint ready. The four built-in services for topology registration and removal, topic type registration and readiness lookup stay local to each broker.
 
 Brokers may be linked in a cycle, for example A→B, B→C and C→A. A topic message then reaches a broker over more than one path. The first broker to forward a message stamps it, and every broker drops a copy it has already handled, so a subscriber receives one copy. A service call or action goal is routed to a single worker and runs once. A peer receives a topic only when one of its subscription filters selects it by the node rule: an exact name, or a namespace ending in `/`. A filter is not a raw prefix.
 
 `--peer auto+A:15560` still requires the peer's HTTP API address; it does not scan the LAN. At startup, the three buses select one transport together: inproc for embedded brokers sharing the exact ZeroMQ `Context`, otherwise IPC if all three local sockets verify as belonging to the discovered broker instance, and TCP otherwise. In embedded Rust, add the API address to `RobotBusConfig::auto_peers`. The running broker does not reselect the transport; restart the joining broker to select again if the peer's endpoints change.
 
-Plain `--peer A:15560` always uses TCP. `--peer ipc+A:15560` requires IPC and does not fall back. The target must advertise `join` and a nonzero `messageFedPort`. Upgrade incompatible brokers before linking them. Mutual configuration still uses one active link per bus. See the [broker options](rust-api.md#broker-startup) for explicit endpoints and fixed IPC directories.
+Plain `--peer A:15560` always uses TCP. `--peer ipc+A:15560` requires IPC and does not fall back. The target must advertise both `join` and `rbf1` and provide a nonzero `messageFedPort`. The `rbf1` capability means that service and action messages sent to a federation DEALER use a single frame. Upgrade both brokers before linking them. Mutual configuration still uses one active link per bus. See the [broker options](rust-api.md#broker-startup) for explicit endpoints and fixed IPC directories.
 
 ## Payload encoding
 

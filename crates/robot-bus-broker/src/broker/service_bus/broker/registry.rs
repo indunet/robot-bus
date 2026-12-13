@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use super::inflight::{extend_hops, hop_contains};
+use crate::console_topics;
 
 /// Where a registered worker route comes from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,8 +25,6 @@ pub enum WorkerSource {
 #[derive(Clone, Debug)]
 struct WorkerInfo {
     identity: Vec<u8>,
-    last_heartbeat: Instant,
-    in_flight: usize,
     source: WorkerSource,
 }
 
@@ -97,25 +96,16 @@ impl WorkerRegistry {
             .or_default()
             .insert(service.clone());
         self.identity_heartbeat.insert(identity.clone(), now);
-        self.workers.entry(service).or_default().push(WorkerInfo {
-            identity,
-            last_heartbeat: now,
-            in_flight: 0,
-            source,
-        });
+        self.workers
+            .entry(service)
+            .or_default()
+            .push(WorkerInfo { identity, source });
     }
 
     /// Refresh a worker's heartbeat timestamp (all service bindings).
     pub fn heartbeat(&mut self, identity: &[u8], now: Instant) {
-        self.identity_heartbeat.insert(identity.to_vec(), now);
-        if let Some(svcs) = self.by_identity.get(identity).cloned() {
-            for svc in svcs {
-                if let Some(list) = self.workers.get_mut(&svc) {
-                    if let Some(w) = list.iter_mut().find(|w| w.identity == identity) {
-                        w.last_heartbeat = now;
-                    }
-                }
-            }
+        if let Some(last) = self.identity_heartbeat.get_mut(identity) {
+            *last = now;
         }
     }
 
@@ -172,7 +162,7 @@ impl WorkerRegistry {
         out
     }
 
-    /// Pick the next worker for a service (round-robin) and bump its in-flight count.
+    /// Pick the next worker for a service (round-robin).
     /// Prefers local workers: if any local worker exists, federated routes are ignored.
     pub fn select_worker(&mut self, service: &str) -> Option<Vec<u8>> {
         self.select_worker_filtered(service, |_| true)
@@ -229,26 +219,12 @@ impl WorkerRegistry {
         let cursor = cursor_map.entry(service.to_string()).or_insert(0);
         let pick = pool[*cursor % pool.len()];
         *cursor = (*cursor + 1) % pool.len();
-        let list = self.workers.get_mut(service)?;
-        list[pick].in_flight += 1;
         Some(list[pick].identity.clone())
     }
 
-    /// Decrement a worker's in-flight count (called when its response arrives).
-    pub fn release_worker(&mut self, identity: &[u8]) {
-        if let Some(svcs) = self.by_identity.get(identity).cloned() {
-            for svc in svcs {
-                if let Some(list) = self.workers.get_mut(&svc) {
-                    if let Some(w) = list.iter_mut().find(|w| w.identity == identity) {
-                        if w.in_flight > 0 {
-                            w.in_flight -= 1;
-                            return;
-                        }
-                    }
-                }
-            }
-        }
-    }
+    /// Retained for compatibility. Worker selection does not reserve capacity.
+    #[deprecated(note = "no release is required after selecting a worker")]
+    pub fn release_worker(&mut self, _identity: &[u8]) {}
 
     /// Number of workers registered for a service.
     pub fn worker_count(&self, service: &str) -> usize {
@@ -278,6 +254,13 @@ impl WorkerRegistry {
     pub fn advertise_snapshot(&self, self_id: &str) -> Vec<(String, String, String, String)> {
         let mut out = Vec::new();
         for (svc, list) in &self.workers {
+            // Every broker owns its graph. Announcing these four local services can
+            // fill the default ROUTER queue before a user route is advertised.
+            if svc == console_topics::GRAPH_LOOKUP
+                || console_topics::CONTROL_SUBSCRIBE.contains(&svc.as_str())
+            {
+                continue;
+            }
             for w in list {
                 match &w.source {
                     WorkerSource::Local => {

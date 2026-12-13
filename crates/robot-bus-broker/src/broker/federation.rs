@@ -18,6 +18,7 @@ use crate::zmq::{Context as ZmqContext, Socket};
 
 use super::action_bus::ActionPeer;
 use super::message_bus::MessagePeer;
+use super::rpc_link::RPC_FRAME;
 use super::service_bus::ServicePeer;
 
 /// `--peer` prefix selecting the peer's IPC endpoints (same host only).
@@ -67,6 +68,12 @@ impl FederationPeerEndpoints {
             "peer {} requires Join federation support and an enabled message federation port. Upgrade the peer or enable --message-fed-bind",
             disc.broker_id
         );
+        anyhow::ensure!(
+            disc.federation.iter().any(|cap| cap == RPC_FRAME),
+            "peer {} lacks Join single-frame RPC ({RPC_FRAME}). Upgrade the peer before joining",
+            disc.broker_id
+        );
+        super::validate_broker_id(&disc.broker_id)?;
         anyhow::ensure!(!disc.broker_id.is_empty(), "peer has no broker id");
         Ok(())
     }
@@ -288,18 +295,20 @@ mod tests {
             ipc_dir,
             inproc_prefix: None,
             message_fed_port: 7,
-            federation: vec![crate::discovery::FEDERATION_JOIN.into()],
+            federation: vec![crate::discovery::FEDERATION_JOIN.into(), RPC_FRAME.into()],
             broker_instance: None,
         }
     }
 
     #[test]
-    fn rejects_peers_without_join_or_a_federation_port() {
+    fn requires_join_single_frame_rpc_and_a_federation_port() {
         let mut old = disc(None);
-        old.federation.clear();
+        old.federation.retain(|cap| cap == RPC_FRAME);
+        let mut multipart = disc(None);
+        multipart.federation.retain(|cap| cap != RPC_FRAME);
         let mut disabled = disc(None);
         disabled.message_fed_port = 0;
-        for d in [old, disabled] {
+        for d in [old, multipart, disabled] {
             for result in [
                 FederationPeerEndpoints::from_discover(&d, API),
                 FederationPeerEndpoints::from_discover_ipc(&d, API),
@@ -308,6 +317,14 @@ mod tests {
                 assert!(result.unwrap_err().to_string().contains("Join"));
             }
         }
+    }
+
+    #[test]
+    fn rejects_ambiguous_peer_id_before_selecting_transport() {
+        let mut peer = disc(None);
+        peer.broker_id = "rack,a".into();
+        let err = select_transport(&ZmqContext::new(), &peer, API).unwrap_err();
+        assert!(err.to_string().contains("comma"));
     }
 
     #[test]

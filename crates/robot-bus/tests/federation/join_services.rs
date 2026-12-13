@@ -300,6 +300,10 @@ fn advertisements_before_join_do_not_register_a_service() {
     let dealer = ctx.socket(zmq::SocketType::DEALER).unwrap();
     dealer.set_identity(b"fed/early").unwrap();
     dealer.connect(&broker.service.backend_bind).unwrap();
+    // An unversioned JOIN must not activate the link.
+    dealer
+        .send_multipart([b"JOIN".as_slice(), b"old-epoch"], 0)
+        .unwrap();
     dealer
         .send_multipart(
             [b"READY_FED".as_slice(), b"early.svc", b"early", b"early"],
@@ -308,10 +312,12 @@ fn advertisements_before_join_do_not_register_a_service() {
         .unwrap();
     // JOIN_ACK is a barrier: the broker has already processed the earlier frame.
     dealer
-        .send_multipart([b"JOIN".as_slice(), b"epoch"], 0)
+        .send_multipart([b"JOIN".as_slice(), b"rbf1:epoch"], 0)
         .unwrap();
     assert!(dealer.poll(zmq::POLLIN, 3000).unwrap() > 0);
-    assert_eq!(dealer.recv_multipart(0).unwrap()[0], b"JOIN_ACK");
+    let ack = dealer.recv_multipart(0).unwrap();
+    assert_eq!(ack.len(), 1);
+    assert!(ack[0].starts_with(b"RBF\x01\x03\x00\x00\x00\x08JOIN_ACK"));
     let result = client(&broker).call("early.svc", b"ping", None, Some(Duration::from_secs(2)));
     assert!(
         matches!(result, Err(robot_bus::BusError::NoWorker { .. })),

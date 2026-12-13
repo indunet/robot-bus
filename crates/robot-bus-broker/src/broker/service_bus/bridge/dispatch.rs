@@ -1,13 +1,15 @@
 //! Request dispatch, reply delivery, and pending / corr-id bookkeeping.
 
-use crate::broker::rpc_link::RpcBackend;
+use super::{ServiceMetrics, State};
+use crate::broker::rpc_link;
 use crate::zmq::Socket;
 use anyhow::{Context, Result};
 use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::super::broker::{
-    ERR_CALL_TIMEOUT, ERR_NO_WORKER, ERR_WORKER_DIED, InFlightEntry, InFlightTable, WorkerRegistry,
+    ERR_CALL_TIMEOUT, ERR_NO_WORKER, ERR_WORKER_DIED, InFlightEntry, InFlightTable,
     build_client_reply, build_error_body,
 };
 use super::protocol::CMD_FED_CALL;
@@ -16,20 +18,9 @@ use super::remote::{
     make_corr_id, parse_link_broker_id,
 };
 
-fn clone_reply_target(t: &ReplyTarget) -> ReplyTarget {
-    match t {
-        ReplyTarget::Frontend { has_req_delim } => ReplyTarget::Frontend {
-            has_req_delim: *has_req_delim,
-        },
-        ReplyTarget::Peer { peer_idx } => ReplyTarget::Peer {
-            peer_idx: *peer_idx,
-        },
-    }
-}
-
 fn send_error_to_target(
     frontend: &Socket,
-    backend: &RpcBackend,
+    backend: &Socket,
     peers: &[PeerLink],
     target: &ReplyTarget,
     original_client_id: &[u8],
@@ -54,7 +45,7 @@ fn send_error_to_target(
 /// Hand a request to the chosen worker: a local / peer-DEALER worker through the backend
 /// ROUTER, or a service behind our own joining link through that link's DEALER.
 fn forward_to_worker(
-    backend: &RpcBackend,
+    backend: &Socket,
     peers: &[PeerLink],
     worker_id: &[u8],
     client_id: &[u8],
@@ -69,113 +60,179 @@ fn forward_to_worker(
         }
         return Ok(());
     }
+    let fields = [client_id, svc, req_id, body];
+    if is_fed_identity(worker_id) {
+        return rpc_link::send_to_peer(backend, worker_id, &fields, 0);
+    }
     backend
-        .send_to(worker_id, &[client_id, svc, req_id, body], 0)
+        .send_multipart(std::iter::once(worker_id).chain(fields), 0)
         .context("backend send forward")
 }
 
-pub(super) fn dispatch_request(
-    frontend: &Socket,
-    backend: &RpcBackend,
-    peers: &[PeerLink],
-    registry: &mut WorkerRegistry,
-    pending: &mut VecDeque<PendingRequest>,
-    corr: &mut HashMap<Vec<u8>, CorrEntry>,
-    in_flight: &mut InFlightTable,
-    broker_id: &str,
-    client_id: &[u8],
-    svc: &[u8],
-    svc_str: &str,
-    req_id: &[u8],
-    body: &[u8],
-    hop_path: &str,
-    reply_target: ReplyTarget,
-    peer_idx: Option<usize>,
-    has_req_delim: bool,
-    max_pending: usize,
-    metrics: Option<&std::sync::Arc<crate::broker::service_bus::ServiceMetrics>>,
-) -> Result<()> {
-    let hops_for_select = if hop_path.is_empty() {
-        broker_id.to_string()
-    } else {
-        hop_path.to_string()
-    };
+impl State {
+    pub(super) fn dispatch_request(
+        &mut self,
+        frontend: &Socket,
+        backend: &Socket,
+        client_id: &[u8],
+        service: &str,
+        req_id: &[u8],
+        body: &[u8],
+        hop_path: &str,
+        target: ReplyTarget,
+        metrics: Option<&Arc<ServiceMetrics>>,
+    ) -> Result<()> {
+        if self.try_dispatch_request(
+            backend, client_id, service, req_id, body, hop_path, target, metrics,
+        )? {
+            return Ok(());
+        }
+        if self.pending.len() >= self.max_pending {
+            if let Some(m) = metrics {
+                m.record_error(service);
+            }
+            let svc = service.as_bytes();
+            return send_error_to_target(
+                frontend,
+                backend,
+                &self.peers,
+                &target,
+                client_id,
+                svc,
+                req_id,
+                &build_error_body(ERR_NO_WORKER, svc),
+            );
+        }
+        self.pending.push_back(PendingRequest {
+            client_identity: client_id.to_vec(),
+            service: service.to_owned(),
+            request_id: req_id.to_vec(),
+            body: body.to_vec(),
+            target,
+            hop_path: hop_path.to_owned(),
+            queued_at: Instant::now(),
+        });
+        Ok(())
+    }
 
-    if let Some(worker_id) = registry.select_worker_avoiding_hops(svc_str, &hops_for_select) {
-        let need_corr =
-            is_fed_identity(&worker_id) || matches!(reply_target, ReplyTarget::Peer { .. });
-        let forward_client_id = if need_corr {
-            let cid = make_corr_id(&hops_for_select);
-            corr.insert(
-                cid.clone(),
-                CorrEntry {
-                    target: clone_reply_target(&reply_target),
-                    original_client_id: client_id.to_vec(),
+    /// Track a request only after selection, whether it arrived now or was queued.
+    fn try_dispatch_request(
+        &mut self,
+        backend: &Socket,
+        client_id: &[u8],
+        service: &str,
+        req_id: &[u8],
+        body: &[u8],
+        hop_path: &str,
+        target: ReplyTarget,
+        metrics: Option<&Arc<ServiceMetrics>>,
+    ) -> Result<bool> {
+        let hops = if hop_path.is_empty() {
+            &self.broker_id
+        } else {
+            hop_path
+        };
+        let Some(worker_id) = self.registry.select_worker_avoiding_hops(service, hops) else {
+            return Ok(false);
+        };
+        let svc = service.as_bytes();
+        let corr_id;
+        let forward_client_id = match target {
+            ReplyTarget::Frontend { has_req_delim } if !is_fed_identity(&worker_id) => {
+                self.in_flight.insert(InFlightEntry {
+                    client_identity: client_id.to_vec(),
+                    worker_identity: worker_id.clone(),
                     service: svc.to_vec(),
                     request_id: req_id.to_vec(),
-                    worker_identity: worker_id.clone(),
-                    queued_at: Instant::now(),
-                },
-            );
-            cid
-        } else {
-            in_flight.insert(InFlightEntry {
-                client_identity: client_id.to_vec(),
-                worker_identity: worker_id.clone(),
-                service: svc.to_vec(),
-                request_id: req_id.to_vec(),
-                has_req_delim,
-                started: Instant::now(),
-            });
-            client_id.to_vec()
+                    has_req_delim,
+                    started: Instant::now(),
+                });
+                client_id
+            }
+            _ => {
+                corr_id = make_corr_id(hops);
+                self.corr.insert(
+                    corr_id.clone(),
+                    CorrEntry {
+                        target,
+                        original_client_id: client_id.to_vec(),
+                        service: svc.to_vec(),
+                        request_id: req_id.to_vec(),
+                        worker_identity: worker_id.clone(),
+                        queued_at: Instant::now(),
+                    },
+                );
+                corr_id.as_slice()
+            }
         };
-
         if let Some(m) = metrics {
-            m.record_call_start(svc_str, client_id, req_id);
+            m.record_call_start(service, client_id, req_id);
         }
         forward_to_worker(
             backend,
-            peers,
+            &self.peers,
             &worker_id,
-            &forward_client_id,
+            forward_client_id,
             svc,
             req_id,
             body,
         )?;
-    } else if pending.len() < max_pending {
-        pending.push_back(PendingRequest {
-            client_identity: client_id.to_vec(),
-            service: svc.to_vec(),
-            request_id: req_id.to_vec(),
-            body: body.to_vec(),
-            has_req_delim,
-            hop_path: hops_for_select,
-            peer_idx,
-            queued_at: Instant::now(),
-        });
-    } else {
-        if let Some(m) = metrics {
-            m.record_error(svc_str);
-        }
-        let err = build_error_body(ERR_NO_WORKER, svc);
-        match peer_idx {
-            Some(idx) => {
-                peers[idx].send_reply(backend, client_id, svc, req_id, &err);
-            }
-            None => {
-                let reply = build_client_reply(client_id, svc, req_id, &err, has_req_delim);
-                frontend
-                    .send_multipart(reply, 0)
-                    .context("frontend send reject")?;
-            }
-        }
+        Ok(true)
     }
-    Ok(())
+
+    pub(super) fn retry_pending(
+        &mut self,
+        frontend: &Socket,
+        backend: &Socket,
+        now: Instant,
+        pending_timeout: Duration,
+        metrics: Option<&Arc<ServiceMetrics>>,
+    ) -> Result<()> {
+        // Visit each queued request once, preserving its original deadline.
+        for _ in 0..self.pending.len() {
+            let req = self
+                .pending
+                .pop_front()
+                .expect("queue length at start of pass");
+            if self.try_dispatch_request(
+                backend,
+                &req.client_identity,
+                &req.service,
+                &req.request_id,
+                &req.body,
+                &req.hop_path,
+                req.target,
+                metrics,
+            )? {
+                continue;
+            }
+            if now.duration_since(req.queued_at) > pending_timeout {
+                if let Some(m) = metrics {
+                    m.record_error(&req.service);
+                    m.record_pending_timeout(&req.service);
+                }
+                let svc = req.service.as_bytes();
+                send_error_to_target(
+                    frontend,
+                    backend,
+                    &self.peers,
+                    &req.target,
+                    &req.client_identity,
+                    svc,
+                    &req.request_id,
+                    &build_error_body(ERR_NO_WORKER, svc),
+                )?;
+            } else {
+                self.pending.push_back(req);
+            }
+        }
+        Ok(())
+    }
 }
 
 pub(super) fn deliver_reply(
     frontend: &Socket,
-    backend: &RpcBackend,
+    backend: &Socket,
     peers: &[PeerLink],
     worker_id: &[u8],
     corr: &mut HashMap<Vec<u8>, CorrEntry>,
@@ -184,7 +241,7 @@ pub(super) fn deliver_reply(
     svc: &[u8],
     req_id: &[u8],
     body: &[u8],
-    metrics: Option<&std::sync::Arc<crate::broker::service_bus::ServiceMetrics>>,
+    metrics: Option<&Arc<ServiceMetrics>>,
 ) -> Result<()> {
     if let Some(entry) = corr.remove(client_id) {
         match entry.target {
@@ -224,135 +281,25 @@ pub(super) fn deliver_reply(
     Ok(())
 }
 
-pub(super) fn retry_pending(
-    frontend: &Socket,
-    backend: &RpcBackend,
-    peers: &[PeerLink],
-    pending: &mut VecDeque<PendingRequest>,
-    registry: &mut WorkerRegistry,
-    corr: &mut HashMap<Vec<u8>, CorrEntry>,
-    in_flight: &mut InFlightTable,
-    broker_id: &str,
-    now: Instant,
-    pending_timeout: Duration,
-    max_pending: usize,
-    metrics: Option<&std::sync::Arc<crate::broker::service_bus::ServiceMetrics>>,
-) -> Result<()> {
-    let _ = max_pending;
-    let mut still = VecDeque::new();
-    while let Some(req) = pending.pop_front() {
-        let svc_str = match std::str::from_utf8(&req.service) {
-            Ok(s) => s.to_string(),
-            Err(_) => continue,
-        };
-        let hops = if req.hop_path.is_empty() {
-            broker_id.to_string()
-        } else {
-            req.hop_path.clone()
-        };
-        if let Some(worker_id) = registry.select_worker_avoiding_hops(&svc_str, &hops) {
-            let reply_target = if let Some(idx) = req.peer_idx {
-                ReplyTarget::Peer { peer_idx: idx }
-            } else {
-                ReplyTarget::Frontend {
-                    has_req_delim: req.has_req_delim,
-                }
-            };
-            let need_corr =
-                is_fed_identity(&worker_id) || matches!(reply_target, ReplyTarget::Peer { .. });
-            let forward_client_id = if need_corr {
-                let cid = make_corr_id(&hops);
-                corr.insert(
-                    cid.clone(),
-                    CorrEntry {
-                        target: reply_target,
-                        original_client_id: req.client_identity.clone(),
-                        service: req.service.clone(),
-                        request_id: req.request_id.clone(),
-                        worker_identity: worker_id.clone(),
-                        queued_at: Instant::now(),
-                    },
-                );
-                cid
-            } else {
-                in_flight.insert(InFlightEntry {
-                    client_identity: req.client_identity.clone(),
-                    worker_identity: worker_id.clone(),
-                    service: req.service.clone(),
-                    request_id: req.request_id.clone(),
-                    has_req_delim: req.has_req_delim,
-                    started: Instant::now(),
-                });
-                req.client_identity.clone()
-            };
-            if let Some(m) = metrics {
-                m.record_call_start(&svc_str, &req.client_identity, &req.request_id);
-            }
-            forward_to_worker(
-                backend,
-                peers,
-                &worker_id,
-                &forward_client_id,
-                &req.service,
-                &req.request_id,
-                &req.body,
-            )?;
-        } else if now.duration_since(req.queued_at) > pending_timeout {
-            if let Some(m) = metrics {
-                m.record_error(&svc_str);
-                m.record_pending_timeout(&svc_str);
-            }
-            let err = build_error_body(ERR_NO_WORKER, &req.service);
-            if let Some(idx) = req.peer_idx {
-                peers[idx].send_reply(
-                    backend,
-                    &req.client_identity,
-                    &req.service,
-                    &req.request_id,
-                    &err,
-                );
-            } else {
-                let reply = build_client_reply(
-                    &req.client_identity,
-                    &req.service,
-                    &req.request_id,
-                    &err,
-                    req.has_req_delim,
-                );
-                frontend
-                    .send_multipart(reply, 0)
-                    .context("frontend send pending reject")?;
-            }
-        } else {
-            still.push_back(req);
-        }
-    }
-    *pending = still;
-    Ok(())
-}
-
 /// Answer `RPC_TIMEOUT` for forwarded requests that got no reply within `call_timeout`.
 ///
-/// Covers local requests (`in_flight`) and federated ones (`corr`). The worker is
-/// released so its load count does not leak; a reply that arrives later is dropped
+/// Covers local requests (`in_flight`) and federated ones (`corr`). A reply that arrives later is dropped
 /// because the entry is gone. A zero `call_timeout` disables the limit.
 pub(super) fn expire_calls(
     frontend: &Socket,
-    backend: &RpcBackend,
+    backend: &Socket,
     peers: &[PeerLink],
-    registry: &mut WorkerRegistry,
     corr: &mut HashMap<Vec<u8>, CorrEntry>,
     in_flight: &mut InFlightTable,
     now: Instant,
     call_timeout: Duration,
-    metrics: Option<&std::sync::Arc<crate::broker::service_bus::ServiceMetrics>>,
+    metrics: Option<&Arc<ServiceMetrics>>,
 ) -> Result<()> {
     if call_timeout.is_zero() {
         return Ok(());
     }
     for e in in_flight.expire(now, call_timeout) {
         record_call_timeout(metrics, &e.service);
-        registry.release_worker(&e.worker_identity);
         let err = build_error_body(ERR_CALL_TIMEOUT, &e.service);
         let reply = build_client_reply(
             &e.client_identity,
@@ -374,7 +321,6 @@ pub(super) fn expire_calls(
     for key in expired {
         if let Some(entry) = corr.remove(&key) {
             record_call_timeout(metrics, &entry.service);
-            registry.release_worker(&entry.worker_identity);
             let err = build_error_body(ERR_CALL_TIMEOUT, &entry.service);
             send_error_to_target(
                 frontend,
@@ -391,10 +337,7 @@ pub(super) fn expire_calls(
     Ok(())
 }
 
-fn record_call_timeout(
-    metrics: Option<&std::sync::Arc<crate::broker::service_bus::ServiceMetrics>>,
-    service: &[u8],
-) {
+fn record_call_timeout(metrics: Option<&Arc<ServiceMetrics>>, service: &[u8]) {
     if let Some(m) = metrics {
         m.record_error(&String::from_utf8_lossy(service));
     }
@@ -409,19 +352,19 @@ pub(super) fn forget_link_refs(
     corr: &mut HashMap<Vec<u8>, CorrEntry>,
     idx: usize,
 ) {
-    pending.retain(|p| p.peer_idx != Some(idx));
+    pending.retain(|p| !matches!(p.target, ReplyTarget::Peer { peer_idx } if peer_idx == idx));
     corr.retain(|_, e| !matches!(e.target, ReplyTarget::Peer { peer_idx } if peer_idx == idx));
 }
 
 /// Reclaim corr + local in-flight entries for a dead worker identity.
 pub(super) fn reclaim_worker_inflight(
     frontend: &Socket,
-    backend: &RpcBackend,
+    backend: &Socket,
     peers: &[PeerLink],
     corr: &mut HashMap<Vec<u8>, CorrEntry>,
     in_flight: &mut InFlightTable,
     worker_identity: &[u8],
-    metrics: Option<&std::sync::Arc<crate::broker::service_bus::ServiceMetrics>>,
+    metrics: Option<&Arc<ServiceMetrics>>,
 ) -> Result<()> {
     for e in in_flight.evict_worker(worker_identity) {
         if let Some(m) = metrics {

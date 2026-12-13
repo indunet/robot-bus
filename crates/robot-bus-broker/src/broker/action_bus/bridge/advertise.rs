@@ -1,6 +1,6 @@
 //! Peer advertisement sync and federation heartbeats.
 
-use crate::broker::rpc_link::RpcBackend;
+use crate::zmq::Socket;
 use anyhow::Result;
 use std::collections::HashMap;
 
@@ -10,7 +10,7 @@ use super::remote::{PeerLink, RemoteActions};
 
 pub(super) fn sync_all_advertisements(
     peers: &mut [PeerLink],
-    backend: &RpcBackend,
+    backend: &Socket,
     registry: &WorkerRegistry,
     remote: &RemoteActions,
     broker_id: &str,
@@ -33,7 +33,7 @@ pub(super) fn sync_all_advertisements(
 
 fn sync_peer_advertisement(
     link: &mut PeerLink,
-    backend: &RpcBackend,
+    backend: &Socket,
     peer_idx: usize,
     snapshot: &[(String, String, String, Option<usize>)],
     broker_id: &str,

@@ -196,6 +196,7 @@ impl BrokerOptions {
         config.console.cors_origins.extend(self.cors_origins);
 
         if let Some(id) = self.broker_id.filter(|id| !id.is_empty()) {
+            super::validate_broker_id(&id)?;
             config.message.broker_id = id.clone();
             config.service.broker_id = id.clone();
             config.action.broker_id = id;
@@ -379,7 +380,7 @@ Message options:\n  \
 --message-fed-bind ADDR        Where other brokers join this one (default tcp://0.0.0.0:0; none = off)\n  \
 --message-snd-hwm N            Message send HWM\n  \
 --message-rcv-hwm N            Message receive HWM\n  \
---broker-id ID                 Hop-path id for message/service/action federation (default: random UUID)\n  \
+--broker-id ID                 Federation hop ID without commas (default: random UUID)\n  \
 --peer HOST:PORT               Join the broker at HOST:PORT's API listen (GET /api/v1/discover; repeatable).\n  \
                                One-sided: only this broker needs --peer; the running peer needs no\n  \
                                config or restart. Topics, services and actions work in both directions.\n  \
@@ -665,6 +666,14 @@ mod tests {
             .unwrap()
             .expect("config");
         assert!(config.message.fed_bind.is_empty());
+    }
+
+    #[test]
+    fn rejects_comma_in_broker_id() {
+        let err = parse_robot_bus_config(&args(&["--broker-id", "rack,a"]))
+            .err()
+            .unwrap();
+        assert!(err.to_string().contains("comma"));
     }
 
     #[test]

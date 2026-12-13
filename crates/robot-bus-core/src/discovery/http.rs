@@ -33,8 +33,8 @@ pub struct DiscoverResponse {
     /// `0` / absent: this broker has no such channel (older version).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub message_fed_port: u16,
-    /// Federation capabilities. [`FEDERATION_JOIN`]: a peer may join this broker
-    /// with a one-sided `--peer` (no configuration needed on this side).
+    /// Federation capabilities. A one-sided `--peer` requires [`FEDERATION_JOIN`]
+    /// and the `rbf1` single-frame RPC capability.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub federation: Vec<String>,
     /// Per-start identifier of this broker. Clients and federation peers use it to prove
@@ -51,7 +51,7 @@ fn is_zero(v: &u16) -> bool {
 }
 
 impl DiscoverResponse {
-    /// Whether the broker accepts one-sided federation joins.
+    /// Whether the broker advertises the Join handshake, regardless of RPC framing.
     pub fn supports_join(&self) -> bool {
         self.federation.iter().any(|c| c == FEDERATION_JOIN)
     }

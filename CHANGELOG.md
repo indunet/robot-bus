@@ -10,7 +10,9 @@ This release is due as 3.6.0 because of the first entry below.
 
 ### Breaking
 
-- Broker federation now requires Join. Upgrade the target first and enable its message federation port. Replace `--message-peer`, `--service-peer` and `--action-peer` with `--peer HOST:API_PORT` or the SDK `peers` list. The target must advertise `join` and a nonzero `messageFedPort`. Both one-sided and mutual configuration still work. Embedded Rust callers can use `apply_api_peers` in place of `apply_federation_opts`. Rebuild bindings together.
+- Broker federation now requires Join. Upgrade the brokers together and enable the target's message federation port. Replace `--message-peer`, `--service-peer` and `--action-peer` with `--peer HOST:API_PORT` or the SDK `peers` list. The target must advertise both `join` and `rbf1` and provide a nonzero `messageFedPort`. A target advertising only `join` is rejected at startup. Both one-sided and mutual configuration still work. Embedded Rust callers can use `apply_api_peers` in place of `apply_federation_opts`. Rebuild bindings together.
+
+- Broker IDs containing a comma now fail at startup because federation hop paths use commas as separators. Replace commas in configured IDs with hyphens or omit the ID to generate one.
 
 - The tank simulator and browser controls moved to [examples/tank_simulator](examples/tank_simulator/README.md). Remove `--no-tank`, the `demo-tank` feature and the corresponding SDK options. Run `just tank` separately. The demo now uses `/tank/*` and no longer needs the broker's session API. The console flags response now contains only `docsEnabled`.
 
@@ -24,13 +26,20 @@ This release is due as 3.6.0 because of the first entry below.
 
 - Removed the obsolete UDP discovery options and packet codec. Drop `--no-discovery`, `--discovery-addr`, `--discovery-port`, Rust's `DiscoveryConfig.enabled`, and the SDK arguments `no_discovery` / `noDiscovery`. Java callers using the old address and port constructor should pass the HTTP endpoint as `apiListen`. Recompile Java and Kotlin callers. C callers should zero-initialize `RobotBusBrokerOptions` and leave the reserved slot untouched. Use `GET /api/v1/discover` or `discovery::wait` instead of the removed protobuf `BrokerAnnounce`, datagram helpers, and multicast constants. HTTP discovery still returns the same data.
 
+### Deprecated
+
+- Rust callers can remove `WorkerRegistry::release_worker` calls for services and actions. The method remains available as a no-op. Selecting a worker does not reserve capacity.
+
 ### Fixed
+
+- Service and action readiness now follows remote routes in both directions of a federation link. Remote action servers used to appear unavailable, and withdrawn services could stay ready. Pending calls and goals now run before periodic route refreshes. The four built-in graph services stay local to each broker so their announcements cannot fill the default send queue.
 
 - Embedded brokers started through Python, Node.js or the C ABI (including C++, Java and Android) now honor `console_listen` / `consoleListen` as the shared HTTP and WebSocket address when `api_listen` / `apiListen` is omitted. Previously the broker could listen on the default interface and port. An explicit API address still takes precedence.
 - The C binding defers symbol stripping to release packaging. On macOS, stripping during the Cargo release build could misalign the Mach-O string table and prevent C++ and JVM clients from loading the library.
 - The native executor, the broker's WebSocket fan-out and the TypeScript client apply one topic filter rule, defined in `robot_bus_core::message_bus::topic_filter_matches` and mirrored by `topicFilterMatches`. The TypeScript `qosDepthForFilter` no longer counts topics that merely share a text prefix with the filter, such as `/imu_raw` for `/imu`.
-- A topic message was delivered twice when brokers were linked in a cycle, for example A→B, B→C and C→A. A message published on A reached C directly and again through B, so a subscriber on C saw it twice. The hop path stops a message from returning to a broker it has visited but cannot recognise two copies that arrived over different paths. The broker that first forwards a message now stamps it with its id, a per-start epoch and a sequence number, carried in the first element of the existing hop path (`id#epoch#seq`), and every broker drops later copies of a stamp it has already handled. The wire format has no new frame. Older brokers read the stamp as an unknown broker id and keep working, so a mixed cycle still delivers each message once to every upgraded broker, but an older broker does not deduplicate for its own subscribers. Each broker keeps an 8192-message window for up to 256 origins; a restarted origin starts a new window. Services and actions were not affected: a call or goal is routed to one worker, and the new tests confirm each runs once in a cycle.
-- A broker disconnecting during a service or action exchange could abort a peer inside libzmq. Upgraded brokers now pack messages destined for a federation DEALER into a single frame, keeping `IMMEDIATE` enabled. A disconnect may still lose an in-flight call. Client, worker and topic protocols are unchanged. Mixed-version links fall back to multipart; upgrade both ends for the fix. Builds no longer patch libzmq in the Cargo registry. If you built the earlier development snapshot, use a fresh `CARGO_HOME` and target directory to avoid reusing modified sources or artifacts.
+- A topic message was delivered twice when brokers were linked in a cycle, for example A→B, B→C and C→A. A message published on A reached C directly and again through B, so a subscriber on C saw it twice. The hop path stops a message from returning to a broker it has visited but cannot recognise two copies that arrived over different paths. The broker that first forwards a message now stamps it with its id, a per-start epoch and a sequence number, carried in the first element of the existing hop path (`id#epoch#seq`), and every broker drops later copies of a stamp it has already handled. The wire format has no new frame. Each broker keeps an 8192-message window for up to 256 origins; a restarted origin starts a new window. Services and actions were not affected: a call or goal is routed to one worker, and the new tests confirm each runs once in a cycle.
+- Outbound topic links now ignore data and subscription updates until they receive a valid `WELCOME`. Brokers also discard federated topic data without a valid origin stamp.
+- A broker disconnecting during a service or action exchange could abort a peer inside libzmq. Upgraded brokers now pack messages destined for a federation DEALER into a single frame, keeping `IMMEDIATE` enabled. A disconnect may still lose an in-flight call. Client, worker and topic protocols are unchanged. Federation DEALERs ignore multipart replies. Builds no longer patch libzmq in the Cargo registry. If you built the earlier development snapshot, use a fresh `CARGO_HOME` and target directory to avoid reusing modified sources or artifacts.
 - `RobotBusBroker::stop` could hang forever. The service and action brokers read their sockets with a blocking `recv` after `poll` reported them readable. When that readiness was stale, the broker thread blocked inside `recv`, never saw the shutdown flag, and `stop` waited for it indefinitely. It showed up in the new cycle tests as a test run that never finished (once in twelve runs), in a federated loop with a joined peer. These reads are now non-blocking, matching the `EAGAIN` case the code already handled, so a stale wake-up costs one extra poll.
 
 ### Testing
@@ -47,10 +56,6 @@ This release is due as 3.6.0 because of the first entry below.
 > **Release error.** The first entry below is a breaking change and was published in a patch release. Treat 3.5.1 as the boundary: a program that relied on prefix matching must change when it moves from 3.5.0 to 3.5.1. Breaking changes now wait for the next minor release (see `CONTRIBUTING.md`).
 
 ### Breaking
-
-- Broker federation now requires Join. Upgrade the target first and enable its message federation port. Replace `--message-peer`, `--service-peer` and `--action-peer` with `--peer HOST:API_PORT` or the SDK `peers` list. The target must advertise `join` and a nonzero `messageFedPort`. Both one-sided and mutual configuration still work. Embedded Rust callers can use `apply_api_peers` in place of `apply_federation_opts`. Rebuild bindings together.
-
-- The tank simulator and browser controls moved to [examples/tank_simulator](examples/tank_simulator/README.md). Remove `--no-tank`, the `demo-tank` feature and the corresponding SDK options. Run `just tank` separately. The demo now uses `/tank/*` and no longer needs the broker's session API. The console flags response now contains only `docsEnabled`.
 
 - Topic subscriptions match exact names. A filter ending in `/` (such as `/robot/`) still selects every topic under it. Before, any filter matched by raw prefix, so a subscription to `/imu` also received `/imu_raw` and `/imu/data`, and typed callbacks decoded the wrong messages. This applies to native nodes and to broker WebSocket subscriptions, and matches what the TypeScript WebSocket client already did. To keep receiving a whole namespace, subscribe with a trailing `/`.
 
@@ -72,10 +77,6 @@ This release is due as 3.6.0 because of the first entry below.
 
 ### Breaking
 
-- Broker federation now requires Join. Upgrade the target first and enable its message federation port. Replace `--message-peer`, `--service-peer` and `--action-peer` with `--peer HOST:API_PORT` or the SDK `peers` list. The target must advertise `join` and a nonzero `messageFedPort`. Both one-sided and mutual configuration still work. Embedded Rust callers can use `apply_api_peers` in place of `apply_federation_opts`. Rebuild bindings together.
-
-- The tank simulator and browser controls moved to [examples/tank_simulator](examples/tank_simulator/README.md). Remove `--no-tank`, the `demo-tank` feature and the corresponding SDK options. Run `just tank` separately. The demo now uses `/tank/*` and no longer needs the broker's session API. The console flags response now contains only `docsEnabled`.
-
 - The Rust `robot-bus` crate is now a facade over two new crates: `robot-bus-core` (client SDK, WebSocket RPC client, discovery, bundled libzmq) and `robot-bus-broker` (broker, federation, WebSocket server, monitoring API, console, tank demo). Every existing path still resolves (`robot_bus::Node`, `robot_bus::RobotBusBroker`, `robot_bus::broker::...`), and `robot_bus_broker` / `rbus` still install from `robot-bus`. `robot-bus` no longer has Cargo features, so `default-features = false` and `features = [...]` selections on it stop building. Migrate client-only programs to `robot-bus-core`. Select a smaller broker with `robot-bus-broker` and its `ws`, `console-api`, `console`, and `demo-tank` features (see [Build profiles](docs/en/build-profiles.md)). The WebSocket RPC client is always compiled into `robot-bus-core`. The `broker` feature is gone because `robot-bus-broker` is the broker, and `demo-tank` now implies `console-api`. The embedded console assets move to `crates/robot-bus-broker/assets/console/`; run `just console` as before. The `rbus` and `robot_bus_broker` binaries always include the console, so building them needs those assets.
 - `NodeOptions::console_url`, `Node::console_url()`, and the discovery announce field `console_url` are now `api_url`. The protobuf field number is still 10. TypeScript `WsNodeOptions.consoleUrl` is `apiUrl`; passing `null` still turns off topology registration. Readiness (`wait_for_service`, `wait_for_action_server`, and the TypeScript equivalents) no longer polls `GET /api/v1/services|actions`. It calls `/robot_bus/graph/lookup` and listens on `/robot_bus/graph/availability`. Topic-type registration replies with `TopicTypeRegisterResult` (`created`, `unchanged`, `conflict`, `replaced`).
 
@@ -92,19 +93,11 @@ This release is due as 3.6.0 because of the first entry below.
 
 ### Breaking
 
-- Broker federation now requires Join. Upgrade the target first and enable its message federation port. Replace `--message-peer`, `--service-peer` and `--action-peer` with `--peer HOST:API_PORT` or the SDK `peers` list. The target must advertise `join` and a nonzero `messageFedPort`. Both one-sided and mutual configuration still work. Embedded Rust callers can use `apply_api_peers` in place of `apply_federation_opts`. Rebuild bindings together.
-
-- The tank simulator and browser controls moved to [examples/tank_simulator](examples/tank_simulator/README.md). Remove `--no-tank`, the `demo-tank` feature and the corresponding SDK options. Run `just tank` separately. The demo now uses `/tank/*` and no longer needs the broker's session API. The console flags response now contains only `docsEnabled`.
-
 - Removed the unused C ABI `robot_bus_ros2_available()` (it always returned 0) and the `robot-bus-cpp` Cargo feature `ros2`. The C++ bridge stays native rclcpp; check `robot_bus::ros2_available()`.
 
 ## [3.4.1]
 
 ### Breaking
-
-- Broker federation now requires Join. Upgrade the target first and enable its message federation port. Replace `--message-peer`, `--service-peer` and `--action-peer` with `--peer HOST:API_PORT` or the SDK `peers` list. The target must advertise `join` and a nonzero `messageFedPort`. Both one-sided and mutual configuration still work. Embedded Rust callers can use `apply_api_peers` in place of `apply_federation_opts`. Rebuild bindings together.
-
-- The tank simulator and browser controls moved to [examples/tank_simulator](examples/tank_simulator/README.md). Remove `--no-tank`, the `demo-tank` feature and the corresponding SDK options. Run `just tank` separately. The demo now uses `/tank/*` and no longer needs the broker's session API. The console flags response now contains only `docsEnabled`.
 
 - ROS 2 bridge actions replace `.timeout()` with `.accept_timeout()` and `.result_timeout()`. Acceptance defaults to 30s and is one shared deadline for discovering the server and accepting the goal, in Rust, Python, and C++. The result timeout defaults to unlimited, so a goal such as Nav2 navigation is not cancelled at 30s. Set `.result_timeout(...)` to cap execution; on expiry the bridge cancels the goal. `ACTION_CALL_TIMEOUT` is now `ACTION_ACCEPT_TIMEOUT` (`kActionAcceptTimeoutSecs` in C++). `ActionWireContext.timeout` / `timeout_secs` is now `accept_timeout` and `result_timeout`.
 
@@ -122,10 +115,6 @@ This release is due as 3.6.0 because of the first entry below.
 ## [3.4.0]
 
 ### Breaking
-
-- Broker federation now requires Join. Upgrade the target first and enable its message federation port. Replace `--message-peer`, `--service-peer` and `--action-peer` with `--peer HOST:API_PORT` or the SDK `peers` list. The target must advertise `join` and a nonzero `messageFedPort`. Both one-sided and mutual configuration still work. Embedded Rust callers can use `apply_api_peers` in place of `apply_federation_opts`. Rebuild bindings together.
-
-- The tank simulator and browser controls moved to [examples/tank_simulator](examples/tank_simulator/README.md). Remove `--no-tank`, the `demo-tank` feature and the corresponding SDK options. Run `just tank` separately. The demo now uses `/tank/*` and no longer needs the broker's session API. The console flags response now contains only `docsEnabled`.
 
 - ROS 2 bridge (Rust, Python, C++): `TopicQos` is split into `RosQos` (ROS endpoints) and `BusQos` (bus endpoints, depth only). `.add()` no longer fails; `build()` validates every route and reports all problems together, including duplicate routes, a topic bridged in both directions, and a service or action served twice.
 - Bridge service and action mappers are protobuf-typed: the bridge owns the byte encoding. Rust `TypedServiceMapper` / `TypedActionMapper` gain `BusReq` / `BusResp` and `BusGoal` / `BusFeedback` / `BusResultMsg`, Python mappers subclass `ServiceMapper` / `ActionMapper`, C++ mappers declare `using BusReq = ...`. The string-dispatching default `attach`, `lookup_topic_mapper*`, `dynamic_rpc`, `typed_rpc`, `spin`, `RefTopicMapper` and the Rust `DropStats` type are removed. `drop_stats()` sums per-route health.
@@ -185,10 +174,6 @@ This release is due as 3.6.0 because of the first entry below.
 
 ### Breaking
 
-- Broker federation now requires Join. Upgrade the target first and enable its message federation port. Replace `--message-peer`, `--service-peer` and `--action-peer` with `--peer HOST:API_PORT` or the SDK `peers` list. The target must advertise `join` and a nonzero `messageFedPort`. Both one-sided and mutual configuration still work. Embedded Rust callers can use `apply_api_peers` in place of `apply_federation_opts`. Rebuild bindings together.
-
-- The tank simulator and browser controls moved to [examples/tank_simulator](examples/tank_simulator/README.md). Remove `--no-tank`, the `demo-tank` feature and the corresponding SDK options. Run `just tank` separately. The demo now uses `/tank/*` and no longer needs the broker's session API. The console flags response now contains only `docsEnabled`.
-
 - `BusError::Zmq` now carries `robot_bus::ZmqError`. Replace `zmq::Error::EAGAIN` with `robot_bus::ZmqError::EAGAIN` in matches. Use `raw_code()` for the libzmq error code. For `Context::clone_zmq()`, low-level transport helpers, and socket options, use the context and socket types under `robot_bus::zmq_helpers`.
 - Android links `protobuf-javalite` instead of `protobuf-java`, and its generated messages are lite. Code that used descriptors, JSON conversion, or other full-runtime APIs on those classes needs to change. The Java (non-Android) SDK still uses the full runtime.
 
@@ -204,10 +189,6 @@ This release is due as 3.6.0 because of the first entry below.
 
 ### Breaking
 
-- Broker federation now requires Join. Upgrade the target first and enable its message federation port. Replace `--message-peer`, `--service-peer` and `--action-peer` with `--peer HOST:API_PORT` or the SDK `peers` list. The target must advertise `join` and a nonzero `messageFedPort`. Both one-sided and mutual configuration still work. Embedded Rust callers can use `apply_api_peers` in place of `apply_federation_opts`. Rebuild bindings together.
-
-- The tank simulator and browser controls moved to [examples/tank_simulator](examples/tank_simulator/README.md). Remove `--no-tank`, the `demo-tank` feature and the corresponding SDK options. Run `just tank` separately. The demo now uses `/tank/*` and no longer needs the broker's session API. The console flags response now contains only `docsEnabled`.
-
 - HTTP discovery now returns six numeric TCP data ports instead of endpoint strings or API URLs. Clients and `--peer` reuse the host they contacted. Only an explicit `--advertise-host` adds a TCP host override. WebSocket discovery reuses the requested API URL. Upgrade brokers and discovery clients together.
 
 ### Changed
@@ -217,10 +198,6 @@ This release is due as 3.6.0 because of the first entry below.
 ## [3.0.0] - 2026-11-23
 
 ### Breaking
-
-- Broker federation now requires Join. Upgrade the target first and enable its message federation port. Replace `--message-peer`, `--service-peer` and `--action-peer` with `--peer HOST:API_PORT` or the SDK `peers` list. The target must advertise `join` and a nonzero `messageFedPort`. Both one-sided and mutual configuration still work. Embedded Rust callers can use `apply_api_peers` in place of `apply_federation_opts`. Rebuild bindings together.
-
-- The tank simulator and browser controls moved to [examples/tank_simulator](examples/tank_simulator/README.md). Remove `--no-tank`, the `demo-tank` feature and the corresponding SDK options. Run `just tank` separately. The demo now uses `/tank/*` and no longer needs the broker's session API. The console flags response now contains only `docsEnabled`.
 
 - The Rust crate is now a workspace. `robot-bus` stays the one crate users install: it holds the client SDK (Node, executors, topic / service / action, discovery) and the broker, WebSocket server, console, tank demo, and `rbus` CLI. `robot-bus-msgs` holds the generated messages and is re-exported by `robot-bus`. `robot-bus-ros2` is the ROS 2 bridge and is not published.
 - `robot_bus::ros2_bridge` moved to the separate `robot-bus-ros2` crate. Programs that use the bridge depend on `robot-bus-ros2`. Other Rust code keeps its imports, including `robot_bus::RobotBusBroker`.

@@ -423,3 +423,41 @@ fn client_xsub_does_not_accept_old_federation_frames() {
     assert_eq!(body, b"current");
     broker.stop().unwrap();
 }
+
+#[test]
+fn outbound_link_ignores_data_until_welcome() {
+    let _guard = lock_brokers();
+    let ctx = zmq::Context::new();
+    let peer = ctx.socket(zmq::SocketType::ROUTER).unwrap();
+    peer.set_rcvtimeo(3000).unwrap();
+    peer.bind("tcp://127.0.0.1:*").unwrap();
+    let mut cfg = crate::common::ephemeral_robot_bus_config();
+    cfg.message.peers.push(robot_bus::MessagePeer {
+        broker_id: "peer".into(),
+        fed: peer.get_last_endpoint().unwrap().unwrap(),
+    });
+    let broker = RobotBusBroker::start(cfg).unwrap();
+    let sub = subscriber(&broker, "handshake");
+    // Wait for the local subscription independently of the peer handshake.
+    let publ = publisher(&broker);
+    publish_until_received(&publ, "handshake", &sub, b"local");
+    let hello = peer.recv_multipart(0).unwrap();
+    assert_eq!(hello[1], b"HELLO");
+    let id = hello[0].as_slice();
+    let send_data = |hops: &[u8], payload: &[u8]| {
+        peer.send_multipart([id, b"DATA", b"handshake", hops, payload], 0)
+            .unwrap();
+    };
+    send_data(b"peer#01234567#1", b"early");
+    peer.send_multipart([id, b"WELCOME", b"peer", b""], 0)
+        .unwrap();
+    send_data(b"peer#01234567#2", b"invalid");
+    peer.send_multipart([id, b"WELCOME", b"peer", b"epoch"], 0)
+        .unwrap();
+    send_data(b"peer", b"unstamped");
+    send_data(b"peer#01234567#3", b"joined");
+    // The pipe preserves order, so an early message would arrive first.
+    let (_, payload) = sub.receive(Some(Duration::from_secs(2))).unwrap();
+    assert_eq!(payload, b"joined");
+    broker.stop().unwrap();
+}

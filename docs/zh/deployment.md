@@ -86,7 +86,9 @@ python -m robot_bus.broker --tcp-only \
 | 15662 / 15663 | Service frontend / backend | 原生调用端 / 服务端 |
 | 15664 / 15665 | Action frontend / backend | 原生调用端 / 服务端 |
 
-原生客户端沿用访问 `/discover` 的 IP 或域名，从响应中取六个数字数据端口。使用 `--peer` 的 Broker 要求对端声明 `join` 能力并提供非零的 `messageFedPort`。broker 默认不推断也不返回主机地址。排查时请从客户端检查**入口主机加数据端口**是否可达。broker 与使用发现功能的客户端要一起升级；旧版端点字符串格式不再受支持。
+原生客户端沿用访问 `/discover` 的 IP 或域名，从响应中取六个数字数据端口。使用 `--peer` 的 Broker 要求对端同时声明 `join` 和 `rbf1` 能力并提供非零的 `messageFedPort`。broker 默认不推断也不返回主机地址。排查时请从客户端检查**入口主机加数据端口**是否可达。broker 与使用发现功能的客户端要一起升级；旧版端点字符串格式不再受支持。
+
+指定 `--broker-id` 时请避开英文逗号。联邦路由用英文逗号分隔经过的 Broker ID。省略该参数时会自动生成 UUID。
 
 JSON 端口字段为 `messageXsubPort`、`messageXpubPort`、`serviceFrontendPort`、`serviceBackendPort`、`actionFrontendPort` 和 `actionBackendPort`。
 

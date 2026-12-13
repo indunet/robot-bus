@@ -77,6 +77,7 @@ fn monitoring_works_without_demo_endpoints() {
         .unwrap();
     assert_eq!(discovery["brokerId"], broker.discover.broker_id);
     assert!(discovery["messageXpubPort"].as_u64().unwrap() > 0);
+    assert_eq!(discovery["federation"], serde_json::json!(["join", "rbf1"]));
     assert!(discovery.get("consoleUrl").is_none());
     let root = ureq::get(&base).call();
     #[cfg(feature = "console")]

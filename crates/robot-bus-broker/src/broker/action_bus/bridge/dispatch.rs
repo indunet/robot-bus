@@ -1,181 +1,189 @@
 //! Goal dispatch, cancel, reply delivery, and pending-queue retry.
 
-use crate::broker::rpc_link::RpcBackend;
+use super::{ActionMetrics, State};
+use crate::broker::rpc_link;
 use crate::zmq::{self, Socket};
 use anyhow::{Context, Result};
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::super::broker::{
-    GoalEntry, GoalReply, GoalTable, WorkerRegistry, build_client_reply, build_error_body,
-    build_worker_cancel, build_worker_goal, extend_hops, hop_contains,
+    GoalEntry, GoalReply, GoalTable, build_client_reply, build_error_body, build_worker_cancel,
+    build_worker_goal,
 };
 use super::protocol::{
     ERR_CANCELLED, ERR_GOAL_TIMEOUT, ERR_NO_GOAL, ERR_NO_WORKER, ERR_WORKER_DIED, KIND_CANCEL,
     KIND_GOAL, KIND_RESULT, MAX_PENDING,
 };
-use super::remote::{PeerLink, PendingGoal, RemoteActions, RemoteRoute};
+use super::remote::{PeerLink, PendingGoal};
 
-pub(super) fn select_remote<'a>(
-    remote: &'a RemoteActions,
-    remote_rr: &mut HashMap<String, usize>,
-    action: &str,
-    hop_path: &str,
-) -> Option<&'a RemoteRoute> {
-    let list = remote.by_action.get(action)?;
-    let candidates: Vec<usize> = list
-        .iter()
-        .enumerate()
-        .filter(|(_, r)| {
-            !hop_contains(hop_path, &r.origin_broker_id)
-                && !r
-                    .hop_path
-                    .split(',')
-                    .any(|h| !h.is_empty() && hop_contains(hop_path, h))
-        })
-        .map(|(i, _)| i)
-        .collect();
-    if candidates.is_empty() {
-        return None;
-    }
-    let cursor = remote_rr.entry(action.to_string()).or_insert(0);
-    let pick = candidates[*cursor % candidates.len()];
-    *cursor = (*cursor + 1) % candidates.len();
-    Some(&list[pick])
-}
-
-pub(super) fn dispatch_goal(
-    frontend: &Socket,
-    backend: &RpcBackend,
-    peers: &mut [PeerLink],
-    registry: &mut WorkerRegistry,
-    remote: &mut RemoteActions,
-    goals: &mut GoalTable,
-    pending: &mut VecDeque<PendingGoal>,
-    remote_rr: &mut HashMap<String, usize>,
-    broker_id: &str,
-    client_id: &[u8],
-    action: &[u8],
-    goal_id: &[u8],
-    body: &[u8],
-    hop_path: &str,
-    reply: GoalReply,
-    metrics: Option<&std::sync::Arc<crate::broker::action_bus::ActionMetrics>>,
-) -> Result<()> {
-    let act_str = match std::str::from_utf8(action) {
-        Ok(s) => s.to_string(),
-        Err(_) => return Ok(()),
-    };
-    // A duplicate goal_id would steal the earlier goal's replies; reject it so the client unblocks.
-    if !goals.can_accept(goal_id) || pending.iter().any(|p| p.goal_id == goal_id) {
-        if let Some(m) = metrics {
-            m.record_error(&act_str, Some(goal_id));
-        }
-        return send_error_result(
-            frontend,
-            backend,
-            peers,
-            &reply,
-            client_id,
-            action,
-            goal_id,
-            ERR_NO_GOAL,
-        );
-    }
-    let hops_for_select = if hop_path.is_empty() {
-        broker_id.to_string()
-    } else {
-        hop_path.to_string()
-    };
-
-    // Local first.
-    if registry.worker_count(&act_str) > 0 {
-        if let Some(worker_id) = registry.select_worker(&act_str) {
-            goals.insert_full(
-                goal_id.to_vec(),
-                client_id.to_vec(),
-                worker_id.clone(),
-                action.to_vec(),
-                clone_reply(&reply),
-                None,
-            );
+impl State {
+    pub(super) fn dispatch_goal(
+        &mut self,
+        frontend: &Socket,
+        backend: &Socket,
+        frames: [&[u8]; 4],
+        hop_path: &str,
+        reply: GoalReply,
+        metrics: Option<&Arc<ActionMetrics>>,
+    ) -> Result<()> {
+        let [client_id, action, goal_id, body] = frames;
+        let Ok(name) = std::str::from_utf8(action) else {
+            return Ok(());
+        };
+        // A duplicate goal_id would steal the earlier goal's replies.
+        if !self.goals.can_accept(goal_id) || self.pending.iter().any(|p| p.goal_id == goal_id) {
             if let Some(m) = metrics {
-                m.record_run_start(&act_str, goal_id);
+                m.record_error(name, Some(goal_id));
             }
-            let fwd = build_worker_goal(&worker_id, client_id, action, goal_id, body);
-            backend
-                .socket
-                .send_multipart(fwd, 0)
-                .context("backend send goal")?;
+            return send_error_result(
+                frontend,
+                backend,
+                &self.peers,
+                &reply,
+                client_id,
+                action,
+                goal_id,
+                ERR_NO_GOAL,
+            );
+        }
+        if self.try_dispatch_goal(
+            backend, client_id, name, goal_id, body, hop_path, &reply, metrics,
+        )? {
             return Ok(());
         }
-    }
-
-    // Remote.
-    if let Some(route) = select_remote(remote, remote_rr, &act_str, &hops_for_select) {
-        let peer_idx = route.peer_idx;
-        let out_hop = extend_hops(&hops_for_select, broker_id);
-        goals.insert_full(
-            goal_id.to_vec(),
-            client_id.to_vec(),
-            Vec::new(),
-            action.to_vec(),
-            clone_reply(&reply),
-            Some(peer_idx),
-        );
-        if let Some(m) = metrics {
-            m.record_run_start(&act_str, goal_id);
+        if self.pending.len() >= MAX_PENDING {
+            if let Some(m) = metrics {
+                m.record_error(name, None);
+            }
+            return send_error_result(
+                frontend,
+                backend,
+                &self.peers,
+                &reply,
+                client_id,
+                action,
+                goal_id,
+                ERR_NO_WORKER,
+            );
         }
-        peers[peer_idx].send(
-            backend,
-            &[action, goal_id, KIND_GOAL, out_hop.as_bytes(), body],
-        );
-        return Ok(());
-    }
-
-    if pending.len() < MAX_PENDING {
-        pending.push_back(PendingGoal {
+        self.pending.push_back(PendingGoal {
             client_identity: client_id.to_vec(),
-            action: action.to_vec(),
+            action: name.to_owned(),
             goal_id: goal_id.to_vec(),
             body: body.to_vec(),
-            hop_path: hops_for_select,
-            reply: clone_reply(&reply),
+            hop_path: hop_path.to_owned(),
+            reply,
             queued_at: Instant::now(),
         });
-    } else {
-        if let Some(m) = metrics {
-            m.record_error(&act_str, None);
-        }
-        send_error_result(
-            frontend,
-            backend,
-            peers,
-            &reply,
-            client_id,
-            action,
-            goal_id,
-            ERR_NO_WORKER,
-        )?;
+        Ok(())
     }
-    Ok(())
-}
 
-pub(super) fn clone_reply(r: &GoalReply) -> GoalReply {
-    match r {
-        GoalReply::Frontend => GoalReply::Frontend,
-        GoalReply::FedBackend { identity } => GoalReply::FedBackend {
-            identity: identity.clone(),
-        },
-        GoalReply::FedDealer { peer_idx } => GoalReply::FedDealer {
-            peer_idx: *peer_idx,
-        },
+    /// Both fresh and queued goals prefer a local worker, then a loop-free peer.
+    fn try_dispatch_goal(
+        &mut self,
+        backend: &Socket,
+        client_id: &[u8],
+        name: &str,
+        goal_id: &[u8],
+        body: &[u8],
+        hop_path: &str,
+        reply: &GoalReply,
+        metrics: Option<&Arc<ActionMetrics>>,
+    ) -> Result<bool> {
+        let action = name.as_bytes();
+        let hops = if hop_path.is_empty() {
+            &self.broker_id
+        } else {
+            hop_path
+        };
+        let (worker_id, via_peer) = if let Some(worker) = self.registry.select_worker(name) {
+            (worker, None)
+        } else if let Some(peer) = self.remote.select_peer(name, hops) {
+            (Vec::new(), Some(peer))
+        } else {
+            return Ok(false);
+        };
+        self.goals.insert_full(
+            goal_id.to_vec(),
+            client_id.to_vec(),
+            worker_id.clone(),
+            action.to_vec(),
+            reply.clone(),
+            via_peer,
+        );
+        if let Some(m) = metrics {
+            m.record_run_start(name, goal_id);
+        }
+        if let Some(idx) = via_peer {
+            // The incoming path already includes this broker.
+            self.peers[idx].send(
+                backend,
+                &[action, goal_id, KIND_GOAL, hops.as_bytes(), body],
+            );
+        } else {
+            let fwd = build_worker_goal(&worker_id, client_id, action, goal_id, body);
+            backend
+                .send_multipart(fwd, 0)
+                .context("backend send goal")?;
+        }
+        Ok(true)
+    }
+
+    pub(super) fn retry_pending(
+        &mut self,
+        frontend: &Socket,
+        backend: &Socket,
+        now: Instant,
+        pending_timeout: Duration,
+        metrics: Option<&Arc<ActionMetrics>>,
+    ) -> Result<()> {
+        // Visit each queued goal once, preserving its original deadline.
+        for _ in 0..self.pending.len() {
+            let req = self
+                .pending
+                .pop_front()
+                .expect("queue length at start of pass");
+            if self.goals.can_accept(&req.goal_id)
+                && self.try_dispatch_goal(
+                    backend,
+                    &req.client_identity,
+                    &req.action,
+                    &req.goal_id,
+                    &req.body,
+                    &req.hop_path,
+                    &req.reply,
+                    metrics,
+                )?
+            {
+                continue;
+            }
+            if now.duration_since(req.queued_at) > pending_timeout {
+                if let Some(m) = metrics {
+                    m.record_error(&req.action, None);
+                }
+                send_error_result(
+                    frontend,
+                    backend,
+                    &self.peers,
+                    &req.reply,
+                    &req.client_identity,
+                    req.action.as_bytes(),
+                    &req.goal_id,
+                    ERR_NO_WORKER,
+                )?;
+            } else {
+                self.pending.push_back(req);
+            }
+        }
+        Ok(())
     }
 }
 
 pub(super) fn handle_cancel(
     frontend: &Socket,
-    backend: &RpcBackend,
+    backend: &Socket,
     peers: &mut [PeerLink],
     goals: &GoalTable,
     pending: &mut VecDeque<PendingGoal>,
@@ -184,7 +192,7 @@ pub(super) fn handle_cancel(
     goal_id: &[u8],
     body: &[u8],
     reply: GoalReply,
-    metrics: Option<&std::sync::Arc<crate::broker::action_bus::ActionMetrics>>,
+    metrics: Option<&Arc<ActionMetrics>>,
 ) -> Result<()> {
     // Goal ids are chosen by clients, so only the client that sent the goal may cancel it.
     if let Some(pos) = pending
@@ -193,10 +201,8 @@ pub(super) fn handle_cancel(
     {
         let req = pending.remove(pos).expect("position just found");
         if let Some(m) = metrics {
-            if let Ok(name) = std::str::from_utf8(&req.action) {
-                m.record_error(name, Some(&req.goal_id));
-                m.record_cancelled(name);
-            }
+            m.record_error(&req.action, Some(&req.goal_id));
+            m.record_cancelled(&req.action);
         }
         send_error_result(
             frontend,
@@ -204,7 +210,7 @@ pub(super) fn handle_cancel(
             peers,
             &req.reply,
             &req.client_identity,
-            &req.action,
+            req.action.as_bytes(),
             &req.goal_id,
             ERR_CANCELLED,
         )?;
@@ -223,7 +229,6 @@ pub(super) fn handle_cancel(
         } else if !entry.worker_identity.is_empty() {
             let fwd = build_worker_cancel(&entry.worker_identity, client_id, action, goal_id, body);
             backend
-                .socket
                 .send_multipart(fwd, 0)
                 .context("backend send cancel")?;
         }
@@ -249,15 +254,14 @@ pub(super) fn handle_cancel(
 
 pub(super) fn deliver_goal_reply(
     frontend: &Socket,
-    backend: &RpcBackend,
+    backend: &Socket,
     peers: &[PeerLink],
-    registry: &mut WorkerRegistry,
     goals: &mut GoalTable,
     goal_id: &[u8],
     action: &[u8],
     kind: &[u8],
     body: &[u8],
-    metrics: Option<&std::sync::Arc<crate::broker::action_bus::ActionMetrics>>,
+    metrics: Option<&Arc<ActionMetrics>>,
 ) -> Result<()> {
     let Some(entry) = goals.get(goal_id) else {
         return Ok(());
@@ -271,7 +275,8 @@ pub(super) fn deliver_goal_reply(
         }
         GoalReply::FedBackend { identity } => {
             // Reply toward the peer that sent us the goal (via backend ROUTER).
-            let _ = backend.send_to(
+            let _ = rpc_link::send_to_peer(
+                backend,
                 identity,
                 &[
                     action, goal_id, kind, b"", // hop unused on return
@@ -286,15 +291,9 @@ pub(super) fn deliver_goal_reply(
     }
 
     if kind == KIND_RESULT {
-        if let Some(entry) = goals.remove(goal_id) {
-            if !entry.worker_identity.is_empty() {
-                registry.release_worker(&entry.worker_identity);
-            }
-            if let Some(m) = metrics {
-                if let Ok(name) = std::str::from_utf8(action) {
-                    m.record_run_ok(name, goal_id);
-                }
-            }
+        goals.remove(goal_id);
+        if let (Some(m), Ok(name)) = (metrics, std::str::from_utf8(action)) {
+            m.record_run_ok(name, goal_id);
         }
     }
     Ok(())
@@ -302,7 +301,7 @@ pub(super) fn deliver_goal_reply(
 
 pub(super) fn send_error_result(
     frontend: &Socket,
-    backend: &RpcBackend,
+    backend: &Socket,
     peers: &[PeerLink],
     reply: &GoalReply,
     client_id: &[u8],
@@ -319,7 +318,8 @@ pub(super) fn send_error_result(
                 .context("frontend send error result")?;
         }
         GoalReply::FedBackend { identity } => {
-            let _ = backend.send_to(
+            let _ = rpc_link::send_to_peer(
+                backend,
                 identity,
                 &[action, goal_id, KIND_RESULT, b"", err.as_slice()],
                 zmq::DONTWAIT,
@@ -335,18 +335,17 @@ pub(super) fn send_error_result(
     Ok(())
 }
 
-/// Fail goals that ran longer than `goal_timeout`: answer `RPC_TIMEOUT`, release the worker
+/// Fail goals that ran longer than `goal_timeout`: answer `RPC_TIMEOUT`
 /// and ask whoever runs the goal to cancel it. A late reply is dropped because the goal is
 /// gone from the table. A zero `goal_timeout` disables the limit.
 pub(super) fn expire_goals(
     frontend: &Socket,
-    backend: &RpcBackend,
+    backend: &Socket,
     peers: &[PeerLink],
-    registry: &mut WorkerRegistry,
     goals: &mut GoalTable,
     now: Instant,
     goal_timeout: Duration,
-    metrics: Option<&std::sync::Arc<crate::broker::action_bus::ActionMetrics>>,
+    metrics: Option<&Arc<ActionMetrics>>,
 ) -> Result<()> {
     if goal_timeout.is_zero() {
         return Ok(());
@@ -358,7 +357,6 @@ pub(super) fn expire_goals(
         if let Some(peer_idx) = e.via_peer {
             peers[peer_idx].send(backend, &[&e.action, &e.goal_id, KIND_CANCEL, b"", b""]);
         } else if !e.worker_identity.is_empty() {
-            registry.release_worker(&e.worker_identity);
             let cancel = build_worker_cancel(
                 &e.worker_identity,
                 &e.client_identity,
@@ -366,7 +364,7 @@ pub(super) fn expire_goals(
                 &e.goal_id,
                 b"",
             );
-            let _ = backend.socket.send_multipart(cancel, zmq::DONTWAIT);
+            let _ = backend.send_multipart(cancel, zmq::DONTWAIT);
         }
         send_error_result(
             frontend,
@@ -384,10 +382,10 @@ pub(super) fn expire_goals(
 
 pub(super) fn send_died_results(
     frontend: &Socket,
-    backend: &RpcBackend,
+    backend: &Socket,
     peers: &[PeerLink],
     dropped: Vec<GoalEntry>,
-    metrics: Option<&std::sync::Arc<crate::broker::action_bus::ActionMetrics>>,
+    metrics: Option<&Arc<ActionMetrics>>,
 ) -> Result<()> {
     for e in dropped {
         if let Some(m) = metrics {
@@ -409,7 +407,8 @@ pub(super) fn send_died_results(
                     .context("frontend send worker-died")?;
             }
             GoalReply::FedBackend { identity } => {
-                let _ = backend.send_to(
+                let _ = rpc_link::send_to_peer(
+                    backend,
                     identity,
                     &[
                         e.action.as_slice(),
@@ -438,125 +437,9 @@ pub(super) fn send_died_results(
     Ok(())
 }
 
-pub(super) fn retry_pending(
-    frontend: &Socket,
-    backend: &RpcBackend,
-    peers: &mut [PeerLink],
-    pending: &mut VecDeque<PendingGoal>,
-    registry: &mut WorkerRegistry,
-    remote: &mut RemoteActions,
-    goals: &mut GoalTable,
-    remote_rr: &mut HashMap<String, usize>,
-    broker_id: &str,
-    now: Instant,
-    pending_timeout: Duration,
-    metrics: Option<&std::sync::Arc<crate::broker::action_bus::ActionMetrics>>,
-) -> Result<()> {
-    let mut still = VecDeque::new();
-    while let Some(req) = pending.pop_front() {
-        let act_str = match std::str::from_utf8(&req.action) {
-            Ok(s) => s.to_string(),
-            Err(_) => continue,
-        };
-        let mut dispatched = false;
-        // The table can fill up while this goal waits; it then stays queued until timeout.
-        let admissible = goals.can_accept(&req.goal_id);
-        if admissible && registry.worker_count(&act_str) > 0 {
-            if let Some(worker_id) = registry.select_worker(&act_str) {
-                goals.insert_full(
-                    req.goal_id.clone(),
-                    req.client_identity.clone(),
-                    worker_id.clone(),
-                    req.action.clone(),
-                    clone_reply(&req.reply),
-                    None,
-                );
-                if let Some(m) = metrics {
-                    m.record_run_start(&act_str, &req.goal_id);
-                }
-                let fwd = build_worker_goal(
-                    &worker_id,
-                    &req.client_identity,
-                    &req.action,
-                    &req.goal_id,
-                    &req.body,
-                );
-                backend
-                    .socket
-                    .send_multipart(fwd, 0)
-                    .context("backend send pending goal")?;
-                dispatched = true;
-            }
-        }
-        if admissible && !dispatched {
-            if let Some(route) = select_remote(remote, remote_rr, &act_str, &req.hop_path) {
-                let peer_idx = route.peer_idx;
-                let out_hop = extend_hops(&req.hop_path, broker_id);
-                goals.insert_full(
-                    req.goal_id.clone(),
-                    req.client_identity.clone(),
-                    Vec::new(),
-                    req.action.clone(),
-                    clone_reply(&req.reply),
-                    Some(peer_idx),
-                );
-                if let Some(m) = metrics {
-                    m.record_run_start(&act_str, &req.goal_id);
-                }
-                peers[peer_idx].send(
-                    backend,
-                    &[
-                        req.action.as_slice(),
-                        req.goal_id.as_slice(),
-                        KIND_GOAL,
-                        out_hop.as_bytes(),
-                        req.body.as_slice(),
-                    ],
-                );
-                dispatched = true;
-            }
-        }
-        if !dispatched {
-            if now.duration_since(req.queued_at) > pending_timeout {
-                if let Some(m) = metrics {
-                    m.record_error(&act_str, None);
-                }
-                send_error_result(
-                    frontend,
-                    backend,
-                    peers,
-                    &req.reply,
-                    &req.client_identity,
-                    &req.action,
-                    &req.goal_id,
-                    ERR_NO_WORKER,
-                )?;
-            } else {
-                still.push_back(req);
-            }
-        }
-    }
-    *pending = still;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use std::collections::HashMap;
-    use std::time::Instant;
-
-    #[test]
-    fn remote_actions_upsert_and_select() {
-        let mut r = RemoteActions::new();
-        let now = Instant::now();
-        r.upsert("act.x".into(), 0, "a".into(), "a".into(), now);
-        r.upsert("act.x".into(), 1, "c".into(), "b,c".into(), now);
-        let mut rr = HashMap::new();
-        let sel = select_remote(&r, &mut rr, "act.x", "a").unwrap();
-        assert_eq!(sel.peer_idx, 1);
-        assert!(select_remote(&r, &mut rr, "act.x", "a,c").is_none());
-    }
+    use super::super::super::broker::{extend_hops, hop_contains};
 
     #[test]
     fn hop_helpers() {

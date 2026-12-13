@@ -125,6 +125,10 @@ pub(super) fn run_bound(
     bound_tx: Option<SyncSender<(String, String)>>,
     instance: Option<uuid::Uuid>,
 ) -> Result<()> {
+    super::validate_broker_id(&config.broker_id)?;
+    for peer in &config.peers {
+        super::validate_broker_id(&peer.broker_id)?;
+    }
     let frontend = context
         .socket(SocketType::ROUTER)
         .context("create frontend ROUTER")?;

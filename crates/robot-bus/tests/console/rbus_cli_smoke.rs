@@ -256,7 +256,10 @@ fn rbus_discover_without_monitoring() {
             "Topic federation: tcp://data.example.test:{}",
             broker.discover.message_fed_port
         ),
-        "Federation capabilities: join".into(),
+        format!(
+            "Federation capabilities: {}",
+            broker.discover.federation.join(", ")
+        ),
     ] {
         assert!(
             stdout.lines().any(|actual| actual == line),

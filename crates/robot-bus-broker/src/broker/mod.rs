@@ -10,6 +10,15 @@ pub mod parse_config;
 mod rpc_link;
 pub mod service_bus;
 
+/// Empty configuration selects an automatically generated ID.
+fn validate_broker_id(id: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !id.contains(','),
+        "broker ID must not contain a comma (federation hop separator)"
+    );
+    Ok(())
+}
+
 pub use crate::discovery::DiscoveryConfig;
 pub use action_bus::ActionPeer;
 pub use federation::{

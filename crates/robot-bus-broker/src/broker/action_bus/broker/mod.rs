@@ -63,13 +63,12 @@ mod tests {
     }
 
     #[test]
-    fn registry_release_decrements() {
+    fn selection_does_not_reserve_a_worker() {
         let mut r = WorkerRegistry::new();
-        let t = now();
-        r.register(b"w1".to_vec(), "act".into(), t);
-        let _ = r.select_worker("act");
-        r.release_worker(b"w1");
-        assert_eq!(r.select_worker("act"), Some(b"w1".to_vec()));
+        r.register(b"w1".to_vec(), "act".into(), now());
+        for _ in 0..3 {
+            assert_eq!(r.select_worker("act"), Some(b"w1".to_vec()));
+        }
     }
 
     #[test]

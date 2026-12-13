@@ -37,6 +37,23 @@ mod tests {
     }
 
     #[test]
+    fn graph_workers_are_local_only() {
+        use crate::console_topics::{CONTROL_SUBSCRIBE, GRAPH_LOOKUP};
+        let mut r = WorkerRegistry::new();
+        for name in CONTROL_SUBSCRIBE
+            .iter()
+            .copied()
+            .chain([GRAPH_LOOKUP, "/echo"])
+        {
+            r.register(name.as_bytes().to_vec(), name.into(), now());
+            assert!(r.has_local(name));
+        }
+        let offers = r.advertise_snapshot("hub");
+        assert_eq!(offers.len(), 1);
+        assert_eq!(offers[0].0, "/echo");
+    }
+
+    #[test]
     fn registry_select_none_when_empty() {
         let mut r = WorkerRegistry::new();
         assert_eq!(r.select_worker("svc.missing"), None);
@@ -59,23 +76,34 @@ mod tests {
     }
 
     #[test]
-    fn registry_release_decrements() {
+    fn selection_does_not_reserve_a_worker() {
         let mut r = WorkerRegistry::new();
-        let t = now();
-        r.register(b"w1".to_vec(), "svc".into(), t);
-        let _ = r.select_worker("svc");
-        r.release_worker(b"w1");
-        // after release, in_flight back to 0; select still returns w1
-        assert_eq!(r.select_worker("svc"), Some(b"w1".to_vec()));
+        r.register(b"w1".to_vec(), "svc".into(), now());
+        for _ in 0..3 {
+            assert_eq!(r.select_worker("svc"), Some(b"w1".to_vec()));
+        }
     }
 
     #[test]
-    fn registry_heartbeat_refreshes() {
+    fn one_heartbeat_refreshes_all_peer_bindings() {
         let mut r = WorkerRegistry::new();
         let t = now();
-        r.register(b"w1".to_vec(), "svc".into(), t);
-        r.heartbeat(b"w1", t + Duration::from_secs(1));
-        assert!(r.is_alive(b"w1"));
+        let timeout = Duration::from_secs(2);
+        for name in ["first", "second"] {
+            r.register_federated(
+                b"fed/a".to_vec(),
+                name.into(),
+                t,
+                "a".into(),
+                "a".into(),
+                "a".into(),
+            );
+        }
+        r.heartbeat(b"fed/a", t + timeout);
+        assert!(r.sweep_dead(t + Duration::from_secs(3), timeout).is_empty());
+        assert_eq!(r.services_of(b"fed/a").len(), 2);
+        assert_eq!(r.sweep_dead(t + Duration::from_secs(5), timeout).len(), 1);
+        assert_eq!(r.worker_count("first") + r.worker_count("second"), 0);
     }
 
     #[test]

@@ -113,9 +113,9 @@ broker.stop()?;
 
 **I/O 线程：** libzmq 在 I/O 线程里完成 socket 与内核之间的每一次消息拷贝，而一个 Context 默认只有 1 个 I/O 线程。因此 `RobotBusBroker::start` 给它自建的 Context 最多 4 个 I/O 线程（CPU 更少的机器取 CPU 数），让 Broker 能并行地把一帧大图写给多个订阅者。可用环境变量 `ROBOT_BUS_IO_THREADS`（1–64）覆盖；值无效时回到默认。`start_with_context` 使用你传入的 Context，除非用 `Context::with_io_threads(n)` 创建，否则只有 1 个 I/O 线程。普通流量下 Node 和 Publisher 不需要设置。
 
-配置 [Broker 联邦](architecture.md#broker-联邦)时，先启动目标 Broker，再给发起加入的一方传入 `--peer HOST:PORT`，端口填目标的 HTTP API 端口。目标在发现响应中声明 `federation: ["join"]` 时，只需在一侧配置，话题、服务和 Action 即可双向转发。普通 `--peer` 走 TCP，`--peer ipc+HOST:PORT` 强制使用 IPC，`--peer auto+HOST:PORT` 在启动时自动选传输。嵌入式 Rust 可给 `RobotBusConfig::auto_peers` 添加对端 API 地址（不带 `auto+`）。
+配置 [Broker 联邦](architecture.md#broker-联邦)时，先启动目标 Broker，再给发起加入的一方传入 `--peer HOST:PORT`，端口填目标的 HTTP API 端口。目标在发现响应中声明 `federation: ["join", "rbf1"]` 时，只需在一侧配置，话题、服务和 Action 即可双向转发。普通 `--peer` 走 TCP，`--peer ipc+HOST:PORT` 强制使用 IPC，`--peer auto+HOST:PORT` 在启动时自动选传输。嵌入式 Rust 可给 `RobotBusConfig::auto_peers` 添加对端 API 地址（不带 `auto+`）。
 
-对端必须支持 `join` 并开启话题联邦端口。嵌入式应用可用 `apply_api_peers` 传入与 `--peer` 相同的地址。使用固定 IPC 目录时，每个 Broker 应设置独立的 `--ipc-dir DIR`。保留的 `/robot_bus` 话题只在本地传递。
+对端必须同时支持 `join` 和 `rbf1` 并开启话题联邦端口。嵌入式应用可用 `apply_api_peers` 传入与 `--peer` 相同的地址。使用固定 IPC 目录时，每个 Broker 应设置独立的 `--ipc-dir DIR`。保留的 `/robot_bus` 话题只在本地传递。
 
 典型流程：`Context` → `Node::with_context` → `create_*` → `node.spin()`（或便捷 `Node::new`）。多节点或需并行时再 `executor.add_node` + `executor.spin`。仅连 WebSocket RPC服务端时用 `Node::ws` / `Node::ws_at`（见下文「WebSocket RPC模式 Node」）。
 

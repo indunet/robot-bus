@@ -16,7 +16,7 @@ mod dispatch;
 mod protocol;
 mod remote;
 
-use crate::broker::rpc_link::{self, RpcBackend};
+use crate::broker::rpc_link;
 use crate::zmq::{self, Context as ZmqContext, Socket};
 use anyhow::{Context, Result};
 use std::collections::{HashMap, VecDeque};
@@ -26,10 +26,7 @@ use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 use self::advertise::sync_all_advertisements;
-use self::dispatch::{
-    deliver_reply, dispatch_request, expire_calls, forget_link_refs, reclaim_worker_inflight,
-    retry_pending,
-};
+use self::dispatch::{deliver_reply, expire_calls, forget_link_refs, reclaim_worker_inflight};
 use self::protocol::{
     CMD_DISCONNECT, CMD_FED_CALL, CMD_FED_REPLY, CMD_HEARTBEAT, CMD_JOIN, CMD_JOIN_ACK, CMD_READY,
     CMD_READY_FED, DEFER, POLL_CAP_MS,
@@ -98,7 +95,6 @@ pub fn run_federated(
         peers.len()
     );
 
-    let mut backend = RpcBackend::new(backend);
     let mut st = State {
         broker_id,
         epoch: rpc_link::epoch(),
@@ -139,7 +135,7 @@ pub fn run_federated(
             .collect();
         let mut items = Vec::with_capacity(2 + out_links.len());
         items.push(frontend.as_poll_item(zmq::POLLIN));
-        items.push(backend.socket.as_poll_item(zmq::POLLIN));
+        items.push(backend.as_poll_item(zmq::POLLIN));
         for &i in &out_links {
             if let Some(dealer) = st.peers[i].dealer() {
                 items.push(dealer.as_poll_item(zmq::POLLIN));
@@ -156,7 +152,7 @@ pub fn run_federated(
             st.handle_frontend(&frontend, &backend, metrics)?;
         }
         if backend_ready {
-            st.handle_backend(&mut backend, &frontend, metrics)?;
+            st.handle_backend(&backend, &frontend, metrics)?;
         }
         for (slot, ready) in peer_ready.into_iter().enumerate() {
             if ready {
@@ -166,7 +162,6 @@ pub fn run_federated(
 
         if Instant::now() >= next_sweep {
             let now = Instant::now();
-            backend.expire(now, st.timeout);
             st.sweep(&frontend, &backend, now, pending_timeout, metrics)?;
             next_sweep = now + Duration::from_millis(config.heartbeat_interval_ms);
         }
@@ -184,14 +179,14 @@ impl State {
         self.workers.set(WorkerKind::Service, name, count);
     }
 
-    fn sync(&mut self, backend: &RpcBackend) -> Result<()> {
+    fn sync(&mut self, backend: &Socket) -> Result<()> {
         sync_all_advertisements(&mut self.peers, backend, &self.registry, &self.broker_id)
     }
 
     fn handle_frontend(
         &mut self,
         frontend: &Socket,
-        backend: &RpcBackend,
+        backend: &Socket,
         metrics: Option<&Arc<ServiceMetrics>>,
     ) -> Result<()> {
         let frames = match frontend.recv_multipart(zmq::DONTWAIT) {
@@ -223,31 +218,21 @@ impl State {
             return Ok(());
         }
         let svc_str = match std::str::from_utf8(svc) {
-            Ok(s) => s.to_string(),
+            Ok(s) => s,
             Err(_) => return Ok(()),
         };
 
-        dispatch_request(
+        self.dispatch_request(
             frontend,
             backend,
-            &self.peers,
-            &mut self.registry,
-            &mut self.pending,
-            &mut self.corr,
-            &mut self.in_flight,
-            &self.broker_id,
             client_id,
-            svc,
-            &svc_str,
+            svc_str,
             req_id,
             body,
             "",
             ReplyTarget::Frontend {
                 has_req_delim: has_delim,
             },
-            None,
-            has_delim,
-            self.max_pending,
             metrics,
         )
     }
@@ -258,7 +243,7 @@ impl State {
         &mut self,
         peer_idx: usize,
         frontend: &Socket,
-        backend: &RpcBackend,
+        backend: &Socket,
         client_id: &[u8],
         svc: &[u8],
         req_id: &[u8],
@@ -269,7 +254,7 @@ impl State {
             return Ok(());
         }
         let svc_str = match std::str::from_utf8(svc) {
-            Ok(s) => s.to_string(),
+            Ok(s) => s,
             Err(_) => return Ok(()),
         };
 
@@ -290,25 +275,15 @@ impl State {
         }
         hops = extend_hops(&hops, &self.broker_id);
 
-        dispatch_request(
+        self.dispatch_request(
             frontend,
             backend,
-            &self.peers,
-            &mut self.registry,
-            &mut self.pending,
-            &mut self.corr,
-            &mut self.in_flight,
-            &self.broker_id,
             client_id,
-            svc,
-            &svc_str,
+            svc_str,
             req_id,
             body,
             &hops,
             ReplyTarget::Peer { peer_idx },
-            Some(peer_idx),
-            false,
-            self.max_pending,
             metrics,
         )
     }
@@ -318,7 +293,7 @@ impl State {
         &mut self,
         peer_idx: usize,
         frontend: &Socket,
-        backend: &RpcBackend,
+        backend: &Socket,
         metrics: Option<&Arc<ServiceMetrics>>,
     ) -> Result<()> {
         let Some(dealer) = self.peers[peer_idx].dealer() else {
@@ -345,15 +320,12 @@ impl State {
         };
         match first.as_slice() {
             f if f == CMD_READY_FED && frames.len() == 4 => {
-                let svc = String::from_utf8_lossy(&frames[1]).into_owned();
-                let origin = String::from_utf8_lossy(&frames[2]).into_owned();
-                let hop = String::from_utf8_lossy(&frames[3]).into_owned();
-                self.register_link_service(&link_id, svc, origin, hop, now, backend)?;
-                return Ok(());
+                return self.register_link_service(&link_id, &frames[1..], now, backend, metrics);
             }
             f if f == CMD_DISCONNECT && frames.len() == 2 => {
                 let svc = String::from_utf8_lossy(&frames[1]).into_owned();
                 self.registry.remove_service_binding(&link_id, &svc);
+                self.note_workers(metrics, &svc);
                 if !self.registry.is_alive(&link_id) {
                     reclaim_worker_inflight(
                         frontend,
@@ -406,14 +378,20 @@ impl State {
         frames: &[Vec<u8>],
         now: Instant,
         frontend: &Socket,
-        backend: &RpcBackend,
+        backend: &Socket,
         metrics: Option<&Arc<ServiceMetrics>>,
     ) -> Result<()> {
         if frames.len() < 3 {
             return Ok(());
         }
         let peer_id = String::from_utf8_lossy(&frames[1]).into_owned();
-        let epoch = String::from_utf8_lossy(&frames[2]).into_owned();
+        if peer_id.is_empty() || crate::broker::validate_broker_id(&peer_id).is_err() {
+            return Ok(());
+        }
+        let Some(epoch) = rpc_link::join_epoch(&frames[2]) else {
+            return Ok(());
+        };
+        let epoch = epoch.to_owned();
         let defer = frames.get(3).is_some_and(|f| f == DEFER);
 
         let link = &mut self.peers[peer_idx];
@@ -448,19 +426,30 @@ impl State {
         Ok(())
     }
 
-    /// Forget the services a joined broker offered over our joining link.
+    /// Forget all services learned over a lost or restarted link.
     fn drop_link_routes(
         &mut self,
         peer_idx: usize,
         frontend: &Socket,
-        backend: &RpcBackend,
+        backend: &Socket,
         metrics: Option<&Arc<ServiceMetrics>>,
     ) -> Result<()> {
-        let Some(link_id) = self.peers[peer_idx].link_identity() else {
-            return Ok(());
+        forget_link_refs(&mut self.pending, &mut self.corr, peer_idx);
+        let link_id = match &self.peers[peer_idx].kind {
+            LinkKind::In(identity) => identity.clone(),
+            LinkKind::Out(_) => {
+                let Some(id) = self.peers[peer_idx].link_identity() else {
+                    return Ok(());
+                };
+                id
+            }
         };
         if self.registry.is_alive(&link_id) {
+            let services = self.registry.services_of(&link_id);
             self.registry.remove(&link_id);
+            for service in services {
+                self.note_workers(metrics, &service);
+            }
             reclaim_worker_inflight(
                 frontend,
                 backend,
@@ -478,15 +467,19 @@ impl State {
     fn register_link_service(
         &mut self,
         link_id: &[u8],
-        svc: String,
-        origin: String,
-        hop: String,
+        fields: &[Vec<u8>],
         now: Instant,
-        backend: &RpcBackend,
+        backend: &Socket,
+        metrics: Option<&Arc<ServiceMetrics>>,
     ) -> Result<()> {
-        let Some(via) = remote::parse_link_broker_id(link_id) else {
+        let Some(via) =
+            remote::parse_link_broker_id(link_id).or_else(|| parse_fed_broker_id(link_id))
+        else {
             return Ok(());
         };
+        let svc = String::from_utf8_lossy(&fields[0]).into_owned();
+        let origin = String::from_utf8_lossy(&fields[1]).into_owned();
+        let hop = String::from_utf8_lossy(&fields[2]).into_owned();
         if hop_contains(&hop, &self.broker_id) {
             return Ok(());
         }
@@ -497,7 +490,7 @@ impl State {
         } else {
             self.registry
                 .register_federated(link_id.to_vec(), svc.clone(), now, via, origin, hop);
-            self.note_workers(None, &svc);
+            self.note_workers(metrics, &svc);
             self.sync(backend)?;
         }
         Ok(())
@@ -505,17 +498,17 @@ impl State {
 
     fn handle_backend(
         &mut self,
-        backend: &mut RpcBackend,
+        backend: &Socket,
         frontend: &Socket,
         metrics: Option<&Arc<ServiceMetrics>>,
     ) -> Result<()> {
-        let frames = match backend.socket.recv_multipart(zmq::DONTWAIT) {
+        let frames = match backend.recv_multipart(zmq::DONTWAIT) {
             Ok(f) => f,
             Err(zmq::Error::EAGAIN) => return Ok(()),
             Err(e) => return Err(e).context("backend recv_multipart"),
         };
         if crate::broker::federation::answer_probe(
-            &backend.socket,
+            backend,
             &frames,
             self.instance,
             super::ports::BACKEND_CHANNEL,
@@ -524,10 +517,9 @@ impl State {
         }
         let worker_id = frames.first().map(|v| v.as_slice()).unwrap_or(&[]);
         let now = Instant::now();
-        backend.observe(&frames, now);
 
         if frames.len() == 3 && frames[1] == CMD_JOIN {
-            return self.handle_join(backend, worker_id, &frames[2], now);
+            return self.handle_join(frontend, backend, worker_id, &frames[2], now, metrics);
         }
         // Ordinary workers never need a peer lookup. A federation identity
         // is only allowed to register routes or send calls after JOIN.
@@ -594,32 +586,7 @@ impl State {
                 Ok(())
             }
             5 if joined.is_some() && frames[1] == CMD_READY_FED => {
-                let svc = String::from_utf8_lossy(&frames[2]).into_owned();
-                let origin = String::from_utf8_lossy(&frames[3]).into_owned();
-                let hop = String::from_utf8_lossy(&frames[4]).into_owned();
-                let Some(via) = parse_fed_broker_id(worker_id) else {
-                    return Ok(());
-                };
-                if hop_contains(&hop, &self.broker_id) {
-                    return Ok(());
-                }
-                if self.registry.federated_meta(worker_id, &svc)
-                    == Some((via.clone(), origin.clone(), hop.clone()))
-                {
-                    self.registry.heartbeat(worker_id, now);
-                } else {
-                    self.registry.register_federated(
-                        worker_id.to_vec(),
-                        svc.clone(),
-                        now,
-                        via,
-                        origin,
-                        hop,
-                    );
-                    self.note_workers(metrics, &svc);
-                    self.sync(backend)?;
-                }
-                Ok(())
+                self.register_link_service(worker_id, &frames[2..], now, backend, metrics)
             }
             6 if frames[1] == CMD_FED_CALL => {
                 let Some(peer_idx) = joined else {
@@ -632,7 +599,6 @@ impl State {
                 )
             }
             5 => {
-                self.registry.release_worker(worker_id);
                 let client_id = &frames[1];
                 let svc = &frames[2];
                 let req_id = &frames[3];
@@ -692,19 +658,25 @@ impl State {
     /// `JOIN epoch` from a broker that joins us.
     fn handle_join(
         &mut self,
-        backend: &RpcBackend,
+        frontend: &Socket,
+        backend: &Socket,
         identity: &[u8],
         epoch: &[u8],
         now: Instant,
+        metrics: Option<&Arc<ServiceMetrics>>,
     ) -> Result<()> {
         let Some(via) = parse_fed_broker_id(identity) else {
             return Ok(());
         };
-        let epoch = String::from_utf8_lossy(epoch).into_owned();
+        let Some(epoch) = rpc_link::join_epoch(epoch) else {
+            return Ok(());
+        };
+        let epoch = epoch.to_owned();
 
         // Both brokers configured each other: the link belongs to the smaller id.
         if self.broker_id.as_str() < via.as_str() && find_join_link(&self.peers, &via).is_some() {
-            let _ = backend.send_to(
+            let _ = rpc_link::send_to_peer(
+                backend,
                 identity,
                 &[
                     CMD_JOIN_ACK,
@@ -725,6 +697,10 @@ impl State {
                 link.alive = true;
                 link.last_seen = now;
                 link.epoch = Some(epoch);
+                if restarted && !revived {
+                    // A new process can reuse this identity before the old routes time out.
+                    self.drop_link_routes(idx, frontend, backend, metrics)?;
+                }
                 (idx, restarted || revived)
             }
             None => {
@@ -732,7 +708,8 @@ impl State {
                 (self.add_in_link(identity, via, Some(epoch), now), true)
             }
         };
-        let _ = backend.send_to(
+        let _ = rpc_link::send_to_peer(
+            backend,
             identity,
             &[
                 CMD_JOIN_ACK,
@@ -753,7 +730,7 @@ impl State {
     fn sweep(
         &mut self,
         frontend: &Socket,
-        backend: &RpcBackend,
+        backend: &Socket,
         now: Instant,
         pending_timeout: Duration,
         metrics: Option<&Arc<ServiceMetrics>>,
@@ -799,32 +776,19 @@ impl State {
                     );
                     link.alive = false;
                     link.advertised.clear();
-                    forget_link_refs(&mut self.pending, &mut self.corr, idx);
+                    self.drop_link_routes(idx, frontend, backend, metrics)?;
                 }
             }
         }
 
         self.sync(backend)?;
+        // A burst of route refreshes can fill the ROUTER send queue and drop a waiting call.
+        self.retry_pending(frontend, backend, now, pending_timeout, metrics)?;
         rpc_link::refresh_routes(&self.peers, backend);
-        retry_pending(
-            frontend,
-            backend,
-            &self.peers,
-            &mut self.pending,
-            &mut self.registry,
-            &mut self.corr,
-            &mut self.in_flight,
-            &self.broker_id,
-            now,
-            pending_timeout,
-            self.max_pending,
-            metrics,
-        )?;
         expire_calls(
             frontend,
             backend,
             &self.peers,
-            &mut self.registry,
             &mut self.corr,
             &mut self.in_flight,
             now,
@@ -865,6 +829,91 @@ mod tests {
             worker_identity: b"w".to_vec(),
             queued_at: Instant::now(),
         }
+    }
+
+    #[test]
+    fn queued_and_immediate_calls_use_the_same_peer_and_reply_delimiter() {
+        let mut st = state();
+        let ctx = ZmqContext::new();
+        let frontend = ctx.socket(zmq::SocketType::ROUTER).unwrap();
+        let backend = ctx.socket(zmq::SocketType::ROUTER).unwrap();
+        let peer = ctx.socket(zmq::SocketType::DEALER).unwrap();
+        backend.bind("inproc://queued-calls").unwrap();
+        peer.set_identity(b"fed/b").unwrap();
+        peer.connect("inproc://queued-calls").unwrap();
+        let send = |st: &mut State, id| {
+            st.dispatch_request(
+                &frontend,
+                &backend,
+                b"client",
+                "echo",
+                id,
+                b"body",
+                "",
+                ReplyTarget::Frontend {
+                    has_req_delim: true,
+                },
+                None,
+            )
+            .unwrap();
+        };
+        send(&mut st, b"queued");
+        assert_eq!(st.pending.len(), 1);
+        assert!(st.corr.is_empty());
+        let now = Instant::now();
+        st.add_in_link(b"fed/b", "b".into(), None, now);
+        st.registry.register_federated(
+            b"fed/b".to_vec(),
+            "echo".into(),
+            now,
+            "b".into(),
+            "b".into(),
+            "b".into(),
+        );
+        st.sweep(&frontend, &backend, now, Duration::from_secs(1), None)
+            .unwrap();
+        send(&mut st, b"direct");
+        assert!(st.pending.is_empty());
+        assert_eq!(st.corr.len(), 2);
+        for id in [b"queued", b"direct"] {
+            let frames = rpc_link::recv(&peer).unwrap().unwrap();
+            assert_eq!(&frames[1..], &[b"echo".as_slice(), id, b"body"]);
+            let tracked = st.corr.remove(&frames[0]).unwrap();
+            assert_eq!(tracked.original_client_id, b"client");
+            assert!(matches!(
+                tracked.target,
+                ReplyTarget::Frontend {
+                    has_req_delim: true
+                }
+            ));
+        }
+    }
+
+    #[test]
+    fn restarted_joiner_drops_old_services_before_new_heartbeats() {
+        let mut st = state();
+        let now = Instant::now();
+        let context = ZmqContext::new();
+        let frontend = context.socket(zmq::SocketType::ROUTER).unwrap();
+        let backend = context.socket(zmq::SocketType::ROUTER).unwrap();
+        let id = b"fed/one";
+        st.add_in_link(id, "one".into(), Some("rbf1:old".into()), now);
+        st.registry.register_federated(
+            id.to_vec(),
+            "old".into(),
+            now,
+            "one".into(),
+            "one".into(),
+            "one".into(),
+        );
+        st.note_workers(None, "old");
+        st.handle_join(&frontend, &backend, id, b"rbf1:old", now, None)
+            .unwrap();
+        assert_eq!(st.workers.get(WorkerKind::Service, "old"), 1);
+        st.handle_join(&frontend, &backend, id, b"rbf1:new", now, None)
+            .unwrap();
+        assert_eq!(st.workers.get(WorkerKind::Service, "old"), 0);
+        assert!(!st.registry.is_alive(id));
     }
 
     #[test]

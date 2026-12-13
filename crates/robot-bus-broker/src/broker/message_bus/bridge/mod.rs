@@ -232,9 +232,10 @@ impl Forwarder {
             // The same message can arrive over two paths (brokers linked in a cycle).
             // Only the first copy is delivered and relayed; the broker on the other path
             // has already seen it, so every broker that wants it still gets one copy.
-            if let Some(stamp) = parse_stamp(hops)
-                && self.dedup.is_duplicate(&stamp, Instant::now())
-            {
+            let Some(stamp) = parse_stamp(hops) else {
+                return Ok(());
+            };
+            if self.dedup.is_duplicate(&stamp, Instant::now()) {
                 log::trace!(
                     "federation: dropped duplicate of {}#{} on {topic_str}",
                     stamp.origin,
@@ -251,7 +252,7 @@ impl Forwarder {
         let out_hops = if src == Source::Local {
             self.originate()
         } else {
-            extend_hops(hops, &self.id)
+            format!("{hops}{HOP_SEP}{}", self.id)
         };
         for (i, link) in self.links.iter().enumerate() {
             if src == Source::Link(i) || !link.active() || hop_contains(hops, &link.peer_id) {
@@ -416,18 +417,20 @@ impl Forwarder {
             let Some(idx) = self.links.iter().position(|l| l.is_in(&frames[0])) else {
                 continue; // not joined (or expired): its next HELLO re-creates the link
             };
-            self.links[idx].last_seen = now;
             self.on_link_frame(idx, &frames[1], &frames[2..], now)?;
         }
     }
 
     /// `[identity] HELLO id epoch`
     fn on_hello(&mut self, frames: &[Vec<u8>], now: Instant) -> Result<()> {
-        if frames.len() < 4 {
+        if frames.len() != 4 || frames[2].is_empty() || frames[3].is_empty() {
             return Ok(());
         }
         let identity = frames[0].clone();
         let peer_id = String::from_utf8_lossy(&frames[2]).into_owned();
+        if peer_id.is_empty() || crate::broker::validate_broker_id(&peer_id).is_err() {
+            return Ok(());
+        }
         let epoch = String::from_utf8_lossy(&frames[3]).into_owned();
         let existing = self.links.iter().position(|l| l.is_in(&identity));
 
@@ -499,7 +502,6 @@ impl Forwarder {
                 continue;
             }
             let now = Instant::now();
-            self.links[idx].last_seen = now;
             if frames[0] == CMD_WELCOME {
                 self.on_welcome(idx, &frames, now)?;
             } else {
@@ -510,16 +512,24 @@ impl Forwarder {
 
     /// `WELCOME id epoch [DEFER]`
     fn on_welcome(&mut self, idx: usize, frames: &[Vec<u8>], now: Instant) -> Result<()> {
-        if frames.len() < 3 {
+        if !matches!(frames, [_, _, _] | [_, _, _, _])
+            || frames.get(3).is_some_and(|flag| flag != DEFER)
+            || frames[1].is_empty()
+            || frames[2].is_empty()
+        {
             return Ok(());
         }
         let peer_id = String::from_utf8_lossy(&frames[1]).into_owned();
+        if peer_id.is_empty() || crate::broker::validate_broker_id(&peer_id).is_err() {
+            return Ok(());
+        }
         let epoch = String::from_utf8_lossy(&frames[2]).into_owned();
         let defer = frames.get(3).is_some_and(|f| f == DEFER);
 
         let (mut resync, mut forget_peer) = (false, false);
         {
             let link = &mut self.links[idx];
+            link.last_seen = now;
             if link.peer_id.is_empty() {
                 link.peer_id = peer_id.clone();
             }
@@ -570,9 +580,10 @@ impl Forwarder {
         rest: &[Vec<u8>],
         now: Instant,
     ) -> Result<()> {
-        if self.links[idx].passive {
+        if !self.links[idx].active() {
             return Ok(());
         }
+        self.links[idx].last_seen = now;
         if cmd == CMD_DATA {
             if rest.len() == 3 {
                 let hops = std::str::from_utf8(&rest[1]).unwrap_or("");
@@ -699,17 +710,9 @@ fn should_federate(topic: &str) -> bool {
     !console_topics::is_reserved_name(logical)
 }
 
-/// Whether `broker_id` is on the path. The first element may carry an origin stamp.
+/// Whether `broker_id` is the stamped origin or one of the relays.
 fn hop_contains(hops: &str, broker_id: &str) -> bool {
     !broker_id.is_empty() && hops.split(HOP_SEP).any(|h| hop_id(h) == broker_id)
-}
-
-fn extend_hops(hops: &str, broker_id: &str) -> String {
-    if hops.is_empty() {
-        broker_id.to_string()
-    } else {
-        format!("{hops}{HOP_SEP}{broker_id}")
-    }
 }
 
 #[cfg(test)]
@@ -718,22 +721,12 @@ mod hop_tests {
     use super::*;
 
     #[test]
-    fn hop_path_roundtrip() {
-        assert!(!hop_contains("a,b", "c"));
-        assert!(hop_contains("a,b", "b"));
-        assert!(!hop_contains("a,b", ""));
-        assert_eq!(extend_hops("a", "b"), "a,b");
-        assert_eq!(extend_hops("", "a"), "a");
-    }
-
-    #[test]
     fn stamped_origin_still_counts_as_a_hop() {
         // The origin's id is what loop prevention looks for, stamp or not.
         assert!(hop_contains("a#0a1b2c3d#7,b", "a"));
         assert!(hop_contains("a#0a1b2c3d#7,b", "b"));
         assert!(!hop_contains("a#0a1b2c3d#7,b", "a#0a1b2c3d#7"));
         assert!(!hop_contains("a#0a1b2c3d#7", "c"));
-        assert_eq!(extend_hops("a#0a1b2c3d#7", "b"), "a#0a1b2c3d#7,b");
     }
 
     #[test]

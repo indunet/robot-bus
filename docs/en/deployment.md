@@ -86,7 +86,9 @@ python -m robot_bus.broker --tcp-only \
 | 15662 / 15663 | Service frontend / backend | Native clients / servers |
 | 15664 / 15665 | Action frontend / backend | Native clients / servers |
 
-Native clients use the IP address or DNS name they contacted at `/discover` and take the six numeric data ports from the response. A broker using `--peer` requires the target to advertise `join` and a nonzero `messageFedPort`. The broker does not infer or report a host by default. From the client machine, check that the data ports are reachable on the discovery host. Upgrade discovery clients and brokers together; the previous endpoint-string response format is not supported.
+Native clients use the IP address or DNS name they contacted at `/discover` and take the six numeric data ports from the response. A broker using `--peer` requires the target to advertise both `join` and `rbf1` and provide a nonzero `messageFedPort`. The broker does not infer or report a host by default. From the client machine, check that the data ports are reachable on the discovery host. Upgrade discovery clients and brokers together; the previous endpoint-string response format is not supported.
+
+Choose a `--broker-id` without commas. Commas separate brokers in federation hop paths. Omit the option to generate a UUID.
 
 The JSON fields are `messageXsubPort`, `messageXpubPort`, `serviceFrontendPort`, `serviceBackendPort`, `actionFrontendPort`, and `actionBackendPort`.
 
