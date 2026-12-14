@@ -22,8 +22,10 @@ crate-type = ["rlib"]
 
 [dependencies]
 # One install gives the SDK, the broker, the WebSocket server, the console, and the CLIs.
-robot-bus-core = { path = "../robot-bus-core", version = "=3.5.1" }
-robot-bus-broker = { path = "../robot-bus-broker", version = "=3.5.1" }
+robot-bus-core = { path = "../robot-bus-core", version = "=3.6.0" }
+robot-bus-broker = { path = "../robot-bus-broker", version = "=3.6.0" }
+robot-bus-msgs = { path = "../robot-bus-msgs", version = "=3.6.0" }
+prost-reflect = { version = "0.16", features = ["serde"] }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }

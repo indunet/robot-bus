@@ -7,6 +7,9 @@
 mod generated;
 pub mod typed;
 
+/// Protobuf schema for dynamic CLI decoding, generated alongside the Rust stubs.
+pub const FILE_DESCRIPTOR_SET: &[u8] = include_bytes!("generated/messages.bin");
+
 pub use generated::{
     ackermann_msgs, action, action_msgs, apriltag_msgs, builtin_interfaces, control_msgs,
     diagnostic_msgs, example_interfaces, foxglove_msgs, geometry_msgs, lifecycle_msgs, map_msgs,

@@ -58,11 +58,21 @@ From a source checkout with the [Rust build prerequisites](../../CONTRIBUTING.md
 ```bash
 rbus --url 192.168.1.20:15560 discover
 rbus status --json
+rbus peer list
+rbus topic list
+rbus topic echo /examples/imu --once
+rbus topic echo /g1/joint_states --type sensor_msgs.msg.v1.JointState --once --json
+rbus topic hz /g1/joint_states --once
 ```
 
 Run `discover` on the client machine to find the TCP host and ports the broker advertises. Replace the example address with the broker's API address. The command works with `--no-console` when HTTP discovery is available. A successful query confirms the HTTP endpoint is reachable. Check reachability of the advertised TCP data ports separately from the client machine.
 
-`status`, `topic list`, `topic info`, `service list`, and `action list` require the monitoring API. All queries accept `--json` for the broker's JSON response. The HTTP timeout defaults to 3 seconds and can be changed with `--timeout-ms`. `--url` takes precedence over `ROBOT_BUS_BROKER_URL`, and the default is `http://127.0.0.1:15560`.
+`status`, `peer list`, `topic list`, `topic info`, `service list`, and `action list` require the monitoring API. All commands accept `--json`. `--url` takes precedence over `ROBOT_BUS_BROKER_URL`. The default is `http://127.0.0.1:15560`.
+
+- `peer list` queries `GET /api/v1/peers` for the local broker and direct topic federation links. The joining side (`out`) estimates RTT from HELLO/WELCOME heartbeats. The receiving side (`in`) shows `-` for unknown transport and RTT. Link status follows heartbeat expiry. Check service and action readiness separately.
+- `topic list` prints name, type, the most recent message's originating broker (`lastSource`), broker rate, and any type conflicts. `topic info` also shows the last source. Remote topics may be absent before the first subscription because federation forwards on demand. The initial broker rate can be zero while sampling starts. The terminal shows `-` for unseen topics or a zero rate on a non-idle topic. Use `topic hz` to measure local arrivals.
+- `topic echo` and `topic hz` discover the TCP XPUB port and subscribe to an exact topic even with monitoring off. `echo` decodes built-in Protobuf messages using local type registration. For federated topics registration stays on the source broker, so specify the full name with `--type`. Unknown types and `--raw` display hex. Resolve type conflicts explicitly with `--type` or `--raw`.
+- `hz` measures local inter-arrival times over at least one second and two messages. Both commands stream by default, with one object per line for `--json`. Use `--once` to exit after one message or measurement. Each HTTP request and each wait for the next matching message times out after 3 seconds by default. Adjust with `--timeout-ms`.
 
 ## Multiple hosts and fixed ports
 

@@ -5,11 +5,11 @@
 `Cargo.toml`：
 
 ```toml
-robot-bus = "3.5.1"
+robot-bus = "3.6.0"
 # 本地：robot-bus = { path = "../crates/robot-bus" }
 # `robot-bus` 是 `robot-bus-core`（SDK）和 `robot-bus-broker`（broker、WebSocket 服务端、
 # 内嵌控制台）的门面，没有 feature：装上就是全部功能。
-# 只写客户端时可以只依赖 SDK 包：robot-bus-core = "3.5.1"
+# 只写客户端时可以只依赖 SDK 包：robot-bus-core = "3.6.0"
 ```
 
 ## Broker启动

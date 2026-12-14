@@ -12,6 +12,7 @@ pub struct TopicCounters {
     pub total_bytes: AtomicU64,
     /// Unix epoch milliseconds of last forwarded message.
     pub last_seen_unix_ms: AtomicU64,
+    last_source: String,
 }
 
 /// Snapshot of one topic (owned values for JSON / rate math).
@@ -31,12 +32,24 @@ pub struct MessageMetricsSnapshot {
     pub topics: Vec<TopicSnapshot>,
 }
 
+/// Snapshot of a direct topic federation link. Incoming links do not initiate probes.
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PeerSnapshot {
+    pub broker_id: String,
+    pub direction: &'static str,
+    pub status: &'static str,
+    pub transport: Option<String>,
+    pub rtt_ms: Option<f64>,
+}
+
 /// Shared message-bus metrics updated on the proxy hot path.
 #[derive(Debug, Default)]
 pub struct MessageMetrics {
     total_msgs: AtomicU64,
     total_bytes: AtomicU64,
-    topics: Mutex<HashMap<String, Arc<TopicCounters>>>,
+    topics: Mutex<HashMap<String, TopicCounters>>,
+    pub(super) peers: Mutex<Vec<PeerSnapshot>>,
 }
 
 impl MessageMetrics {
@@ -45,36 +58,52 @@ impl MessageMetrics {
     }
 
     /// Record one captured pub/sub message (`[topic][payload…]`).
-    ///
-    /// Runs on the capture side-thread only — not on the libzmq forward path.
     pub fn record(&self, topic: &str, frame_bytes: u64) {
+        self.record_from(topic, frame_bytes, "");
+    }
+
+    pub(super) fn record_from(&self, topic: &str, frame_bytes: u64, origin: &str) {
         if crate::runtime::retained_topic::is_internal_topic(topic) {
             return;
         }
         self.total_msgs.fetch_add(1, Ordering::Relaxed);
         self.total_bytes.fetch_add(frame_bytes, Ordering::Relaxed);
 
-        let counters = {
-            let mut map = self.topics.lock().unwrap_or_else(|e| e.into_inner());
-            // Avoid allocating a new String when the topic is already known.
-            if let Some(existing) = map.get(topic) {
-                existing.clone()
-            } else {
-                let c = Arc::new(TopicCounters::default());
-                map.insert(topic.to_string(), c.clone());
-                c
-            }
+        let mut map = self.topics.lock().unwrap_or_else(|e| e.into_inner());
+        // Only copy the origin when the publishing broker changes.
+        let counters = match map.get_mut(topic) {
+            Some(counters) => counters,
+            None => map.entry(topic.to_owned()).or_default(),
         };
+        if counters.last_source != origin {
+            origin.clone_into(&mut counters.last_source);
+        }
         counters.total_msgs.fetch_add(1, Ordering::Relaxed);
         counters
             .total_bytes
             .fetch_add(frame_bytes, Ordering::Relaxed);
-        // Capture side-thread only. Update every message so sub-1 Hz last-seen stays honest.
+        // Update every message so sub-1 Hz last-seen stays honest.
         let now_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0);
         counters.last_seen_unix_ms.store(now_ms, Ordering::Relaxed);
+    }
+
+    #[cfg(feature = "console-api")]
+    pub(crate) fn last_source(&self, topic: &str, local: &str) -> Option<String> {
+        let topics = self.topics.lock().unwrap_or_else(|e| e.into_inner());
+        let source = &topics.get(topic)?.last_source;
+        Some(if source.is_empty() {
+            local.to_owned()
+        } else {
+            source.clone()
+        })
+    }
+
+    #[cfg(feature = "console-api")]
+    pub(crate) fn peers(&self) -> Vec<PeerSnapshot> {
+        self.peers.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Drop one topic's counters. Bus-wide totals are left unchanged.
@@ -103,9 +132,7 @@ impl MessageMetrics {
     #[cfg(test)]
     pub(crate) fn set_last_seen_for_test(&self, topic: &str, last_seen_unix_ms: u64) {
         let mut map = self.topics.lock().unwrap_or_else(|e| e.into_inner());
-        let counters = map
-            .entry(topic.to_string())
-            .or_insert_with(|| Arc::new(TopicCounters::default()));
+        let counters = map.entry(topic.to_string()).or_default();
         counters
             .last_seen_unix_ms
             .store(last_seen_unix_ms, Ordering::Relaxed);

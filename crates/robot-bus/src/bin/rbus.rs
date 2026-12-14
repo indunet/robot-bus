@@ -1,9 +1,12 @@
-//! `rbus` — discover a broker and inspect its monitoring data over HTTP.
+//! `rbus` — discover a broker, inspect federation links and sample live topics.
 //!
 //! Default API URL is `http://127.0.0.1:15560` (override with `--url` or
 //! `ROBOT_BUS_BROKER_URL`).
 
-use std::io;
+#[path = "rbus/live.rs"]
+mod live;
+
+use std::io::{self, IsTerminal};
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -32,11 +35,11 @@ struct Cli {
     #[arg(long, global = true)]
     url: Option<String>,
 
-    /// Print the broker's JSON response
+    /// Print JSON (one object per sample or measurement for live commands)
     #[arg(long, global = true)]
     json: bool,
 
-    /// HTTP request timeout in milliseconds
+    /// HTTP request and live message inactivity timeout in milliseconds
     #[arg(long, global = true, default_value_t = DEFAULT_TIMEOUT_MS, value_parser = clap::value_parser!(u64).range(1..))]
     timeout_ms: u64,
 
@@ -48,6 +51,11 @@ struct Cli {
 enum Commands {
     /// Show the broker's advertised TCP endpoints and federation capabilities
     Discover,
+    /// Direct broker federation links
+    Peer {
+        #[command(subcommand)]
+        command: PeerCmd,
+    },
     /// Topic introspection
     Topic {
         #[command(subcommand)]
@@ -68,9 +76,35 @@ enum Commands {
 }
 
 #[derive(Subcommand, Debug)]
-enum TopicCmd {
-    /// List topics (registered types and/or recent traffic)
+enum PeerCmd {
+    /// List direct topic federation links and outgoing heartbeat round-trip times
     List,
+}
+
+#[derive(Subcommand, Debug)]
+enum TopicCmd {
+    /// List topics, registered types, last sources and broker-side rates
+    List,
+    /// Subscribe to one exact topic and print live messages
+    Echo {
+        name: String,
+        /// Exit after the first message
+        #[arg(long)]
+        once: bool,
+        /// Protobuf full name if unregistered locally (e.g. sensor_msgs.msg.v1.Imu)
+        #[arg(long = "type", conflicts_with = "raw")]
+        type_name: Option<String>,
+        /// Print payload bytes as hex without looking up a type
+        #[arg(long)]
+        raw: bool,
+    },
+    /// Measure the arrival rate of an exact topic on this machine
+    Hz {
+        name: String,
+        /// Exit after the first measurement (at least one second and two samples)
+        #[arg(long)]
+        once: bool,
+    },
     /// Show details for one topic (type + metrics)
     Info {
         /// Topic name (e.g. `/robot1/imu`)
@@ -88,6 +122,23 @@ enum ServiceCmd {
 enum ActionCmd {
     /// List known actions (after worker READY)
     List,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PeerList {
+    broker_id: String,
+    peers: Vec<PeerRow>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PeerRow {
+    broker_id: String,
+    direction: String,
+    status: String,
+    transport: Option<String>,
+    rtt_ms: Option<f64>,
 }
 
 #[derive(Deserialize)]
@@ -116,6 +167,7 @@ struct TopicRow {
     name: String,
     #[serde(default)]
     type_name: Option<String>,
+    last_source: Option<String>,
     #[serde(default)]
     msg_per_sec: f64,
     #[serde(default)]
@@ -190,23 +242,24 @@ fn run() -> Result<()> {
 
     match cli.command {
         Commands::Discover => api.discover(),
+        Commands::Peer {
+            command: PeerCmd::List,
+        } => api.show("/api/v1/peers", print_peers),
+        Commands::Topic {
+            command:
+                TopicCmd::Echo {
+                    name,
+                    once,
+                    type_name,
+                    raw,
+                },
+        } => api.echo(&name, once, type_name, raw, timeout),
+        Commands::Topic {
+            command: TopicCmd::Hz { name, once },
+        } => api.hz(&name, once, timeout),
         Commands::Topic {
             command: TopicCmd::List,
-        } => api.show(TOPICS_PATH, |body: TopicList| {
-            for t in body.topics {
-                let ty = t.type_name.as_deref().unwrap_or("-");
-                if t.conflict_types.is_empty() {
-                    println!("{}\t{}", t.name, ty);
-                } else {
-                    println!(
-                        "{}\t{}\tconflict:{}",
-                        t.name,
-                        ty,
-                        t.conflict_types.join(",")
-                    );
-                }
-            }
-        }),
+        } => api.show(TOPICS_PATH, print_topics),
         Commands::Topic {
             command: TopicCmd::Info { name },
         } => {
@@ -217,6 +270,7 @@ fn run() -> Result<()> {
                 if !t.conflict_types.is_empty() {
                     println!("Conflicts: {}", t.conflict_types.join(", "));
                 }
+                println!("Last source: {}", t.last_source.as_deref().unwrap_or("-"));
                 println!("Publisher count: {}", t.publishers);
                 println!("Subscription count: {}", t.subscribers);
                 println!("Msg/s: {}", t.msg_per_sec);
@@ -265,6 +319,90 @@ fn run() -> Result<()> {
             println!("total_messages: {}", s.total_messages);
             println!("total_errors: {}", s.total_errors);
         }),
+    }
+}
+
+fn print_peers(body: PeerList) {
+    let width = body
+        .peers
+        .iter()
+        .map(|p| p.broker_id.len())
+        .max()
+        .unwrap_or(0)
+        .max(body.broker_id.len())
+        .max(6);
+    println!(
+        "{:<width$}  {:<12}  {:<9}  {:<9}  RTT",
+        "BROKER", "TOPIC LINK", "DIRECTION", "TRANSPORT"
+    );
+    println!(
+        "{:<width$}  {:<12}  {:<9}  {:<9}  -",
+        body.broker_id, "local", "-", "-"
+    );
+    for p in body.peers {
+        let rtt = p
+            .rtt_ms
+            .map_or_else(|| "-".into(), |ms| format!("{ms:.2} ms"));
+        println!(
+            "{:<width$}  {:<12}  {:<9}  {:<9}  {}",
+            p.broker_id,
+            p.status,
+            p.direction,
+            p.transport.as_deref().unwrap_or("-"),
+            rtt
+        );
+    }
+}
+
+fn print_topics(body: TopicList) {
+    let terminal = io::stdout().is_terminal();
+    let mut widths = [5, 4, 11];
+    if terminal && !body.topics.is_empty() {
+        for t in &body.topics {
+            widths[0] = widths[0].max(t.name.len());
+            widths[1] = widths[1].max(t.type_name.as_deref().unwrap_or("").len());
+            widths[2] = widths[2].max(t.last_source.as_deref().unwrap_or("").len());
+        }
+        println!(
+            "{:<a$}  {:<b$}  {:<c$}  BROKER RATE",
+            "TOPIC",
+            "TYPE",
+            "LAST SOURCE",
+            a = widths[0],
+            b = widths[1],
+            c = widths[2]
+        );
+    }
+    for t in body.topics {
+        let ty = t.type_name.as_deref().unwrap_or("-");
+        let source = t.last_source.as_deref().unwrap_or("-");
+        let conflict = if t.conflict_types.is_empty() {
+            String::new()
+        } else {
+            format!("\tconflict:{}", t.conflict_types.join(","))
+        };
+        if terminal {
+            // The broker reports zero before it has a rate baseline.
+            let rate = if t.last_seen == 0 || (t.msg_per_sec == 0.0 && !t.idle) {
+                "-".to_owned()
+            } else {
+                format!("{:.3} Hz", t.msg_per_sec)
+            };
+            println!(
+                "{:<a$}  {:<b$}  {:<c$}  {rate}{conflict}",
+                t.name,
+                ty,
+                source,
+                a = widths[0],
+                b = widths[1],
+                c = widths[2]
+            );
+        } else {
+            println!(
+                "{}\t{}\t{}\t{:.2} Hz{}",
+                t.name, ty, source, t.msg_per_sec, conflict
+            );
+        }
     }
 }
 
@@ -360,6 +498,11 @@ impl BrokerApi<'_> {
             Err(ureq::Error::Status(404, _)) if path == DEFAULT_API_DISCOVER_PATH => {
                 bail!(
                     "discovery endpoint unavailable (HTTP 404): GET {url}. Check the broker API address and build profile."
+                );
+            }
+            Err(ureq::Error::Status(404, _)) if path == "/api/v1/peers" => {
+                bail!(
+                    "peer monitoring unavailable (HTTP 404): GET {url}. Check the broker version and enable its monitoring API."
                 );
             }
             Err(ureq::Error::Status(404, response)) => {

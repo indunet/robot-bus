@@ -57,6 +57,9 @@ pub(super) struct Link {
     pub(super) passive: bool,
     pub(super) last_seen: Instant,
     pub(super) next_hello: Instant,
+    pub(super) transport: Option<String>,
+    pub(super) hello_sent: Option<Instant>,
+    pub(super) rtt: Option<Duration>,
     /// Out: epoch from the peer's last `WELCOME`; In: epoch from its `HELLO`.
     pub(super) peer_epoch: Option<String>,
     /// Send a full `SET` once this time has passed.
@@ -74,6 +77,9 @@ impl Link {
             passive: false,
             last_seen: now,
             next_hello: now,
+            transport: None,
+            hello_sent: None,
+            rtt: None,
             peer_epoch: None,
             full_due: now,
         }
@@ -89,6 +95,9 @@ impl Link {
             passive: false,
             last_seen: now,
             next_hello: now,
+            transport: None,
+            hello_sent: None,
+            rtt: None,
             peer_epoch: Some(epoch),
             full_due: now,
         }

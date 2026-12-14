@@ -49,6 +49,8 @@ struct StatusResponse {
 struct TopicResponse {
     name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    last_source: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     type_name: Option<String>,
     msg_per_sec: f64,
     bytes_per_sec: u64,
@@ -166,6 +168,13 @@ pub async fn discover(Extension(state): Extension<Arc<ConsoleState>>) -> impl In
     Json(state.endpoints.discover.clone())
 }
 
+pub async fn peers(Extension(state): Extension<Arc<ConsoleState>>) -> impl IntoResponse {
+    Json(serde_json::json!({
+        "brokerId": state.endpoints.discover.broker_id,
+        "peers": state.metrics.peers(),
+    }))
+}
+
 pub async fn topics(Extension(state): Extension<Arc<ConsoleState>>) -> impl IntoResponse {
     Json(TopicsEnvelope {
         topics: merge_topics(&state),
@@ -178,7 +187,7 @@ pub async fn topic_info(
 ) -> impl IntoResponse {
     let name = normalize_topic_path(&name);
     match super::bus_publish::merged_topic(&state, &name) {
-        Some(t) => (StatusCode::OK, Json(topic_response(t))).into_response(),
+        Some(t) => (StatusCode::OK, Json(topic_response(&state, t))).into_response(),
         None => (StatusCode::NOT_FOUND, "topic not found").into_response(),
     }
 }
@@ -218,12 +227,15 @@ fn build_topology(state: &ConsoleState) -> TopologyResponse {
 fn merge_topics(state: &ConsoleState) -> Vec<TopicResponse> {
     super::bus_publish::merged_topics(state)
         .into_iter()
-        .map(topic_response)
+        .map(|t| topic_response(state, t))
         .collect()
 }
 
-fn topic_response(t: super::bus_publish::MergedTopic) -> TopicResponse {
+fn topic_response(state: &ConsoleState, t: super::bus_publish::MergedTopic) -> TopicResponse {
     TopicResponse {
+        last_source: state
+            .metrics
+            .last_source(&t.name, &state.endpoints.discover.broker_id),
         name: t.name,
         type_name: t.type_name,
         msg_per_sec: t.msg_per_sec,

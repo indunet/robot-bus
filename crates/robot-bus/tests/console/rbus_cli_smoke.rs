@@ -359,3 +359,167 @@ fn rbus_reports_unreachable_api_and_enforces_timeout() {
     server.join().unwrap();
     assert_failure(output, "timed out");
 }
+
+#[test]
+fn rbus_live_topics_across_a_one_sided_join() {
+    use robot_bus::sensor_msgs::msg::v1::JointState;
+    use robot_bus::{Node, NodeOptions};
+
+    let _guard = lock_brokers();
+    let mut config = ephemeral_robot_bus_config();
+    config.console.enabled = true;
+    config.message.broker_id = "robot".into();
+    let robot = RobotBusBroker::start(config).unwrap();
+    let remote = robot.api_listen().to_string();
+    let mut config = ephemeral_robot_bus_config();
+    config.message.broker_id = "workstation".into();
+    config.console.enabled = true;
+    robot_bus::broker::apply_api_peers(&mut config, std::slice::from_ref(&remote)).unwrap();
+    let workstation = RobotBusBroker::start(config).unwrap();
+    let local = workstation.api_listen().to_string();
+    let mut node = Node::with_options(
+        "driver",
+        NodeOptions {
+            message_xsub: Some(robot.message.xsub_bind.clone()),
+            message_xpub: Some(robot.message.xpub_bind.clone()),
+            service_frontend: Some(robot.service.frontend_bind.clone()),
+            ..Default::default()
+        },
+    );
+    let topic = "/g1/joint_states";
+    let publisher = node.create_publisher::<JointState>(topic).unwrap();
+    let (stop, done) = std::sync::mpsc::channel::<()>();
+    let task = thread::spawn(move || {
+        let state = JointState {
+            name: vec!["elbow".into()],
+            position: vec![1.25],
+            ..Default::default()
+        };
+        while matches!(
+            done.recv_timeout(Duration::from_millis(20)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        ) {
+            publisher.publish(&state).unwrap();
+        }
+    });
+
+    let sample = rbus_json(&remote, &["topic", "echo", topic, "--once"]);
+    assert_eq!(sample["position"][0], 1.25, "{sample}");
+    let forwarded = rbus_json(
+        &local,
+        &[
+            "topic",
+            "echo",
+            topic,
+            "--once",
+            "--type",
+            "sensor_msgs.msg.v1.JointState",
+        ],
+    );
+    assert_eq!(sample, forwarded);
+    let rate = rbus_json(&local, &["topic", "hz", topic, "--once"]);
+    assert!(rate["samples"].as_u64().unwrap() >= 2);
+    let seconds = rate["seconds"].as_f64().unwrap();
+    assert!(seconds >= 1.0);
+    assert!(
+        (rate["hz"].as_f64().unwrap() * seconds + 1.0 - rate["samples"].as_f64().unwrap()).abs()
+            < 0.001
+    );
+
+    for address in [&local, &remote] {
+        let detail = rbus_json(address, &["topic", "info", topic]);
+        assert_eq!(detail["lastSource"], "robot", "{detail}");
+        let (code, rows, err) = run_rbus(address, &["topic", "list"]);
+        assert_eq!(code, 0, "{err}");
+        assert!(
+            rows.lines().any(|line| line.starts_with(topic)
+                && line.contains("\trobot\t")
+                && line.contains(" Hz")),
+            "{rows}"
+        );
+    }
+    let peers = rbus_json(&local, &["peer", "list"]);
+    assert_eq!(peers["brokerId"], "workstation");
+    let link = &peers["peers"][0];
+    assert_eq!(link["brokerId"], "robot");
+    assert_eq!(link["direction"], "out");
+    assert_eq!(link["transport"], "tcp");
+    assert_eq!(link["status"], "connected");
+    assert!(link["rttMs"].is_number(), "{peers}");
+    let peers = rbus_json(&remote, &["peer", "list"]);
+    assert_eq!(peers["peers"][0]["brokerId"], "workstation");
+    assert_eq!(peers["peers"][0]["direction"], "in");
+    assert!(peers["peers"][0]["rttMs"].is_null());
+    stop.send(()).unwrap();
+    task.join().unwrap();
+    drop(node);
+    workstation.stop().unwrap();
+    robot.stop().unwrap();
+}
+
+#[test]
+fn rbus_live_without_monitoring_filters_prefixes_and_times_out() {
+    let _guard = lock_brokers();
+    let broker = RobotBusBroker::start(ephemeral_robot_bus_config()).unwrap();
+    let url = broker.api_listen().to_string();
+    let publisher = Publisher::new(Some(&broker.message.xsub_bind)).unwrap();
+    let (stop, done) = std::sync::mpsc::channel::<()>();
+    let task = thread::spawn(move || {
+        while matches!(
+            done.recv_timeout(Duration::from_millis(10)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        ) {
+            publisher.publish("/imu_raw", &[0xff, 0x00]).unwrap();
+            publisher.publish("/is_moving", &[]).unwrap();
+        }
+    });
+    let raw = rbus_json(&url, &["topic", "echo", "/imu_raw", "--once"]);
+    assert_eq!(raw["hex"], "ff00");
+    let stopped = rbus_json(
+        &url,
+        &[
+            "topic",
+            "echo",
+            "/is_moving",
+            "--once",
+            "--type",
+            "std_msgs.msg.v1.Bool",
+        ],
+    );
+    assert_eq!(stopped["data"], false);
+    assert_failure(
+        run_rbus(
+            &url,
+            &["topic", "echo", "/imu", "--once", "--timeout-ms", "250"],
+        ),
+        "no message for /imu",
+    );
+    assert_failure(
+        run_rbus(
+            &url,
+            &["topic", "hz", "/imu", "--once", "--timeout-ms", "250"],
+        ),
+        "no message for /imu",
+    );
+    assert_failure(
+        run_rbus(
+            &url,
+            &[
+                "topic",
+                "echo",
+                "/imu_raw",
+                "--once",
+                "--type",
+                "sensor_msgs.msg.v1.Imu",
+            ],
+        ),
+        "cannot decode",
+    );
+    assert_failure(
+        run_rbus(&url, &["peer", "list"]),
+        "peer monitoring unavailable",
+    );
+    stop.send(()).unwrap();
+    task.join().unwrap();
+    broker.stop().unwrap();
+}

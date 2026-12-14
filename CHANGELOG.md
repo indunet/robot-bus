@@ -6,7 +6,7 @@ Record changes under the applicable version. Explain what changed, why it change
 
 ## [Unreleased]
 
-This release is due as 3.6.0 because of the first entry below.
+## [3.6.0]
 
 ### Breaking
 
@@ -26,9 +26,7 @@ This release is due as 3.6.0 because of the first entry below.
 
 - Removed the obsolete UDP discovery options and packet codec. Drop `--no-discovery`, `--discovery-addr`, `--discovery-port`, Rust's `DiscoveryConfig.enabled`, and the SDK arguments `no_discovery` / `noDiscovery`. Java callers using the old address and port constructor should pass the HTTP endpoint as `apiListen`. Recompile Java and Kotlin callers. C callers should zero-initialize `RobotBusBrokerOptions` and leave the reserved slot untouched. Use `GET /api/v1/discover` or `discovery::wait` instead of the removed protobuf `BrokerAnnounce`, datagram helpers, and multicast constants. HTTP discovery still returns the same data.
 
-### Deprecated
-
-- Rust callers can remove `WorkerRegistry::release_worker` calls for services and actions. The method remains available as a no-op. Selecting a worker does not reserve capacity.
+- Removed `WorkerRegistry::release_worker` from the Rust service and action registries. Delete calls to this method. Worker selection does not reserve capacity.
 
 ### Fixed
 

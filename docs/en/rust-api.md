@@ -5,11 +5,11 @@ English | [中文](../zh/rust-api.md)
 `Cargo.toml`:
 
 ```toml
-robot-bus = "3.5.1"
+robot-bus = "3.6.0"
 # Local: robot-bus = { path = "../crates/robot-bus" }
 # `robot-bus` is a facade over `robot-bus-core` (SDK) and `robot-bus-broker` (broker,
 # WebSocket server, embedded console). It has no features: you get everything.
-# Client-only programs can depend on the SDK crate alone: robot-bus-core = "3.5.1"
+# Client-only programs can depend on the SDK crate alone: robot-bus-core = "3.6.0"
 ```
 
 ## Broker startup

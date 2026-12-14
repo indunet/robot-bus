@@ -12,7 +12,7 @@ Android shares the [Java streaming action server](java-api.md). Kotlin handlers 
 
 ```bash
 # Maven Central (when published)
-# implementation("org.indunet:robot-bus-android:3.5.1")
+# implementation("org.indunet:robot-bus-android:3.6.0")
 
 # Local:
 just gen-android    # → bindings/android/generated/
@@ -40,7 +40,7 @@ class App : Application() {
 ```kotlin
 // build.gradle.kts
 dependencies {
-  implementation("org.indunet:robot-bus-android:3.5.1")
+  implementation("org.indunet:robot-bus-android:3.6.0")
 }
 ```
 

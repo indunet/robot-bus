@@ -27,7 +27,7 @@ use self::link::{
     FULL_SYNC_INTERVAL, HELLO_INTERVAL, LINK_TIMEOUT, Link, Side,
 };
 use super::BusConfig;
-use super::metrics::MessageMetrics;
+use super::metrics::{MessageMetrics, PeerSnapshot};
 use super::peer::MessagePeer;
 use crate::console_topics;
 
@@ -66,6 +66,7 @@ struct Forwarder {
     /// Peers we configured with a join link; used to decide link ownership.
     configured_join: HashSet<String>,
     demand_dirty: bool,
+    peers_dirty: bool,
     snd_hwm: i32,
     rcv_hwm: i32,
 }
@@ -111,6 +112,7 @@ pub(super) fn run_federated(
         links: Vec::new(),
         configured_join: HashSet::new(),
         demand_dirty: false,
+        peers_dirty: !config.peers.is_empty(),
         snd_hwm: config.snd_hwm,
         rcv_hwm: config.rcv_hwm,
     };
@@ -147,8 +149,9 @@ impl Forwarder {
         if !peer.broker_id.is_empty() {
             self.configured_join.insert(peer.broker_id.clone());
         }
-        self.links
-            .push(Link::new_out(socket, peer.broker_id.clone(), now));
+        let mut link = Link::new_out(socket, peer.broker_id.clone(), now);
+        link.transport = fed.split_once("://").map(|(scheme, _)| scheme.to_owned());
+        self.links.push(link);
         Ok(())
     }
 
@@ -225,7 +228,7 @@ impl Forwarder {
     fn route(&mut self, topic: &[u8], payload: &[u8], hops: &str, src: Source) -> Result<()> {
         let topic_str = std::str::from_utf8(topic).unwrap_or("");
         let federate = should_federate(topic_str);
-        if src != Source::Local {
+        let origin = if src != Source::Local {
             if !federate || hop_contains(hops, &self.id) {
                 return Ok(());
             }
@@ -243,8 +246,16 @@ impl Forwarder {
                 );
                 return Ok(());
             }
+            stamp.origin
+        } else {
+            &self.id
+        };
+        self.xpub
+            .send_multipart([topic, payload], 0)
+            .context("deliver to local XPUB")?;
+        if let Some(metrics) = &self.metrics {
+            metrics.record_from(topic_str, (topic.len() + payload.len()) as u64, origin);
         }
-        deliver_local(&self.xpub, topic, payload, topic_str, self.metrics.as_ref())?;
         if !federate || self.links.is_empty() {
             return Ok(());
         }
@@ -465,6 +476,7 @@ impl Forwarder {
             self.remove_link(idx)?;
         }
 
+        self.peers_dirty = true;
         log::info!("federation: broker {peer_id} joined");
         self.links
             .push(Link::new_in(identity.clone(), peer_id, epoch, now));
@@ -530,6 +542,8 @@ impl Forwarder {
         {
             let link = &mut self.links[idx];
             link.last_seen = now;
+            self.peers_dirty = true;
+            link.rtt = link.hello_sent.take().map(|sent| now.duration_since(sent));
             if link.peer_id.is_empty() {
                 link.peer_id = peer_id.clone();
             }
@@ -622,6 +636,7 @@ impl Forwarder {
 
     fn remove_link(&mut self, idx: usize) -> Result<()> {
         self.set_peer_demand(idx, HashSet::new())?;
+        self.peers_dirty = true;
         let link = self.links.remove(idx);
         log::info!("federation: link to broker {} closed", link.peer_id);
         Ok(())
@@ -637,6 +652,11 @@ impl Forwarder {
                         let (id, epoch) = (self.id.clone(), self.epoch.clone());
                         let sent = self.links[idx]
                             .send(None, &[CMD_HELLO, id.as_bytes(), epoch.as_bytes()]);
+                        if sent {
+                            // No sequence in WELCOME. Skip ambiguous overlapping probes.
+                            let link = &mut self.links[idx];
+                            link.hello_sent = link.hello_sent.is_none().then_some(now);
+                        }
                         // IMMEDIATE can reject the first HELLO before connect completes.
                         let retry = std::time::Duration::from_millis(POLL_MS as u64);
                         self.links[idx].next_hello =
@@ -647,6 +667,9 @@ impl Forwarder {
                         log::warn!("federation: link to broker {} is down", link.peer_id);
                         self.set_peer_demand(idx, HashSet::new())?;
                         let link = &mut self.links[idx];
+                        self.peers_dirty = true;
+                        link.rtt = None;
+                        link.hello_sent = None;
                         link.alive = false;
                         link.peer_epoch = None;
                         link.sent_demand.clear();
@@ -663,6 +686,34 @@ impl Forwarder {
             }
         }
 
+        if self.peers_dirty {
+            self.peers_dirty = false;
+            if let Some(metrics) = &self.metrics {
+                let mut peers: Vec<_> = self
+                    .links
+                    .iter()
+                    .filter(|link| !link.passive)
+                    .map(|link| PeerSnapshot {
+                        broker_id: link.peer_id.clone(),
+                        direction: if matches!(link.side, Side::Out(_)) {
+                            "out"
+                        } else {
+                            "in"
+                        },
+                        status: if link.alive {
+                            "connected"
+                        } else {
+                            "disconnected"
+                        },
+                        transport: link.transport.clone(),
+                        rtt_ms: link.rtt.map(|rtt| rtt.as_secs_f64() * 1000.0),
+                    })
+                    .collect();
+                peers.sort_by(|a, b| a.broker_id.cmp(&b.broker_id));
+                *metrics.peers.lock().unwrap_or_else(|e| e.into_inner()) = peers;
+            }
+        }
+
         let sync_due = self.links.iter().any(|l| l.active() && now >= l.full_due);
         if self.demand_dirty || sync_due {
             self.demand_dirty = false;
@@ -673,22 +724,6 @@ impl Forwarder {
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────
-
-fn deliver_local(
-    xpub: &Socket,
-    topic: &[u8],
-    payload: &[u8],
-    topic_str: &str,
-    metrics: Option<&Arc<MessageMetrics>>,
-) -> Result<()> {
-    xpub.send_multipart([topic, payload], 0)
-        .context("deliver to local XPUB")?;
-    if let Some(m) = metrics {
-        let bytes = (topic.len() + payload.len()) as u64;
-        m.record(topic_str, bytes);
-    }
-    Ok(())
-}
 
 fn parse_subscription(frames: &[Vec<u8>]) -> Option<(String, bool)> {
     let frame = frames.first()?;

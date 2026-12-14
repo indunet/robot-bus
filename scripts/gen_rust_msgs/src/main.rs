@@ -73,6 +73,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     prost_build::Config::new()
         .out_dir(&tmp)
+        .file_descriptor_set_path(out_root.join("messages.bin"))
         .enable_type_names()
         .extern_path(".google.protobuf.Timestamp", "::prost_types::Timestamp")
         .extern_path(".google.protobuf.Duration", "::prost_types::Duration")

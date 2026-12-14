@@ -101,10 +101,6 @@ impl WorkerRegistry {
         Some(list[idx].identity.clone())
     }
 
-    /// Retained for compatibility. Worker selection does not reserve capacity.
-    #[deprecated(note = "no release is required after selecting a worker")]
-    pub fn release_worker(&mut self, _identity: &[u8]) {}
-
     /// Number of workers registered for an action.
     pub fn worker_count(&self, action: &str) -> usize {
         self.workers.get(action).map(Vec::len).unwrap_or(0)

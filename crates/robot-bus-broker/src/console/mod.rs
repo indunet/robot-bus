@@ -24,7 +24,9 @@ use axum::routing::get;
 use rust_embed::Embed;
 use tokio::net::TcpListener;
 
-use api::{actions, console_ui, discover, events, services, status, topic_info, topics, topology};
+use api::{
+    actions, console_ui, discover, events, peers, services, status, topic_info, topics, topology,
+};
 
 /// Compile-time embedded `assets/console/` (Next.js static export).
 #[cfg(feature = "console")]
@@ -38,6 +40,7 @@ pub fn api_router(state: Arc<ConsoleState>) -> Router {
     let router = Router::new()
         .route("/api/v1/status", get(status))
         .route("/api/v1/discover", get(discover))
+        .route("/api/v1/peers", get(peers))
         .route("/api/v1/topics", get(topics))
         .route("/api/v1/topics/{*name}", get(topic_info))
         .route("/api/v1/topology", get(topology))
