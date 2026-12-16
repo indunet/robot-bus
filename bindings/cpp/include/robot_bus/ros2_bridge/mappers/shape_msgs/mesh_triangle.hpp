@@ -36,7 +36,7 @@ inline ::shape_msgs::msg::MeshTriangle mesh_triangle_to_ros(const ::shape_msgs::
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class ShapeMsgsMeshTriangleMapper
-    : public TypedTopicMapper<ShapeMsgsMeshTriangleMapper, ::shape_msgs::msg::MeshTriangle> {
+    : public TypedTopicMapper<ShapeMsgsMeshTriangleMapper, ::shape_msgs::msg::MeshTriangle, ::shape_msgs::msg::v1::MeshTriangle> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::shape_msgs::msg::MeshTriangle &msg) const {
     auto bus = ros2_bridge_mappers::shape_msgs::mesh_triangle_to_bus(msg);

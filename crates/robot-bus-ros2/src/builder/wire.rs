@@ -50,6 +50,7 @@ pub(super) fn subscribe_demand(
     let demand_cb: MessageCallback = Arc::new(move |payload| match TopicDemand::decode(payload) {
         Ok(msg) => {
             let _ = tx_demand.send(DemandEvent::Count {
+                instance: msg.broker_instance,
                 topic: msg.topic,
                 subscribers: msg.subscribers,
                 revision: msg.revision,
@@ -71,6 +72,8 @@ pub(super) fn subscribe_demand(
                 let _ = tx_topics.send(DemandEvent::Snapshot {
                     counts,
                     revision: list.revision,
+                    instance: list.broker_instance,
+                    filters: list.transport_filters,
                 });
             }
             Err(err) => log::warn!("decode TopicDemandSnapshot: {err}"),
@@ -97,6 +100,9 @@ pub(super) fn wire_route(
     let ros_qos = route.ros_qos;
     let bus_qos = route.bus_qos;
 
+    if let Some(name) = mapper.bus_type_name() {
+        bus_node.register_topic_type(&bus_topic, &name);
+    }
     match route.direction {
         Direction::BusToRos2 => {
             mapper.attach_bus_to_ros(TopicWireContext {

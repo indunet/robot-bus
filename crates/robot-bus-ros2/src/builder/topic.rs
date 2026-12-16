@@ -89,6 +89,24 @@ impl Topic {
 }
 
 impl Ros2BridgeBuilder {
+    /// Same-name ROS sensor subscription → bus stream.
+    pub fn ros_to_bus(self, topic: impl Into<String>, mapper: impl IntoTopicMapper) -> Self {
+        let topic = topic.into();
+        self.from_ros(topic.clone(), RosQos::sensor_data())
+            .to_bus(topic, BusQos::stream())
+            .mapper(mapper)
+            .add()
+    }
+
+    /// Same-name bus stream → reliable ROS publisher.
+    pub fn bus_to_ros(self, topic: impl Into<String>, mapper: impl IntoTopicMapper) -> Self {
+        let topic = topic.into();
+        self.from_bus(topic.clone(), BusQos::stream())
+            .to_ros(topic, RosQos::default())
+            .mapper(mapper)
+            .add()
+    }
+
     /// Start a topic route; shorthand for [`Self::from_ros`] / [`Self::from_bus`] that
     /// reads the same as `.service()` and `.action()`.
     pub fn topic(self) -> Topic {

@@ -35,7 +35,7 @@ inline ::std_msgs::msg::Header header_to_ros(const ::std_msgs::msg::v1::Header &
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class StdMsgsHeaderMapper
-    : public TypedTopicMapper<StdMsgsHeaderMapper, ::std_msgs::msg::Header> {
+    : public TypedTopicMapper<StdMsgsHeaderMapper, ::std_msgs::msg::Header, ::std_msgs::msg::v1::Header> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::std_msgs::msg::Header &msg) const {
     auto bus = ros2_bridge_mappers::std_msgs::header_to_bus(msg);

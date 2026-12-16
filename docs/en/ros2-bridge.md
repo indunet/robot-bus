@@ -65,42 +65,36 @@ Each topic, service, and action endpoint is a **name + QoS**. ROS endpoints take
 
 Prefer the named `RosQos` presets (`default()`, `sensor_data()`, `latched()`; C++ uses `ros_default()` because `default` is a keyword) on ROS endpoints and `BusQos.stream()` / `BusQos.depth(n)` on bus endpoints. Custom ROS depth uses `RosQos.keep_last(n).reliable()` / `.best_effort()`. A bus endpoint has no reliability or durability to choose, so `BusQos` carries only a depth, and a ROS QoS passed to a bus endpoint is rejected (compile error in Rust / C++, `TypeError` in Python). Direction is the `from_ros → to_bus` / `from_bus → to_ros` chain. For services and actions this is the **request / goal direction**: `from_ros → to_bus` exposes a ROS proxy server backed by a bus server; `from_bus → to_ros` exposes a bus proxy server backed by a ROS server. Responses, feedback, and results travel back to the caller. **`both` is not allowed**. Typical ROS service QoS (matching `services_default`) is `RosQos.default()`. Typical bus RPC QoS is `BusQos.stream()` (depth → DEALER HWM). Action applies the ROS profile to goal / result / cancel services and the feedback topic; the status topic stays the ROS action-status default.
 
-Mount several topics on one bridge by `.add()` then starting the next route. A second topic is another `.from_ros` / `.from_bus`, **not** `.service()` / `.action()` (those switch kind). Directions may mix.
+### Same-name topics
+
+These shortcuts add each route immediately. All three examples subscribe to ROS images and publish bus text to ROS.
 
 ```python
-.from_ros("/chatter", RosQos.default())
-.to_bus("/chatter", BusQos.stream())
-.mapper(StdMsgsStringMapper())
-.add()
-.from_ros("/pose", RosQos.default())
-.to_bus("/pose", BusQos.stream())
-.mapper(GeometryMsgsPoseStampedMapper())
-.add()
+bridge = (Ros2Bridge.new("bridge").bus_tcp("localhost")
+          .ros_to_bus("/image", "sensor_msgs/msg/Image")
+          .bus_to_ros("/chatter", "std_msgs/msg/String")
+          .build())
 ```
 
 ```rust
-.from_ros("/chatter", RosQos::default())
-.to_bus("/chatter", BusQos::stream())
-.mapper(StdMsgsStringMapper)
-.add()?
-.from_ros("/pose", RosQos::default())
-.to_bus("/pose", BusQos::stream())
-.mapper(GeometryMsgsPoseStampedMapper)
-.add()?
+let mut bridge = Ros2Bridge::new("bridge").bus_tcp("localhost")
+    .ros_to_bus("/image", SensorMsgsImageMapper)
+    .bus_to_ros("/chatter", StdMsgsStringMapper)
+    .build()?;
 ```
 
 ```cpp
-.from_ros("/chatter", robot_bus::RosQos::ros_default())
-.to_bus("/chatter", robot_bus::BusQos::stream())
-.mapper(robot_bus::StdMsgsStringMapper{})
-.add()
-.from_ros("/pose", robot_bus::RosQos::ros_default())
-.to_bus("/pose", robot_bus::BusQos::stream())
-.mapper(robot_bus::GeometryMsgsPoseStampedMapper{})
-.add()
+auto bridge = robot_bus::Ros2Bridge::New("bridge").bus_tcp("localhost")
+    .ros_to_bus("/image", robot_bus::SensorMsgsImageMapper{})
+    .bus_to_ros("/chatter", robot_bus::StdMsgsStringMapper{})
+    .build();
 ```
 
-- Default timeouts: service **5s**. Action acceptance **30s**, one shared deadline for server discovery and goal acceptance in every language. Action results are not timed out unless `.result_timeout(...)` is set; on expiry the bridge cancels the goal.
+Both use `BusQos.stream()` (depth 8). `ros_to_bus` subscribes eagerly with `sensor_data()` (best effort, depth 5). `bus_to_ros` publishes with reliable ROS defaults (depth 10). Use the full builder for remapping, custom QoS or lazy subscriptions.
+
+Built-in topic mappers register the Protobuf full name, e.g. `sensor_msgs.msg.v1.Image`, on the connected broker during setup. Messages still travel as bytes. Federated brokers share type names on demand so a remote `rbus topic echo` can decode built-in messages automatically. For custom mappers, set the Python `bus_type_name` string, pass the Protobuf message as the third C++ `TypedTopicMapper` template argument, or implement `prost::Name` for Rust `TypedTopicMapper::Bus`.
+
+- Default timeouts: service **5s**. Action acceptance **30s**, one shared deadline for server discovery and goal acceptance in every language. Action results are not timed out unless `.result_timeout(...)` is set; on expiry the bridge requests cancellation. For bus → ROS actions, cancellation before dispatch prevents sending the goal. If the caller cancels or times out during acceptance, the bridge requests cancellation when a late acceptance arrives. The ROS server decides whether to honor it.
 - Topic routes default to **eager** ROS subscriptions (`build()` creates them immediately so the ROS graph shows the bridge). Opt in to on-demand ROS2→bus with `.lazy()` on that route only.
 
 ### `.lazy()` (opt-in ROS2→bus)
@@ -112,7 +106,7 @@ Default is eager: `.from_ros(...).to_bus(...).mapper(...).add()` creates the ROS
 .to_bus("/camera/image", BusQos::stream())
 .mapper(SensorMsgsImageMapper)
 .lazy()
-.add()?
+.add()
 ```
 
 ```python
@@ -137,11 +131,13 @@ Rules:
 - **No-arg.** `.lazy()` only; not `.lazy(true)`.
 - **Only on `from_ros → to_bus`.** `from_bus → to_ros` has no `.lazy()`. Service / action builders have no `.lazy()`.
 - **Console off** (`--no-console`): demand still runs. `.lazy()` stays lazy. It falls back to eager only when `/robot_bus/topic_demand` and the snapshot stay silent.
-- Demand counts `kind == subscriber` on the bus topic. A raw `Subscriber` (no `Node`) and a WebSocket client with topology off do **not** open a lazy route. After a crash, topology TTL is about 30s.
+- With the federation forwarder running, local raw SUB sockets and remote-only subscribers can activate lazy routes. A filter ending in `/` selects a namespace. All other filters match exactly. A standalone proxy with the federation port disabled and no peers sees registered local demand only.
 
-The broker publishes an immediate [`TopicDemand`](../../proto/robot_bus_interfaces/msg/v1/console_status.proto) on `/robot_bus/topic_demand` when a subscriber registers or unregisters, and a 1 Hz [`TopicDemandSnapshot`](../../proto/robot_bus_interfaces/msg/v1/console_status.proto) on `/robot_bus/topic_demand_snapshot` that carries only topic names and subscriber counts. Both messages include a topology revision. A bridge drops a message older than the revision it already applied, and a snapshot replaces the whole table so topics that disappeared return to zero. The ROS subscription turns on as soon as the count is above zero, and turns off only after the count has stayed at zero for 5 seconds. If no demand signal arrives for 5 seconds after the plane was live (broker restart, or the demand publisher has exited), lazy routes fall back to eager until a signal returns. A late-starting bridge learns existing subscribers from the snapshot.
+The broker sends immediate local subscription updates on `/robot_bus/topic_demand` and a [full snapshot](../../proto/robot_bus_interfaces/msg/v1/console_status.proto) every second on `/robot_bus/topic_demand_snapshot`. Transport filters indicate demand without adding to local subscriber counts. Revisions are scoped to a broker instance. The first snapshot after a restart replaces the previous state even if the new revision is lower. The bridge releases the ROS subscription after five seconds without demand. Five seconds of silence after a live demand signal enables all lazy routes until signals resume.
 
 C++ custom mappers that only override `attach` (entities stuffed into `keep_alive`) cannot tear the ROS subscription down; `.lazy().add()` throws. Use `TypedTopicMapper`.
+
+For a native Python node, `shutdown()` signals the executor to exit. After `Node.start()`, call `Node.stop()` to close the subscription sockets. A raw `Subscriber` can call `unsubscribe(topic)` directly.
 
 ### Idle watch
 
@@ -375,7 +371,7 @@ impl TypedServiceMapper for AddTwoIntsServiceMapper {
 
 // .service().from_ros("/examples/add_two_ints", RosQos::default()).to_bus("/examples/add_two_ints", BusQos::stream())
 //     .mapper(AddTwoIntsServiceMapper)
-//     .add()?
+//     .add()
 ```
 
 Action: `impl TypedActionMapper` (`type Ros = …` + six-way goal/feedback/result conversion). The library's `wire_typed_*` handles wiring.
@@ -475,13 +471,13 @@ fn main() -> robot_bus::Result<()> {
         .from_ros("/chatter", RosQos::default())
             .to_bus("/chatter", BusQos::stream())
             .mapper(StdMsgsStringMapper)
-            .add()?
+            .add()
         .service()
             .from_ros("/reset", RosQos::default())
             .to_bus("/reset", BusQos::stream())
             .mapper(TriggerServiceMapper)
             .timeout(std::time::Duration::from_secs(3))
-            .add()?
+            .add()
         .build()?;
     bridge.spin()?;
     Ok(())

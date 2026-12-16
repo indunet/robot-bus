@@ -96,6 +96,18 @@ class DemandTrackerTests(unittest.TestCase):
         self.assertEqual(demand.subscribers("/a"), 1)
         self.assertEqual(demand.subscribers("/b"), 0)
 
+    def test_new_broker_snapshot_replaces_counts_before_silence_timeout(self):
+        demand = DemandTracker()
+        demand.apply_snapshot({"/old": 1}, 90, 0.0, "A", ["/old/"])
+        demand.apply_snapshot({}, 1, 1.0, "B", ["/cam/", "/imu"])
+        demand.apply_count("/old", 3, 91, 1.1, "A")
+        demand.apply_snapshot({"/old": 2}, 92, 1.2, "A", [])
+        self.assertEqual(demand.subscribers("/old"), 0)
+        self.assertEqual(demand.subscribers("/old/image"), 0)
+        self.assertEqual(demand.subscribers("/cam/image"), 1)
+        self.assertEqual(demand.subscribers("/imu"), 1)
+        self.assertEqual(demand.subscribers("/imu2"), 0)
+
     def test_silence_falls_back_and_accepts_a_smaller_revision(self):
         demand = DemandTracker()
         demand.apply_count("/a", 1, 10, 0.0)

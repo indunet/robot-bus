@@ -35,7 +35,7 @@ inline ::builtin_interfaces::msg::Time time_to_ros(const ::builtin_interfaces::m
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class BuiltinInterfacesTimeMapper
-    : public TypedTopicMapper<BuiltinInterfacesTimeMapper, ::builtin_interfaces::msg::Time> {
+    : public TypedTopicMapper<BuiltinInterfacesTimeMapper, ::builtin_interfaces::msg::Time, ::builtin_interfaces::msg::v1::Time> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::builtin_interfaces::msg::Time &msg) const {
     auto bus = ros2_bridge_mappers::builtin_interfaces::time_to_bus(msg);

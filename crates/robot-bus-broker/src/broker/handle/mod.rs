@@ -413,13 +413,14 @@ impl RobotBusBroker {
         };
         #[cfg(not(feature = "console-api"))]
         let message_metrics = None;
-        let graph = GraphState::new(message_metrics.clone(), Arc::clone(&workers));
+        let graph =
+            GraphState::with_instance(message_metrics, Arc::clone(&workers), inproc.instance);
 
         let message = MessageBusBroker::start_with_zmq(
             zmq.clone(),
             config.message.clone(),
-            message_metrics,
             inproc.instance,
+            Arc::clone(&graph),
         )?;
         #[cfg(feature = "console-api")]
         let (service_metrics, action_metrics) = if config.console.enabled {

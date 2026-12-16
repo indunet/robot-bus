@@ -65,7 +65,7 @@ inline ::sensor_msgs::msg::CameraInfo camera_info_to_ros(const ::sensor_msgs::ms
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class SensorMsgsCameraInfoMapper
-    : public TypedTopicMapper<SensorMsgsCameraInfoMapper, ::sensor_msgs::msg::CameraInfo> {
+    : public TypedTopicMapper<SensorMsgsCameraInfoMapper, ::sensor_msgs::msg::CameraInfo, ::sensor_msgs::msg::v1::CameraInfo> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::sensor_msgs::msg::CameraInfo &msg) const {
     auto bus = ros2_bridge_mappers::sensor_msgs::camera_info_to_bus(msg);

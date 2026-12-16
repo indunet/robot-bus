@@ -37,6 +37,14 @@ int test_generated_topic_mapper() {
                  .mapper(robot_bus::GeometryMsgsPoseStampedMapper{})
                  .add();
     (void)b;
+    auto compact = robot_bus::Ros2Bridge::New("compact")
+        .ros_to_bus("/pose", robot_bus::GeometryMsgsPoseStampedMapper{})
+        .bus_to_ros("/chatter", robot_bus::StdMsgsStringMapper{});
+    (void)compact;
+#ifdef ROBOT_BUS_HAS_ROS2
+    if (robot_bus::GeometryMsgsPoseStampedMapper{}.bus_type_name() !=
+        "geometry_msgs.msg.v1.PoseStamped") return 1;
+#endif
   } catch (const robot_bus::Error &e) {
     std::fprintf(stderr, "generated mapper path threw: %s\n", e.what());
     return 1;

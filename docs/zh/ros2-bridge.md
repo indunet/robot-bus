@@ -37,38 +37,34 @@ cargo run --bin robot_bus_broker    # 或 python -m robot_bus.broker
 
 `ros2_available()`：Python 看能否 `import rclpy`；C++ 看是否以 `ROBOT_BUS_HAS_ROS2` 链了 `robot_bus_ros2_bridge`。
 
-两端都写 **名字 + QoS**：ROS 端用 `RosQos`，bus 端用 `BusQos`。`RosQos` 的命名预设：`default()`（C++ 为 `ros_default()`，因为 `default` 是关键字）、`sensor_data()`、`latched()`，自定义深度用 `RosQos.keep_last(n).reliable()` / `.best_effort()`。bus 端没有可靠性和持久性可选，`BusQos` 只有队列深度：`BusQos.stream()`（深度 8）或 `BusQos.depth(n)`；把 ROS 的 QoS 写到 bus 端会被直接拒绝（Rust / C++ 编译错误，Python 抛 `TypeError`）。`.add()` 不会失败，所有路由在 `build()` 时统一校验。`default()` 对应 ROS `qos_profile_default` / `ServicesQoS`，**不是** ROS `SystemDefaultsQoS`。
+完整写法在两端分别指定 **名字 + QoS**：ROS 端用 `RosQos`，bus 端用 `BusQos`。`RosQos` 的命名预设：`default()`（C++ 为 `ros_default()`，因为 `default` 是关键字）、`sensor_data()`、`latched()`，自定义深度用 `RosQos.keep_last(n).reliable()` / `.best_effort()`。bus 端没有可靠性和持久性可选，`BusQos` 只有队列深度：`BusQos.stream()`（深度 8）或 `BusQos.depth(n)`；把 ROS 的 QoS 写到 bus 端会被直接拒绝（Rust / C++ 编译错误，Python 抛 `TypeError`）。`.add()` 不会失败，所有路由在 `build()` 时统一校验。`default()` 对应 ROS `qos_profile_default` / `ServicesQoS`，**不是** ROS `SystemDefaultsQoS`。
 
 ---
 
 ## 话题
 
-ROS 在发、bus 侧要订：`.from_ros → .to_bus`。bus 在发、ROS 侧要订：`.from_bus → .to_ros`。挂上内置 mapper，`build()` 后 `spin()`。
+两端话题同名时，用 `ros_to_bus(topic, mapper)` 或 `bus_to_ros(topic, mapper)` 就能添加一条路由。下面把 ROS 的图像发往 bus，把 bus 的文本发往 ROS。
 
 ```python
-from robot_bus.ros2_bridge import BusQos, Ros2Bridge, RosQos, StdMsgsStringMapper
+from robot_bus.ros2_bridge import Ros2Bridge
 
 bridge = (
     Ros2Bridge.new("ros_bridge")
     .bus_tcp("localhost")
-    .from_ros("/chatter", RosQos.default())
-    .to_bus("/chatter", BusQos.stream())
-    .mapper(StdMsgsStringMapper())
-    .add()
+    .ros_to_bus("/image", "sensor_msgs/msg/Image")
+    .bus_to_ros("/chatter", "std_msgs/msg/String")
     .build()
 )
-bridge.run()  # Ctrl+C / SIGTERM 退出
+bridge.run()
 ```
 
 ```rust
-use robot_bus_ros2::{BusQos, Ros2Bridge, RosQos, StdMsgsStringMapper};
+use robot_bus_ros2::{Ros2Bridge, SensorMsgsImageMapper, StdMsgsStringMapper};
 
 let mut bridge = Ros2Bridge::new("ros_bridge")
     .bus_tcp("localhost")
-    .from_ros("/chatter", RosQos::default())
-    .to_bus("/chatter", BusQos::stream())
-    .mapper(StdMsgsStringMapper)
-    .add()?
+    .ros_to_bus("/image", SensorMsgsImageMapper)
+    .bus_to_ros("/chatter", StdMsgsStringMapper)
     .build()?;
 bridge.spin()?;
 ```
@@ -78,50 +74,23 @@ bridge.spin()?;
 
 auto bridge = robot_bus::Ros2Bridge::New("ros_bridge")
     .bus_tcp("localhost")
-    .from_ros("/chatter", robot_bus::RosQos::ros_default())
-    .to_bus("/chatter", robot_bus::BusQos::stream())
-    .mapper(robot_bus::StdMsgsStringMapper{})
-    .add()
+    .ros_to_bus("/image", robot_bus::SensorMsgsImageMapper{})
+    .bus_to_ros("/chatter", robot_bus::StdMsgsStringMapper{})
     .build();
 bridge.spin();
 ```
 
-反向（bus → ROS）把链改成 `.from_bus("/chatter", …).to_ros("/chatter", …)`，其余一样。两边名字可以相同，也可以不同。
-
-一条桥里连续挂多条话题：每条各自 `.from_ros` / `.to_bus`（或反过来）→ `.mapper(...)` → `.add()`，再开下一条。第二条话题**不用** `.service()` / `.action()`（那是切种类）。方向可以混。
+两个快捷方法都已执行 `.add()`，bus 队列深度为 8。`ros_to_bus` 立即建立 ROS 订阅，使用 `sensor_data()`（尽力交付，深度 5）。`bus_to_ros` 使用默认的可靠 ROS 发布配置，深度 10。需要改名、指定 QoS 或按需订阅时，使用完整写法。
 
 ```python
-.from_ros("/chatter", RosQos.default())
-.to_bus("/chatter", BusQos.stream())
-.mapper(StdMsgsStringMapper())
-.add()
-.from_ros("/pose", RosQos.default())
-.to_bus("/pose", BusQos.stream())
-.mapper(GeometryMsgsPoseStampedMapper())
+.from_ros("/camera/image_raw", RosQos.sensor_data())
+.to_bus("/front/image", BusQos.stream())
+.mapper("sensor_msgs/msg/Image")
+.lazy()
 .add()
 ```
 
-```rust
-.from_ros("/chatter", RosQos::default())
-.to_bus("/chatter", BusQos::stream())
-.mapper(StdMsgsStringMapper)
-.add()?
-.from_ros("/pose", RosQos::default())
-.to_bus("/pose", BusQos::stream())
-.mapper(GeometryMsgsPoseStampedMapper)
-.add()?
-```
-
-```cpp
-.from_ros("/chatter", robot_bus::RosQos::ros_default())
-.to_bus("/chatter", robot_bus::BusQos::stream())
-.mapper(robot_bus::StdMsgsStringMapper{})
-.add()
-.from_ros("/pose", robot_bus::RosQos::ros_default())
-.to_bus("/pose", robot_bus::BusQos::stream())
-.mapper(robot_bus::GeometryMsgsPoseStampedMapper{})
-.add()
-```
+构建路由时，内置话题 Mapper 会在桥连接的 Broker 上登记 Protobuf 全名，例如 `sensor_msgs.msg.v1.Image`。消息仍按原来的字节路径传输。联邦会按订阅同步类型名，远端的 `rbus topic echo` 可以自动解码内置消息。自定义 Mapper 可在 Python 设置 `bus_type_name` 字符串，在 C++ 传入 `TypedTopicMapper` 的第三个模板参数（Protobuf 类型），或在 Rust 为 `TypedTopicMapper::Bus` 实现 `prost::Name`。
 
 相机 / lidar 对上 ROS `SensorDataQoS` 时用 `RosQos.sensor_data()`（KeepLast 5, best effort）。bus 端写 `BusQos.stream()`，或用 `BusQos.depth(5)` 设置深度为 5。
 
@@ -169,9 +138,13 @@ Rust 另有 `lookup_topic_mapper` / `registered_topic_types`（仅核心集）�
 .add()
 ```
 
-Rust / C++ 同样是无参 `.lazy()`。`from_bus → to_ros`、服务、action 都没有 `.lazy()`。`--no-console` 仍发布 demand，lazy 路由保持懒订阅。只有 `/robot_bus/topic_demand` 和快照一直沉默时，才会降级成 eager。需求只数 `kind == subscriber`；裸 `Subscriber`（不经 `Node`）以及关掉 topology 的 WebSocket 打不开 lazy。C++ 只 override `attach` 的自定义 mapper 不支持 `.lazy()`，请用 `TypedTopicMapper`。
+Rust / C++ 同样是无参 `.lazy()`。`from_bus → to_ros`、服务、action 都没有 `.lazy()`。`--no-console` 仍发布 demand，lazy 路由保持懒订阅。只有 `/robot_bus/topic_demand` 和快照一直沉默时，才会降级成 eager。C++ 只重写 `attach` 的自定义 Mapper 请改用 `TypedTopicMapper` 才能启用 `.lazy()`。
 
-broker 在 subscriber register/unregister 时立刻往 `/robot_bus/topic_demand` 发 [`TopicDemand`](../../proto/robot_bus_interfaces/msg/v1/console_status.proto)，并以 1 Hz 往 `/robot_bus/topic_demand_snapshot` 发 [`TopicDemandSnapshot`](../../proto/robot_bus_interfaces/msg/v1/console_status.proto)，里面只有话题名和订阅数。两条消息都带拓扑 revision。桥丢掉比已应用版本更旧的消息；快照整表替换，快照里没有的话题回到 0。订阅数大于 0 时立刻建立 ROS subscription，连续 5 秒为 0 才拆掉。需求平面曾经在线、但 5 秒没有需求信号（broker 重启或发布循环退出）时，lazy 路由退回 eager，直到信号恢复。后启动的桥从快照得知已经存在的订阅者。
+Broker 在本地订阅登记和注销时向 `/robot_bus/topic_demand` 发送增量，每秒向 `/robot_bus/topic_demand_snapshot` 发送一次[完整快照](../../proto/robot_bus_interfaces/msg/v1/console_status.proto)。启用联邦转发器时，快照还包括本地原生 SUB 和联邦对端请求的过滤器。`rbus topic echo` 或另一台 Broker 上的订阅者都能唤醒路由。`/cam/` 匹配子话题，`/cam` 仅匹配同名话题。过滤器只表示有需求，不会增加控制台的本地订阅计数。关闭联邦端口且没有对端的纯代理模式只使用本地登记数。
+
+桥按 Broker 实例比较版本号，新实例的第一份快照会替换旧状态。连续 5 秒没有订阅需求才释放 ROS 订阅。运行中连续 5 秒收不到需求信号时，桥临时启用全部懒加载路由，直至信号恢复。
+
+原生 Python 客户端调用 `Node.shutdown()` 只会通知执行器退出。用 `Node.start()` 启动后，调用 `Node.stop()` 可关闭订阅套接字。裸 `Subscriber` 可直接调用 `unsubscribe(topic)`。
 
 ### 空闲监测
 
@@ -262,7 +235,7 @@ impl TypedTopicMapper for MyStringMapper {
     .to_bus("/reset", BusQos::stream())
     .mapper(TriggerServiceMapper)
     .timeout(std::time::Duration::from_secs(5))
-    .add()?
+    .add()
 ```
 
 ```cpp
@@ -415,7 +388,7 @@ impl TypedServiceMapper for AddTwoIntsServiceMapper {
 // .service().from_ros("/examples/add_two_ints", RosQos::default())
 //     .to_bus("/examples/add_two_ints", BusQos::stream())
 //     .mapper(AddTwoIntsServiceMapper)
-//     .add()?
+//     .add()
 ```
 
 **C++**（`TypedServiceMapper` CRTP），可运行：[`examples/ros2_bridge/cpp/custom_add_two_ints.cpp`](../../examples/ros2_bridge/cpp/custom_add_two_ints.cpp)。内置仍用 ZST：`.mapper(TriggerServiceMapper{})`；自定义继承 CRTP，`.mapper(std::make_shared<AddTwoIntsServiceMapper>())`。
@@ -470,7 +443,7 @@ struct AddTwoIntsServiceMapper
 
 先 `.action()`，再写两端名字 + QoS。ROS 这份 profile 用在 goal / result / cancel 三个 service 以及 feedback topic；status topic 保持 ROS action-status 默认。
 
-接受超时默认 **30s**，三种语言共用同一个截止时间，只覆盖等 server 和等 goal 被接受。结果超时默认不限制，Nav2 这类长任务不会在 30 秒被取消；需要上限时用 `.result_timeout(...)`，到期后桥会取消该 goal。`.accept_timeout(...)` 改接受超时。
+接受超时默认 **30s**，三种语言共用同一个截止时间，只覆盖等 server 和等 goal 被接受。结果超时默认不限制，Nav2 这类长任务不会在 30 秒被取消；需要上限时用 `.result_timeout(...)`，到期后桥会请求取消该 goal。`.accept_timeout(...)` 改接受超时。bus → ROS 方向上，发出目标前已收到取消请求时，桥会停止派发。若等待接受时超时或被取消，ROS 随后才接受目标，桥也会补发取消请求。是否成功取消由 ROS 服务端决定。
 
 方向表示 **goal 请求的流向**：ROS 客户端调用 bus action server，用 `.from_ros → .to_bus`；bus 客户端调用 ROS action server，用 `.from_bus → .to_ros`。反馈和结果沿相反方向返回。
 
@@ -487,7 +460,7 @@ struct AddTwoIntsServiceMapper
     .from_ros("/fibonacci", RosQos::default())
     .to_bus("/fibonacci", BusQos::stream())
     .mapper(FibonacciActionMapper)
-    .add()?
+    .add()
 ```
 
 ```cpp

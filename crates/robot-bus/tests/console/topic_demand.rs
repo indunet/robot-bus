@@ -87,6 +87,7 @@ fn subscriber_register_unregister_emits_topic_demand() {
         .expect("subscribe");
     let first = wait_demand(&mut watcher, &seen, "/lazy/cam", 1, Duration::from_secs(3));
     assert!(first.revision >= 1);
+    assert!(!first.broker_instance.is_empty());
 
     let mut listener2 = Node::with_options("demand-sub-2", opts.clone());
     let sub2 = listener2
@@ -94,6 +95,7 @@ fn subscriber_register_unregister_emits_topic_demand() {
         .expect("subscribe 2");
     let second = wait_demand(&mut watcher, &seen, "/lazy/cam", 2, Duration::from_secs(3));
     assert!(second.revision > first.revision);
+    assert_eq!(second.broker_instance, first.broker_instance);
 
     listener.destroy_subscription(sub).expect("destroy 1");
     wait_demand(&mut watcher, &seen, "/lazy/cam", 1, Duration::from_secs(3));
@@ -258,7 +260,15 @@ fn demand_snapshot_tracks_subscribers_and_drops_absent_topics() {
                 .topics
                 .iter()
                 .any(|t| t.topic == "/lazy/slim" && t.subscribers == 1)
+                && list.transport_filters.iter().any(|f| f == "/lazy/slim")
             {
+                assert!(!list.broker_instance.is_empty());
+                assert!(
+                    !list
+                        .transport_filters
+                        .iter()
+                        .any(|f| console_topics::is_reserved_name(f))
+                );
                 break list.revision;
             }
         }
@@ -274,7 +284,10 @@ fn demand_snapshot_tracks_subscribers_and_drops_absent_topics() {
         let _ = watcher.spin_once(Some(Duration::from_millis(50)));
         if let Some(list) = snap.lock().expect("lock").clone() {
             let present = list.topics.iter().any(|t| t.topic == "/lazy/slim");
-            if list.revision > seen_rev && !present {
+            if list.revision > seen_rev
+                && !present
+                && !list.transport_filters.iter().any(|f| f == "/lazy/slim")
+            {
                 break;
             }
         }

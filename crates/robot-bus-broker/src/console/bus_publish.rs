@@ -171,8 +171,7 @@ pub(super) fn merged_topics(state: &ConsoleState) -> Vec<MergedTopic> {
     crate::broker::graph::reap_stale_topics(&state.graph);
     let now_ms = unix_ms();
     let rates = state.rates();
-    let type_map: HashMap<String, String> = state.topic_types.snapshot().into_iter().collect();
-    let conflict_map = state.topic_types.conflict_snapshot();
+    let (type_map, conflict_map) = state.topic_types.resolved_snapshot();
     let counts = state.topology.counts_by_topic();
 
     let mut by_name: HashMap<String, TopicRate> = rates
@@ -226,7 +225,7 @@ pub(super) fn merged_topic(state: &ConsoleState, name: &str) -> Option<MergedTop
         .binary_search_by(|t| t.name.as_str().cmp(name))
         .ok()
         .map(|index| rates.topics[index].clone());
-    let type_name = state.topic_types.get(name);
+    let (type_name, conflicts) = state.topic_types.resolved(name);
     let (publishers, subscribers) = state.topology.counts_for_topic(name);
     if rate.is_none() && type_name.is_none() && publishers == 0 && subscribers == 0 {
         return None;
@@ -244,7 +243,7 @@ pub(super) fn merged_topic(state: &ConsoleState, name: &str) -> Option<MergedTop
         type_name,
         publishers,
         subscribers,
-        state.topic_types.conflicts(name),
+        conflicts,
         now_ms,
     ))
 }
@@ -295,7 +294,7 @@ impl From<MergedTopic> for TopicStats {
 }
 
 pub(super) fn topology_graph(state: &ConsoleState) -> TopologyGraph {
-    let type_map: HashMap<String, String> = state.topic_types.snapshot().into_iter().collect();
+    let (type_map, _) = state.topic_types.resolved_snapshot();
     let rates = state.rates();
     let topic_ops: HashMap<String, f64> = rates
         .topics

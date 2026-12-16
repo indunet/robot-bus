@@ -195,6 +195,19 @@ fn publish_demand_snapshot(publisher: Option<&Arc<Publisher>>, state: &GraphStat
     let (revision, topics) = state.topology.subscriber_demand_snapshot();
     let payload = TopicDemandSnapshot {
         revision,
+        broker_instance: state.demand_instance.clone(),
+        transport_filters: state
+            .transport_filters
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|name| {
+                !name.is_empty()
+                    && !console_topics::is_reserved_name(name)
+                    && !crate::runtime::retained_topic::is_internal_topic(name)
+            })
+            .cloned()
+            .collect(),
         topics: topics
             .into_iter()
             .map(|(topic, subscribers)| TopicSubscriberCount { topic, subscribers })
@@ -210,6 +223,7 @@ fn publish_topic_demand(publisher: &Publisher, state: &GraphState, topic: &str) 
     let (revision, subscribers) = state.topology.subscriber_demand(topic);
     state.topology.forget_pending_demand(topic);
     let payload = TopicDemand {
+        broker_instance: state.demand_instance.clone(),
         topic: topic.to_string(),
         subscribers,
         revision,

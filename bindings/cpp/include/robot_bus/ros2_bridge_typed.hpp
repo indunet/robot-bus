@@ -8,6 +8,7 @@
 #include <robot_bus/typed.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <future>
 #include <memory>
@@ -15,6 +16,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -32,9 +34,13 @@ P bridge_decode_pb(BytesView view) {
 }
 
 /// Topic: Derived provides `ros_to_bus` / `bus_to_ros`.
-template <typename Derived, typename RosMsg>
+template <typename Derived, typename RosMsg, typename BusMsg = void>
 class TypedTopicMapper : public TopicMapper {
  public:
+  std::string bus_type_name() const override {
+    if constexpr (!std::is_void_v<BusMsg>) return std::string(BusMsg::descriptor()->full_name());
+    return {};
+  }
   bool supports_lazy() const override { return true; }
 
   rclcpp::SubscriptionBase::SharedPtr create_ros2_to_bus_subscription(
@@ -367,7 +373,9 @@ class TypedActionMapper : public ActionMapper {
           [self, ros_client, mtx, accept_timeout, result_timeout, health](
               BytesView body, const ActionGoalContext &actx) -> std::vector<uint8_t> {
             RpcObservation call(health);
-            typename rclcpp_action::ClientGoalHandle<RosAction>::SharedPtr goal_handle;
+            using GoalPtr = typename rclcpp_action::ClientGoalHandle<RosAction>::SharedPtr;
+            GoalPtr goal_handle;
+            bool cancel_sent = false;
             try {
               auto goal = self->bus_goal_to_ros(bridge_decode_pb<typename Derived::BusGoal>(body));
               // One deadline for the server and for acceptance. The result wait
@@ -378,35 +386,57 @@ class TypedActionMapper : public ActionMapper {
                 if (now >= accept_deadline) throw BridgeRpcError("timeout", what);
                 return std::chrono::duration<double>(accept_deadline - now);
               };
-              if (!ros_client->wait_for_action_server(
-                      accept_left("timed out waiting for ROS action server")))
-                throw BridgeRpcError("timeout", "timed out waiting for ROS action server");
+              constexpr auto kCancelSlice = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                  std::chrono::milliseconds(20));
+              auto check_cancel = [&] {
+                if (actx.cancel_requested())
+                  throw BridgeRpcError("cancelled", "cancelled before ROS goal acceptance");
+              };
+              do {
+                check_cancel();
+              } while (!ros_client->wait_for_action_server(std::min(
+                  std::chrono::duration<double>(kCancelSlice),
+                  accept_left("timed out waiting for ROS action server"))));
               typename rclcpp_action::Client<RosAction>::SendGoalOptions opts;
+              // The second side to arrive (acceptance or abandonment) owns cancellation.
+              auto responded_or_abandoned = std::make_shared<std::atomic<bool>>(false);
+              auto cancel_late = [weak = std::weak_ptr(ros_client)](const GoalPtr &handle) {
+                if (auto client = weak.lock(); client && handle) {
+                  try { client->async_cancel_goal(handle); } catch (...) {}
+                }
+              };
+              opts.goal_response_callback = [responded_or_abandoned, cancel_late](GoalPtr handle) {
+                if (responded_or_abandoned->exchange(true)) cancel_late(handle);
+              };
               opts.feedback_callback =
                   [self, actx, health](typename rclcpp_action::ClientGoalHandle<RosAction>::SharedPtr,
                                const std::shared_ptr<const Feedback> feedback) {
                     try { actx.publish_feedback(encode_pb(self->ros_feedback_to_bus(*feedback))); }
                     catch (...) { if (health) health->record_convert_fail(); }
                   };
-              std::shared_future<typename rclcpp_action::ClientGoalHandle<RosAction>::SharedPtr> goal_future;
+              std::shared_future<GoalPtr> goal_future;
               {
                 std::lock_guard<std::mutex> lock(*mtx);
+                check_cancel();
+                accept_left("timed out before sending ROS action goal");
                 goal_future = ros_client->async_send_goal(goal, opts);
               }
-              if (goal_future.wait_for(accept_left("timed out waiting for ROS goal acceptance")) !=
-                  std::future_status::ready)
-                throw BridgeRpcError("timeout", "timed out waiting for ROS goal acceptance");
+              try {
+                while (goal_future.wait_for(std::min(std::chrono::duration<double>(kCancelSlice),
+                           accept_left("timed out waiting for ROS goal acceptance"))) !=
+                       std::future_status::ready) {
+                  check_cancel();
+                }
+              } catch (...) {
+                if (responded_or_abandoned->exchange(true)) cancel_late(goal_future.get());
+                throw;
+              }
               goal_handle = goal_future.get();
               if (!goal_handle) throw BridgeRpcError("rejected", "ROS action rejected goal");
               auto result_future = ros_client->async_get_result(goal_handle);
               const bool result_limited = result_timeout >= 0.0;
               const auto result_deadline = result_limited ? bridge_deadline(result_timeout)
                                                           : std::chrono::steady_clock::time_point::max();
-              bool cancel_sent = false;
-              // The result wakes this thread as soon as it is ready; the slice only bounds
-              // how late a bus-side cancel request (a flag, not an event) is noticed.
-              constexpr auto kCancelSlice = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-                  std::chrono::milliseconds(20));
               for (;;) {
                 const auto now = std::chrono::steady_clock::now();
                 if (result_limited && now >= result_deadline)
@@ -434,7 +464,7 @@ class TypedActionMapper : public ActionMapper {
               return out;
             } catch (const std::exception &e) {
               auto status = rpc_failure_status(e);
-              if (status == "timeout" && goal_handle) {
+              if (status == "timeout" && goal_handle && !cancel_sent) {
                 try { ros_client->async_cancel_goal(goal_handle); } catch (...) {}
               }
               call.finish(status, e.what());

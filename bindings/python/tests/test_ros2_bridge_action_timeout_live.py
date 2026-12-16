@@ -200,7 +200,12 @@ def _run_clients(
         with pytest.raises(RuntimeError, match="timed out"):
             deadline.send_goal(FibonacciGoal(order=8)).result(timeout=4.0)
         assert time.monotonic() - started < 2.0
-        _wait_line(server_lines, "CANCELLED", 3.0)
+        _wait_line(server_lines, "CANCELLED 8", 3.0)
+
+        # The server only accepts this goal after the caller has timed out.
+        with pytest.raises(RuntimeError, match="timed out"):
+            long_client.send_goal(FibonacciGoal(order=9)).result(timeout=4.0)
+        _wait_line(server_lines, "CANCELLED 9", 3.0)
 
         missing = node.create_action_client(bus_missing, **types)
         started = time.monotonic()
@@ -252,7 +257,7 @@ def _serve(action: str) -> None:
     def execute(goal):
         for _ in range(int(goal.request.order)):
             if goal.is_cancel_requested:
-                print("CANCELLED", flush=True)
+                print("CANCELLED", goal.request.order, flush=True)
                 goal.canceled()
                 return Fibonacci.Result()
             time.sleep(_STEP_S)
@@ -260,12 +265,17 @@ def _serve(action: str) -> None:
         print("SUCCEEDED", flush=True)
         return Fibonacci.Result(sequence=[1, 1, 2, 3, 5])
 
+    def accept(goal):
+        if goal.order == 9:
+            time.sleep(_ACCEPT_S + 0.4)
+        return GoalResponse.ACCEPT
+
     ActionServer(
         node,
         Fibonacci,
         action,
         execute,
-        goal_callback=lambda _goal: GoalResponse.ACCEPT,
+        goal_callback=accept,
         cancel_callback=lambda _goal: CancelResponse.ACCEPT,
     )
     print("READY", flush=True)

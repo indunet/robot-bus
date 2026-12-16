@@ -192,7 +192,7 @@ struct Ros2Bridge::Impl {
             return;
           }
           self->demand.apply_count(msg.topic(), msg.subscribers(), msg.revision(),
-                                   std::chrono::steady_clock::now());
+                                   std::chrono::steady_clock::now(), msg.broker_instance());
         })));
     keep_alive.push_back(std::make_shared<SubscriptionHandle>(bus_node.create_subscription(
         kTopicDemandSnapshot, [self](BytesView payload) {
@@ -206,7 +206,8 @@ struct Ros2Bridge::Impl {
             counts.emplace(t.topic(), t.subscribers());
           }
           self->demand.apply_snapshot(std::move(counts), list.revision(),
-                                      std::chrono::steady_clock::now());
+                                      std::chrono::steady_clock::now(), list.broker_instance(),
+                                      {list.transport_filters().begin(), list.transport_filters().end()});
         })));
   }
 

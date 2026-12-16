@@ -38,7 +38,7 @@ inline ::geometry_msgs::msg::PoseWithCovariance pose_with_covariance_to_ros(cons
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class GeometryMsgsPoseWithCovarianceMapper
-    : public TypedTopicMapper<GeometryMsgsPoseWithCovarianceMapper, ::geometry_msgs::msg::PoseWithCovariance> {
+    : public TypedTopicMapper<GeometryMsgsPoseWithCovarianceMapper, ::geometry_msgs::msg::PoseWithCovariance, ::geometry_msgs::msg::v1::PoseWithCovariance> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::geometry_msgs::msg::PoseWithCovariance &msg) const {
     auto bus = ros2_bridge_mappers::geometry_msgs::pose_with_covariance_to_bus(msg);

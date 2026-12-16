@@ -29,6 +29,17 @@ def test_rpc_error_body(case):
     assert _rpc_error_body(case["status"], case["message"]) == expected
 
 
+@pytest.mark.parametrize("case", _cases("demand"))
+def test_demand(case):
+    from robot_bus.ros2_bridge.builder.config import DemandTracker
+
+    tracker = DemandTracker()
+    tracker.apply_snapshot({"/old": 2}, 90, 0.0, "A")
+    tracker.apply_snapshot({}, case["revision"], 1.0, case["instance"], [case["filter"]])
+    tracker.apply_count("/old", 3, 89, 1.1, "A")
+    assert tracker.subscribers(case["topic"]) == case["expected"]
+
+
 class _TopicMapper:
     def ros_msg_type(self):
         return object

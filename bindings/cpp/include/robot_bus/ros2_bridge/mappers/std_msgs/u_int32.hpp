@@ -33,7 +33,7 @@ inline ::std_msgs::msg::UInt32 u_int32_to_ros(const ::std_msgs::msg::v1::UInt32 
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class StdMsgsUInt32Mapper
-    : public TypedTopicMapper<StdMsgsUInt32Mapper, ::std_msgs::msg::UInt32> {
+    : public TypedTopicMapper<StdMsgsUInt32Mapper, ::std_msgs::msg::UInt32, ::std_msgs::msg::v1::UInt32> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::std_msgs::msg::UInt32 &msg) const {
     auto bus = ros2_bridge_mappers::std_msgs::u_int32_to_bus(msg);

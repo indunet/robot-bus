@@ -37,7 +37,7 @@ inline ::std_msgs::msg::MultiArrayDimension multi_array_dimension_to_ros(const :
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class StdMsgsMultiArrayDimensionMapper
-    : public TypedTopicMapper<StdMsgsMultiArrayDimensionMapper, ::std_msgs::msg::MultiArrayDimension> {
+    : public TypedTopicMapper<StdMsgsMultiArrayDimensionMapper, ::std_msgs::msg::MultiArrayDimension, ::std_msgs::msg::v1::MultiArrayDimension> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::std_msgs::msg::MultiArrayDimension &msg) const {
     auto bus = ros2_bridge_mappers::std_msgs::multi_array_dimension_to_bus(msg);

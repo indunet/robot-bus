@@ -35,7 +35,7 @@ inline ::sensor_msgs::msg::LaserEcho laser_echo_to_ros(const ::sensor_msgs::msg:
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class SensorMsgsLaserEchoMapper
-    : public TypedTopicMapper<SensorMsgsLaserEchoMapper, ::sensor_msgs::msg::LaserEcho> {
+    : public TypedTopicMapper<SensorMsgsLaserEchoMapper, ::sensor_msgs::msg::LaserEcho, ::sensor_msgs::msg::v1::LaserEcho> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::sensor_msgs::msg::LaserEcho &msg) const {
     auto bus = ros2_bridge_mappers::sensor_msgs::laser_echo_to_bus(msg);

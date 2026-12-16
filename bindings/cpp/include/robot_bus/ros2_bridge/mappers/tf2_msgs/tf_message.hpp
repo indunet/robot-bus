@@ -38,7 +38,7 @@ inline ::tf2_msgs::msg::TFMessage tf_message_to_ros(const ::tf2_msgs::msg::v1::T
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class Tf2MsgsTfMessageMapper
-    : public TypedTopicMapper<Tf2MsgsTfMessageMapper, ::tf2_msgs::msg::TFMessage> {
+    : public TypedTopicMapper<Tf2MsgsTfMessageMapper, ::tf2_msgs::msg::TFMessage, ::tf2_msgs::msg::v1::TFMessage> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::tf2_msgs::msg::TFMessage &msg) const {
     auto bus = ros2_bridge_mappers::tf2_msgs::tf_message_to_bus(msg);

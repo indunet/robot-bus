@@ -37,7 +37,7 @@ inline ::sensor_msgs::msg::Temperature temperature_to_ros(const ::sensor_msgs::m
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class SensorMsgsTemperatureMapper
-    : public TypedTopicMapper<SensorMsgsTemperatureMapper, ::sensor_msgs::msg::Temperature> {
+    : public TypedTopicMapper<SensorMsgsTemperatureMapper, ::sensor_msgs::msg::Temperature, ::sensor_msgs::msg::v1::Temperature> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::sensor_msgs::msg::Temperature &msg) const {
     auto bus = ros2_bridge_mappers::sensor_msgs::temperature_to_bus(msg);

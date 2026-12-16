@@ -35,7 +35,7 @@ inline ::visualization_msgs::msg::UVCoordinate uv_coordinate_to_ros(const ::visu
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class VisualizationMsgsUvCoordinateMapper
-    : public TypedTopicMapper<VisualizationMsgsUvCoordinateMapper, ::visualization_msgs::msg::UVCoordinate> {
+    : public TypedTopicMapper<VisualizationMsgsUvCoordinateMapper, ::visualization_msgs::msg::UVCoordinate, ::visualization_msgs::msg::v1::UVCoordinate> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::visualization_msgs::msg::UVCoordinate &msg) const {
     auto bus = ros2_bridge_mappers::visualization_msgs::uv_coordinate_to_bus(msg);

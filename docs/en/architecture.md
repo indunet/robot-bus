@@ -46,7 +46,11 @@ Plain `--peer A:15560` always uses TCP. `--peer ipc+A:15560` requires IPC and do
 
 Protobuf is the default encoding in every SDK. It is not part of the wire protocol. The broker forwards the payload unchanged and does not parse it. A publisher that omits a message type, or uses the raw-bytes API, can send any encoding. Subscribers on that topic must agree on the encoding themselves.
 
-Typed publishers register a type name with the broker console. The first name is kept. A later registration with a different name does not replace it and does not reject the connection. The console records the conflicting name, emits one `WARN` event for that pair, and returns the names as `conflictTypes` on the topics API. `rbus topic` prints them. The check runs only when the console API is enabled. Android lite messages have no descriptors; generated classes are registered by stripping the `org.indunet.robot.bus.` prefix from the Java class name, which is the protobuf full name. Custom lite types outside that package are not registered.
+Typed publishers register a Protobuf full name with the local broker. While a local publisher holds that name, a different registration is recorded as a conflict. The console and `rbus topic` show the names returned in `conflictTypes` by the topics API.
+
+Federation sends type names for requested topics in `TYPES` control frames over the existing connection. Brokers refresh them when subscriptions or types change and after reconnecting. They drop remote entries when demand ends or the link goes down. Local registrations take precedence and other names for the same topic appear as conflicts. Every broker on the path must support this feature. Message frames stay unchanged. Applications still supply their own custom definitions because federation does not distribute `.proto` files or descriptors.
+
+Android lite messages have no descriptors; generated classes are registered by stripping the `org.indunet.robot.bus.` prefix from the Java class name, which is the protobuf full name. Custom lite types outside that package are not registered.
 
 ## ROS 2 bridge
 

@@ -1,6 +1,6 @@
 //! Shared predicate and demand bookkeeping for opt-in ROS2→bus topic lazy subscribe.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 /// Whether a ROS 2 subscription should exist for a bridged topic.
@@ -75,6 +75,9 @@ pub(crate) fn hold_lazy_subscription(
 #[derive(Debug, Default)]
 pub(crate) struct DemandTracker {
     counts: HashMap<String, u32>,
+    filters: HashSet<String>,
+    instance: String,
+    previous_instance: String,
     applied_revision: u64,
     console_live: Option<bool>,
     last_demand_at: Option<Instant>,
@@ -87,7 +90,14 @@ impl DemandTracker {
     }
 
     pub(crate) fn subscribers(&self, topic: &str) -> u32 {
-        self.counts.get(topic).copied().unwrap_or(0)
+        self.counts.get(topic).copied().unwrap_or_else(|| {
+            u32::from(
+                self.filters.contains(topic)
+                    || topic
+                        .match_indices('/')
+                        .any(|(i, _)| self.filters.contains(&topic[..=i])),
+            )
+        })
     }
 
     /// Remember the first spin. Later calls leave the original instant in place.
@@ -103,7 +113,12 @@ impl DemandTracker {
         subscribers: u32,
         revision: u64,
         now: Instant,
+        instance: String,
     ) {
+        if !self.instance.is_empty() && self.instance != instance {
+            return; // Only a full snapshot can switch brokers.
+        }
+        self.instance = instance;
         self.mark_live(now);
         if revision < self.applied_revision {
             return;
@@ -121,12 +136,22 @@ impl DemandTracker {
         counts: HashMap<String, u32>,
         revision: u64,
         now: Instant,
+        instance: String,
+        filters: Vec<String>,
     ) {
+        if instance != self.instance {
+            if instance.is_empty() || instance == self.previous_instance {
+                return;
+            }
+            self.previous_instance = std::mem::replace(&mut self.instance, instance);
+            self.applied_revision = 0;
+        }
         self.mark_live(now);
         if revision < self.applied_revision {
             return;
         }
         self.applied_revision = revision;
+        self.filters = filters.into_iter().collect();
         self.counts = counts.into_iter().filter(|(_, n)| *n > 0).collect();
     }
 
@@ -151,6 +176,9 @@ impl DemandTracker {
                     self.console_live = Some(false);
                     self.applied_revision = 0;
                     self.counts.clear();
+                    self.filters.clear();
+                    self.instance.clear();
+                    self.previous_instance.clear();
                 }
             }
             Some(false) => {}
@@ -206,8 +234,14 @@ mod tests {
     fn stale_snapshot_does_not_overwrite_a_newer_count() {
         let t0 = Instant::now();
         let mut demand = DemandTracker::default();
-        demand.apply_count("/cam".into(), 1, 5, t0);
-        demand.apply_snapshot(HashMap::from([("/cam".into(), 0)]), 4, t0);
+        demand.apply_count("/cam".into(), 1, 5, t0, String::new());
+        demand.apply_snapshot(
+            HashMap::from([("/cam".into(), 0)]),
+            4,
+            t0,
+            String::new(),
+            vec![],
+        );
         assert_eq!(demand.subscribers("/cam"), 1);
         assert_eq!(demand.console_live(), Some(true));
     }
@@ -216,9 +250,21 @@ mod tests {
     fn snapshot_replaces_the_table_and_drops_missing_topics() {
         let t0 = Instant::now();
         let mut demand = DemandTracker::default();
-        demand.apply_snapshot(HashMap::from([("/a".into(), 1), ("/b".into(), 2)]), 1, t0);
-        demand.apply_count("/a".into(), 3, 2, t0);
-        demand.apply_snapshot(HashMap::from([("/a".into(), 1)]), 2, t0);
+        demand.apply_snapshot(
+            HashMap::from([("/a".into(), 1), ("/b".into(), 2)]),
+            1,
+            t0,
+            String::new(),
+            vec![],
+        );
+        demand.apply_count("/a".into(), 3, 2, t0, String::new());
+        demand.apply_snapshot(
+            HashMap::from([("/a".into(), 1)]),
+            2,
+            t0,
+            String::new(),
+            vec![],
+        );
         assert_eq!(demand.subscribers("/a"), 1);
         assert_eq!(demand.subscribers("/b"), 0);
     }
@@ -227,8 +273,14 @@ mod tests {
     fn equal_revision_snapshot_replaces_a_partial_count() {
         let t0 = Instant::now();
         let mut demand = DemandTracker::default();
-        demand.apply_count("/a".into(), 1, 3, t0);
-        demand.apply_snapshot(HashMap::from([("/b".into(), 4)]), 3, t0);
+        demand.apply_count("/a".into(), 1, 3, t0, String::new());
+        demand.apply_snapshot(
+            HashMap::from([("/b".into(), 4)]),
+            3,
+            t0,
+            String::new(),
+            vec![],
+        );
         assert_eq!(demand.subscribers("/a"), 0);
         assert_eq!(demand.subscribers("/b"), 4);
     }
@@ -237,7 +289,7 @@ mod tests {
     fn silence_after_a_live_console_falls_back_and_accepts_a_smaller_revision() {
         let t0 = Instant::now();
         let mut demand = DemandTracker::default();
-        demand.apply_count("/a".into(), 1, 10, t0);
+        demand.apply_count("/a".into(), 1, 10, t0, String::new());
         demand.tick(t0 + CONSOLE_LOSS_TIMEOUT - Duration::from_millis(1));
         assert_eq!(demand.console_live(), Some(true));
         assert_eq!(demand.subscribers("/a"), 1);
@@ -247,7 +299,13 @@ mod tests {
         assert_eq!(demand.subscribers("/a"), 0);
 
         let later = t0 + CONSOLE_LOSS_TIMEOUT + Duration::from_millis(1);
-        demand.apply_snapshot(HashMap::from([("/b".into(), 2)]), 1, later);
+        demand.apply_snapshot(
+            HashMap::from([("/b".into(), 2)]),
+            1,
+            later,
+            String::new(),
+            vec![],
+        );
         assert_eq!(demand.console_live(), Some(true));
         assert_eq!(demand.subscribers("/b"), 2);
         assert_eq!(demand.subscribers("/a"), 0);
@@ -257,9 +315,9 @@ mod tests {
     fn a_stale_message_still_refreshes_liveness() {
         let t0 = Instant::now();
         let mut demand = DemandTracker::default();
-        demand.apply_count("/a".into(), 1, 5, t0);
+        demand.apply_count("/a".into(), 1, 5, t0, String::new());
         let almost = t0 + CONSOLE_LOSS_TIMEOUT - Duration::from_millis(10);
-        demand.apply_count("/a".into(), 0, 1, almost);
+        demand.apply_count("/a".into(), 0, 1, almost, String::new());
         assert_eq!(demand.subscribers("/a"), 1);
         demand.tick(t0 + CONSOLE_LOSS_TIMEOUT);
         assert_eq!(demand.console_live(), Some(true));

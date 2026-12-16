@@ -36,7 +36,7 @@ inline ::geometry_msgs::msg::Transform transform_to_ros(const ::geometry_msgs::m
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class GeometryMsgsTransformMapper
-    : public TypedTopicMapper<GeometryMsgsTransformMapper, ::geometry_msgs::msg::Transform> {
+    : public TypedTopicMapper<GeometryMsgsTransformMapper, ::geometry_msgs::msg::Transform, ::geometry_msgs::msg::v1::Transform> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::geometry_msgs::msg::Transform &msg) const {
     auto bus = ros2_bridge_mappers::geometry_msgs::transform_to_bus(msg);

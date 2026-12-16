@@ -36,7 +36,7 @@ inline ::geometry_msgs::msg::WrenchStamped wrench_stamped_to_ros(const ::geometr
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class GeometryMsgsWrenchStampedMapper
-    : public TypedTopicMapper<GeometryMsgsWrenchStampedMapper, ::geometry_msgs::msg::WrenchStamped> {
+    : public TypedTopicMapper<GeometryMsgsWrenchStampedMapper, ::geometry_msgs::msg::WrenchStamped, ::geometry_msgs::msg::v1::WrenchStamped> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::geometry_msgs::msg::WrenchStamped &msg) const {
     auto bus = ros2_bridge_mappers::geometry_msgs::wrench_stamped_to_bus(msg);

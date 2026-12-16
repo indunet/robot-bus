@@ -52,7 +52,7 @@ inline ::sensor_msgs::msg::JointState joint_state_to_ros(const ::sensor_msgs::ms
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class SensorMsgsJointStateMapper
-    : public TypedTopicMapper<SensorMsgsJointStateMapper, ::sensor_msgs::msg::JointState> {
+    : public TypedTopicMapper<SensorMsgsJointStateMapper, ::sensor_msgs::msg::JointState, ::sensor_msgs::msg::v1::JointState> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::sensor_msgs::msg::JointState &msg) const {
     auto bus = ros2_bridge_mappers::sensor_msgs::joint_state_to_bus(msg);

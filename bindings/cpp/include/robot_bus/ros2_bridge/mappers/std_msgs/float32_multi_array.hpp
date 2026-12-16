@@ -37,7 +37,7 @@ inline ::std_msgs::msg::Float32MultiArray float32_multi_array_to_ros(const ::std
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class StdMsgsFloat32MultiArrayMapper
-    : public TypedTopicMapper<StdMsgsFloat32MultiArrayMapper, ::std_msgs::msg::Float32MultiArray> {
+    : public TypedTopicMapper<StdMsgsFloat32MultiArrayMapper, ::std_msgs::msg::Float32MultiArray, ::std_msgs::msg::v1::Float32MultiArray> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::std_msgs::msg::Float32MultiArray &msg) const {
     auto bus = ros2_bridge_mappers::std_msgs::float32_multi_array_to_bus(msg);

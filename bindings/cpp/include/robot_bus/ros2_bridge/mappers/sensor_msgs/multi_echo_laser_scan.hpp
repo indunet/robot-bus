@@ -62,7 +62,7 @@ inline ::sensor_msgs::msg::MultiEchoLaserScan multi_echo_laser_scan_to_ros(const
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class SensorMsgsMultiEchoLaserScanMapper
-    : public TypedTopicMapper<SensorMsgsMultiEchoLaserScanMapper, ::sensor_msgs::msg::MultiEchoLaserScan> {
+    : public TypedTopicMapper<SensorMsgsMultiEchoLaserScanMapper, ::sensor_msgs::msg::MultiEchoLaserScan, ::sensor_msgs::msg::v1::MultiEchoLaserScan> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::sensor_msgs::msg::MultiEchoLaserScan &msg) const {
     auto bus = ros2_bridge_mappers::sensor_msgs::multi_echo_laser_scan_to_bus(msg);

@@ -33,7 +33,7 @@ inline ::std_msgs::msg::Int8 int8_to_ros(const ::std_msgs::msg::v1::Int8 &bus) {
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class StdMsgsInt8Mapper
-    : public TypedTopicMapper<StdMsgsInt8Mapper, ::std_msgs::msg::Int8> {
+    : public TypedTopicMapper<StdMsgsInt8Mapper, ::std_msgs::msg::Int8, ::std_msgs::msg::v1::Int8> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::std_msgs::msg::Int8 &msg) const {
     auto bus = ros2_bridge_mappers::std_msgs::int8_to_bus(msg);

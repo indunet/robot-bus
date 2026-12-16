@@ -41,7 +41,7 @@ inline ::visualization_msgs::msg::MenuEntry menu_entry_to_ros(const ::visualizat
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class VisualizationMsgsMenuEntryMapper
-    : public TypedTopicMapper<VisualizationMsgsMenuEntryMapper, ::visualization_msgs::msg::MenuEntry> {
+    : public TypedTopicMapper<VisualizationMsgsMenuEntryMapper, ::visualization_msgs::msg::MenuEntry, ::visualization_msgs::msg::v1::MenuEntry> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::visualization_msgs::msg::MenuEntry &msg) const {
     auto bus = ros2_bridge_mappers::visualization_msgs::menu_entry_to_bus(msg);

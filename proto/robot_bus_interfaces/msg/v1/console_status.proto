@@ -163,6 +163,8 @@ message TopicDemand {
   string topic = 1;
   uint32 subscribers = 2;
   uint64 revision = 3;
+  // Revisions are scoped to one running broker.
+  string broker_instance = 4;
 }
 
 // One topic in a demand snapshot. Topics that are absent have zero subscribers.
@@ -178,6 +180,10 @@ message TopicSubscriberCount {
 message TopicDemandSnapshot {
   uint64 revision = 1;
   repeated TopicSubscriberCount topics = 2;
+  string broker_instance = 3;
+  // XPUB and peer subscriptions, including namespace filters. These may
+  // overlap local counts and are only a presence signal, never additive.
+  repeated string transport_filters = 4;
 }
 
 // One ROS2 ↔ bus route. Published by the bridge process (not the broker).

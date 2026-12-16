@@ -400,6 +400,9 @@ mod tests {
         state.topic_types.register("/conflict", "pkg.C");
         state.topic_types.register("/conflict", "pkg.B");
         state
+            .topic_types
+            .replace_remote([("/conflict".into(), ["pkg.B".into(), "pkg.D".into()].into())].into());
+        state
             .topology
             .register("pub-1", "talker", EndpointKind::Publisher, "/conflict");
         state
@@ -429,10 +432,7 @@ mod tests {
             .find(|t| t.name == "/conflict")
             .expect("bus");
         assert_eq!(rest_conflict.type_name.as_deref(), Some("pkg.A"));
-        assert_eq!(
-            rest_conflict.conflict_types,
-            vec!["pkg.B".to_string(), "pkg.C".to_string()]
-        );
+        assert_eq!(rest_conflict.conflict_types, ["pkg.B", "pkg.C", "pkg.D"]);
         assert_eq!(bus_conflict.type_name.as_deref(), Some("pkg.A"));
         assert_eq!(bus_conflict.conflict_types, rest_conflict.conflict_types);
         assert_eq!(rest_conflict.publishers, 1);

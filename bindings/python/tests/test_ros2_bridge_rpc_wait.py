@@ -93,6 +93,12 @@ class RpcWaitTests(unittest.TestCase):
         self.bridge._wire_service(self.route(timeout))
         return self.bridge._bus.create_service.call_args.args[1]
 
+    @staticmethod
+    def action_context():
+        ctx = Mock()
+        ctx.cancel_requested.return_value = False
+        return ctx
+
     def action_callback(self, goal_future, timeout=0.5, result_timeout=_UNSET):
         action = ModuleType("rclpy.action")
         action.ActionClient = Mock()
@@ -101,7 +107,7 @@ class RpcWaitTests(unittest.TestCase):
         action.GoalResponse = Mock()
         self.stack.enter_context(patch.dict("sys.modules", {"rclpy.action": action}))
         client = action.ActionClient.return_value
-        client.wait_for_server.return_value = True
+        client.server_is_ready.return_value = True
         client.send_goal_async.return_value = goal_future
         route = self.route(timeout)
         route["accept_timeout"] = timeout
@@ -274,9 +280,37 @@ class RpcWaitTests(unittest.TestCase):
         feedback(SimpleNamespace(feedback=b"feedback"))
         ctx.publish_feedback.assert_called_once_with(b"feedback")
 
+    def test_action_late_acceptance_cancelled_once(self):
+        future = RosFuture()
+        callback, _ = self.action_callback(future, timeout=0.01)
+        ctx = Mock()
+        ctx.cancel_requested.return_value = False
+        self.assertTrue(callback(b"goal", ctx).startswith(b"RPC_TIMEOUT\0"))
+        handle = Mock(accepted=True)
+        future.set_result(handle)
+        handle.cancel_goal_async.assert_called_once()
+        handle.get_result_async.assert_not_called()
+
+    def test_action_cancel_before_dispatch(self):
+        callback, client = self.action_callback(RosFuture())
+        ctx = Mock()
+        ctx.cancel_requested.return_value = True
+        self.assertTrue(callback(b"goal", ctx).startswith(b"CANCELLED\0"))
+        client.send_goal_async.assert_not_called()
+
+    def test_action_cancel_during_acceptance(self):
+        future = RosFuture()
+        callback, _ = self.action_callback(future)
+        ctx = self.action_context()
+        ctx.cancel_requested.side_effect = [False, False, True]
+        self.assertTrue(callback(b"goal", ctx).startswith(b"CANCELLED\0"))
+        handle = Mock(accepted=True)
+        future.set_result(handle)
+        handle.cancel_goal_async.assert_called_once()
+
     def test_action_goal_acceptance_timeout(self):
         callback, _ = self.action_callback(RosFuture(), timeout=0.01)
-        self.assertTrue(callback(b"goal", Mock()).startswith(b"RPC_TIMEOUT\0"))
+        self.assertTrue(callback(b"goal", self.action_context()).startswith(b"RPC_TIMEOUT\0"))
 
     def test_action_result_timeout(self):
         handle = Mock()
@@ -305,13 +339,13 @@ class RpcWaitTests(unittest.TestCase):
     def test_action_server_and_accept_share_one_budget(self):
         callback, client = self.action_callback(RosFuture(), timeout=0.08, result_timeout=None)
 
-        def slow_server(timeout_sec):
-            time.sleep(min(0.06, timeout_sec))
+        def slow_server():
+            time.sleep(0.06)
             return True
 
-        client.wait_for_server.side_effect = slow_server
+        client.server_is_ready.side_effect = slow_server
         started = time.monotonic()
-        body = callback(b"goal", Mock())
+        body = callback(b"goal", self.action_context())
         elapsed = time.monotonic() - started
         self.assertTrue(body.startswith(b"RPC_TIMEOUT\0"))
         # A fresh timeout for acceptance would add another 0.08s after the server wait.
@@ -326,14 +360,14 @@ class RpcWaitTests(unittest.TestCase):
         )
         callback, _ = self.action_callback(ready(handle))
         ctx = Mock()
-        ctx.cancel_requested.return_value = True
+        ctx.cancel_requested.side_effect = [False, False, True]
         self.assertTrue(callback(b"goal", ctx).startswith(b"CANCELLED\0"))
         handle.cancel_goal_async.assert_called_once()
 
     def test_action_rejected_without_requesting_result(self):
         handle = Mock(accepted=False)
         callback, _ = self.action_callback(ready(handle))
-        self.assertTrue(callback(b"goal", Mock()).startswith(b"ACTION_REJECTED\0"))
+        self.assertTrue(callback(b"goal", self.action_context()).startswith(b"ACTION_REJECTED\0"))
         handle.get_result_async.assert_not_called()
         stats = self.bridge._console_routes[-1]["health"].rpc_snapshot()
         self.assertEqual((stats["calls"], stats["rejected"], stats["failures"]), (1, 1, 1))
@@ -344,7 +378,7 @@ class RpcWaitTests(unittest.TestCase):
                 handle = Mock(accepted=True)
                 handle.get_result_async.return_value = ready(SimpleNamespace(status=status, result=b"payload"))
                 callback, _ = self.action_callback(ready(handle))
-                self.assertTrue(callback(b"goal", Mock()).startswith(prefix))
+                self.assertTrue(callback(b"goal", self.action_context()).startswith(prefix))
                 health = self.bridge._console_routes[-1]["health"]
                 self.assertEqual(health.tx, 0)
                 self.assertEqual(health.calls, 1)

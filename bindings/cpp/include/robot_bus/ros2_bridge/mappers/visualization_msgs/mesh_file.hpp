@@ -35,7 +35,7 @@ inline ::visualization_msgs::msg::MeshFile mesh_file_to_ros(const ::visualizatio
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class VisualizationMsgsMeshFileMapper
-    : public TypedTopicMapper<VisualizationMsgsMeshFileMapper, ::visualization_msgs::msg::MeshFile> {
+    : public TypedTopicMapper<VisualizationMsgsMeshFileMapper, ::visualization_msgs::msg::MeshFile, ::visualization_msgs::msg::v1::MeshFile> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::visualization_msgs::msg::MeshFile &msg) const {
     auto bus = ros2_bridge_mappers::visualization_msgs::mesh_file_to_bus(msg);

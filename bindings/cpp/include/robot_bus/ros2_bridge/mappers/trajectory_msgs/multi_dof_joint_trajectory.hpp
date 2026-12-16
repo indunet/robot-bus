@@ -48,7 +48,7 @@ inline ::trajectory_msgs::msg::MultiDOFJointTrajectory multi_dof_joint_trajector
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class TrajectoryMsgsMultiDofJointTrajectoryMapper
-    : public TypedTopicMapper<TrajectoryMsgsMultiDofJointTrajectoryMapper, ::trajectory_msgs::msg::MultiDOFJointTrajectory> {
+    : public TypedTopicMapper<TrajectoryMsgsMultiDofJointTrajectoryMapper, ::trajectory_msgs::msg::MultiDOFJointTrajectory, ::trajectory_msgs::msg::v1::MultiDOFJointTrajectory> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::trajectory_msgs::msg::MultiDOFJointTrajectory &msg) const {
     auto bus = ros2_bridge_mappers::trajectory_msgs::multi_dof_joint_trajectory_to_bus(msg);

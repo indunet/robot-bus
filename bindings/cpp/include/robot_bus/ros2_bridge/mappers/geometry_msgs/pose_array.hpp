@@ -41,7 +41,7 @@ inline ::geometry_msgs::msg::PoseArray pose_array_to_ros(const ::geometry_msgs::
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class GeometryMsgsPoseArrayMapper
-    : public TypedTopicMapper<GeometryMsgsPoseArrayMapper, ::geometry_msgs::msg::PoseArray> {
+    : public TypedTopicMapper<GeometryMsgsPoseArrayMapper, ::geometry_msgs::msg::PoseArray, ::geometry_msgs::msg::v1::PoseArray> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::geometry_msgs::msg::PoseArray &msg) const {
     auto bus = ros2_bridge_mappers::geometry_msgs::pose_array_to_bus(msg);

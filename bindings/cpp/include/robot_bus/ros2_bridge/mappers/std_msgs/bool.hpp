@@ -33,7 +33,7 @@ inline ::std_msgs::msg::Bool bool_to_ros(const ::std_msgs::msg::v1::Bool &bus) {
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class StdMsgsBoolMapper
-    : public TypedTopicMapper<StdMsgsBoolMapper, ::std_msgs::msg::Bool> {
+    : public TypedTopicMapper<StdMsgsBoolMapper, ::std_msgs::msg::Bool, ::std_msgs::msg::v1::Bool> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::std_msgs::msg::Bool &msg) const {
     auto bus = ros2_bridge_mappers::std_msgs::bool_to_bus(msg);

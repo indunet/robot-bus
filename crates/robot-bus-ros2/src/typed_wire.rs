@@ -469,6 +469,7 @@ where
             ctx.ros_entities.push(Box::new(Arc::clone(&ros_client)));
             let accept_timeout = ctx.accept_timeout;
             let result_timeout = ctx.result_timeout;
+            let commands = Arc::clone(ctx.ros_node.commands());
             let handler: ActionGoalHandler = Arc::new(move |body, ctx| {
                 health.rpc_start();
                 let result = decode_proto(body, "action goal")
@@ -476,6 +477,7 @@ where
                     .and_then(|goal| {
                         call_ros_action_mapped_live(
                             &ros_client,
+                            &commands,
                             &mapper,
                             goal,
                             accept_timeout,
@@ -504,8 +506,14 @@ const ACTION_POLL: Duration = Duration::from_millis(20);
 fn wait_ros_action_server<A: ActionIdl>(
     client: &rclrs::ActionClient<A>,
     deadline: Deadline,
+    ctx: &robot_bus::runtime::ActionGoalContext,
 ) -> Result<()> {
     loop {
+        if ctx.cancel_requested() {
+            return Err(BusError::Cancelled {
+                name: "ROS action".into(),
+            });
+        }
         match client.server_is_available() {
             Ok(true) => return Ok(()),
             Ok(false) => {}
@@ -524,6 +532,7 @@ fn wait_ros_action_server<A: ActionIdl>(
 
 fn call_ros_action_mapped_live<M: TypedActionMapper>(
     client: &rclrs::ActionClient<M::Ros>,
+    commands: &rclrs::ExecutorCommands,
     mapper: &M,
     ros_goal: <M::Ros as ActionIdl>::Goal,
     accept_timeout: Duration,
@@ -538,18 +547,34 @@ where
     // One deadline for "server is up" and "goal was accepted". The result wait
     // starts its own clock afterwards, and that clock is optional.
     let accept = Deadline::new(accept_timeout);
-    wait_ros_action_server(client, accept)?;
-    let requested = client
+    wait_ros_action_server(client, accept, ctx)?;
+    accept.remaining()?;
+    let mut requested = client
         .try_request_goal(ros_goal)
         .map_err(|e| BusError::Protocol(format!("ros action request_goal: {e}")))?;
-    let goal_client = match block_on_until(requested, accept, "ROS action goal acceptance")? {
-        Some(gc) => gc,
-        None => {
-            return Err(BusError::ActionRejected(
-                "ROS action server rejected goal".into(),
-            ));
-        }
-    };
+    let goal_client =
+        match block_on_until(&mut requested, accept, "ROS action goal acceptance", || {
+            ctx.cancel_requested()
+        }) {
+            Ok(Some(gc)) => gc,
+            Err(error) => {
+                // Dropping RequestedGoalClient would discard a late acceptance.
+                // The existing executor can finish cleanup without blocking this worker.
+                drop(commands.run(async move {
+                    if let Some(goal) = requested.await
+                        && let Err(err) = goal.cancellation.try_cancel()
+                    {
+                        log::warn!("cancel late ROS action goal: {err}");
+                    }
+                }));
+                return Err(error);
+            }
+            Ok(None) => {
+                return Err(BusError::ActionRejected(
+                    "ROS action server rejected goal".into(),
+                ));
+            }
+        };
     let GoalClient {
         mut feedback,
         result,
@@ -564,7 +589,11 @@ where
     let mut cx = Context::from_waker(&waker);
     loop {
         if ctx.cancel_requested() && !cancel_sent {
-            cancel_fut = Some(cancellation.cancel());
+            cancel_fut = Some(
+                cancellation
+                    .try_cancel()
+                    .map_err(|e| BusError::Protocol(format!("cancel ROS action: {e}")))?,
+            );
             cancel_sent = true;
         }
         if let Some(fut) = cancel_fut.as_mut() {
@@ -588,8 +617,9 @@ where
                         Ok(remaining) => remaining.min(ACTION_POLL),
                         Err(_) => {
                             if !cancel_sent {
-                                let mut cancel = cancellation.cancel();
-                                let _ = Pin::new(&mut cancel).poll(&mut cx);
+                                if let Err(err) = cancellation.try_cancel() {
+                                    log::warn!("cancel timed out ROS action: {err}");
+                                }
                             }
                             return Err(BusError::Timeout(
                                 "timed out waiting for ROS action result".into(),

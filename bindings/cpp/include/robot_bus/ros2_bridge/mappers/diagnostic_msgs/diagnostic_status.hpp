@@ -46,7 +46,7 @@ inline ::diagnostic_msgs::msg::DiagnosticStatus diagnostic_status_to_ros(const :
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class DiagnosticMsgsDiagnosticStatusMapper
-    : public TypedTopicMapper<DiagnosticMsgsDiagnosticStatusMapper, ::diagnostic_msgs::msg::DiagnosticStatus> {
+    : public TypedTopicMapper<DiagnosticMsgsDiagnosticStatusMapper, ::diagnostic_msgs::msg::DiagnosticStatus, ::diagnostic_msgs::msg::v1::DiagnosticStatus> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::diagnostic_msgs::msg::DiagnosticStatus &msg) const {
     auto bus = ros2_bridge_mappers::diagnostic_msgs::diagnostic_status_to_bus(msg);

@@ -35,7 +35,7 @@ inline ::diagnostic_msgs::msg::KeyValue key_value_to_ros(const ::diagnostic_msgs
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class DiagnosticMsgsKeyValueMapper
-    : public TypedTopicMapper<DiagnosticMsgsKeyValueMapper, ::diagnostic_msgs::msg::KeyValue> {
+    : public TypedTopicMapper<DiagnosticMsgsKeyValueMapper, ::diagnostic_msgs::msg::KeyValue, ::diagnostic_msgs::msg::v1::KeyValue> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::diagnostic_msgs::msg::KeyValue &msg) const {
     auto bus = ros2_bridge_mappers::diagnostic_msgs::key_value_to_bus(msg);

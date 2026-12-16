@@ -36,7 +36,7 @@ inline ::geometry_msgs::msg::TwistStamped twist_stamped_to_ros(const ::geometry_
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class GeometryMsgsTwistStampedMapper
-    : public TypedTopicMapper<GeometryMsgsTwistStampedMapper, ::geometry_msgs::msg::TwistStamped> {
+    : public TypedTopicMapper<GeometryMsgsTwistStampedMapper, ::geometry_msgs::msg::TwistStamped, ::geometry_msgs::msg::v1::TwistStamped> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::geometry_msgs::msg::TwistStamped &msg) const {
     auto bus = ros2_bridge_mappers::geometry_msgs::twist_stamped_to_bus(msg);

@@ -33,7 +33,7 @@ inline ::std_msgs::msg::Float64 float64_to_ros(const ::std_msgs::msg::v1::Float6
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class StdMsgsFloat64Mapper
-    : public TypedTopicMapper<StdMsgsFloat64Mapper, ::std_msgs::msg::Float64> {
+    : public TypedTopicMapper<StdMsgsFloat64Mapper, ::std_msgs::msg::Float64, ::std_msgs::msg::v1::Float64> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::std_msgs::msg::Float64 &msg) const {
     auto bus = ros2_bridge_mappers::std_msgs::float64_to_bus(msg);

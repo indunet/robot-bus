@@ -37,7 +37,7 @@ inline ::sensor_msgs::msg::JoyFeedback joy_feedback_to_ros(const ::sensor_msgs::
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class SensorMsgsJoyFeedbackMapper
-    : public TypedTopicMapper<SensorMsgsJoyFeedbackMapper, ::sensor_msgs::msg::JoyFeedback> {
+    : public TypedTopicMapper<SensorMsgsJoyFeedbackMapper, ::sensor_msgs::msg::JoyFeedback, ::sensor_msgs::msg::v1::JoyFeedback> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::sensor_msgs::msg::JoyFeedback &msg) const {
     auto bus = ros2_bridge_mappers::sensor_msgs::joy_feedback_to_bus(msg);

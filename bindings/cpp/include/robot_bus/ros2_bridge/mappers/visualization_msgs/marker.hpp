@@ -92,7 +92,7 @@ inline ::visualization_msgs::msg::Marker marker_to_ros(const ::visualization_msg
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class VisualizationMsgsMarkerMapper
-    : public TypedTopicMapper<VisualizationMsgsMarkerMapper, ::visualization_msgs::msg::Marker> {
+    : public TypedTopicMapper<VisualizationMsgsMarkerMapper, ::visualization_msgs::msg::Marker, ::visualization_msgs::msg::v1::Marker> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::visualization_msgs::msg::Marker &msg) const {
     auto bus = ros2_bridge_mappers::visualization_msgs::marker_to_bus(msg);

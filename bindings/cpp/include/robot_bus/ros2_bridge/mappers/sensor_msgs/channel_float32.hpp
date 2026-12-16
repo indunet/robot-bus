@@ -37,7 +37,7 @@ inline ::sensor_msgs::msg::ChannelFloat32 channel_float32_to_ros(const ::sensor_
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class SensorMsgsChannelFloat32Mapper
-    : public TypedTopicMapper<SensorMsgsChannelFloat32Mapper, ::sensor_msgs::msg::ChannelFloat32> {
+    : public TypedTopicMapper<SensorMsgsChannelFloat32Mapper, ::sensor_msgs::msg::ChannelFloat32, ::sensor_msgs::msg::v1::ChannelFloat32> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::sensor_msgs::msg::ChannelFloat32 &msg) const {
     auto bus = ros2_bridge_mappers::sensor_msgs::channel_float32_to_bus(msg);

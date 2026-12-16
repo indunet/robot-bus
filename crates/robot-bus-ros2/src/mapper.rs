@@ -282,7 +282,7 @@ pub struct TopicWireContext<'a> {
 /// and custom topic types.
 pub trait TypedTopicMapper: Clone + Send + Sync + 'static {
     type Ros: RosMessage + Send + Sync + Default + 'static;
-    type Bus: ProstMessage + Default + Send + 'static;
+    type Bus: ProstMessage + prost::Name + Default + Send + 'static;
 
     fn ros_to_bus(&self, msg: Self::Ros) -> BusResult<Self::Bus>;
     fn bus_to_ros(&self, msg: Self::Bus) -> BusResult<Self::Ros>;
@@ -291,6 +291,11 @@ pub trait TypedTopicMapper: Clone + Send + Sync + 'static {
 /// Object-safe topic plugin. Prefer [`TypedTopicMapper`]; the blanket impl
 /// wires typed ROS↔bus endpoints.
 pub trait TopicMapper: Send + Sync {
+    /// Protobuf full name for the bus graph, independent of the ROS type label.
+    fn bus_type_name(&self) -> Option<String> {
+        None
+    }
+
     fn type_name(&self) -> &str {
         ""
     }
@@ -311,6 +316,10 @@ impl<T> TopicMapper for T
 where
     T: TypedTopicMapper,
 {
+    fn bus_type_name(&self) -> Option<String> {
+        Some(<T::Bus as prost::Name>::full_name())
+    }
+
     fn create_ros2_to_bus_subscription(
         &self,
         ros_node: &rclrs::Node,

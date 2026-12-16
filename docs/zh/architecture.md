@@ -46,7 +46,11 @@ Broker 之间可以连成环，例如 A→B、B→C、C→A。此时话题消息
 
 Protobuf 是各 SDK 的默认编码，不是线协议的一部分。Broker 原样转发载荷，不解析内容。不带消息类型的发布者，或使用 raw bytes 接口的发布者，可以发送任何编码。同一话题的订阅方需要自己约定编码。
 
-带类型的发布者会向 Broker 控制台登记类型名。第一次登记的名字保留。之后用另一个名字登记不会覆盖，也不会拒绝连接。控制台记下冲突的名字，对这一对类型发一条 `WARN` 事件，并在话题 API 的 `conflictTypes` 里返回。`rbus topic` 会打印这些名字。只有打开控制台 API 时才做这项检查。Android lite 消息没有 descriptor；生成的类去掉 `org.indunet.robot.bus.` 前缀后登记，这就是 protobuf 全名。不在这个包里的自定义 lite 类型不会登记。
+带类型的发布者向本地 Broker 登记 Protobuf 全名。本地发布者仍在使用某个类型时，其他类型的登记会被记为冲突。控制台和 `rbus topic` 通过话题 API 的 `conflictTypes` 显示冲突。
+
+联邦复用已有连接，通过 `TYPES` 控制帧按订阅同步类型名。订阅变化、类型更新和重连会触发同步。订阅需求消失或链路失效后，Broker 会移除对应的远端记录。本地登记优先，远端同名话题的不同类型会列为冲突。链路上的每台 Broker 都需要支持这项功能。消息帧保持原样，联邦不分发 `.proto` 文件或描述符。自定义类型仍需由应用提供定义。
+
+Android lite 消息没有 descriptor；生成的类去掉 `org.indunet.robot.bus.` 前缀后登记，这就是 protobuf 全名。不在这个包里的自定义 lite 类型不会登记。
 
 ## ROS 2 桥接
 

@@ -218,13 +218,21 @@ impl Ros2Bridge {
         while let Ok(event) = self.demand_rx.try_recv() {
             match event {
                 DemandEvent::Count {
+                    instance,
                     topic,
                     subscribers,
                     revision,
-                } => self.demand.apply_count(topic, subscribers, revision, now),
-                DemandEvent::Snapshot { counts, revision } => {
-                    self.demand.apply_snapshot(counts, revision, now)
-                }
+                } => self
+                    .demand
+                    .apply_count(topic, subscribers, revision, now, instance),
+                DemandEvent::Snapshot {
+                    counts,
+                    revision,
+                    instance,
+                    filters,
+                } => self
+                    .demand
+                    .apply_snapshot(counts, revision, now, instance, filters),
             }
         }
     }

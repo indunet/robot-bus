@@ -36,7 +36,7 @@ inline ::shape_msgs::msg::Plane plane_to_ros(const ::shape_msgs::msg::v1::Plane 
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class ShapeMsgsPlaneMapper
-    : public TypedTopicMapper<ShapeMsgsPlaneMapper, ::shape_msgs::msg::Plane> {
+    : public TypedTopicMapper<ShapeMsgsPlaneMapper, ::shape_msgs::msg::Plane, ::shape_msgs::msg::v1::Plane> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::shape_msgs::msg::Plane &msg) const {
     auto bus = ros2_bridge_mappers::shape_msgs::plane_to_bus(msg);

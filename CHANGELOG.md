@@ -6,6 +6,20 @@ Record changes under the applicable version. Explain what changed, why it change
 
 ## [Unreleased]
 
+### Added
+
+- Federated brokers share Protobuf type names for subscribed topics. The console reports remote names and conflicts, and `rbus topic echo` can decode built-in messages across a join without `--type`. Upgrade all brokers on the path to enable automatic lookup.
+- Python, Rust and C++ ROS 2 bridges provide `ros_to_bus(topic, mapper)` and `bus_to_ros(topic, mapper)` for same-name topics. Built-in mappers register the Protobuf type on the connected broker.
+
+### Fixed
+
+- Lazy ROS subscriptions now follow remote and raw subscription filters on federated brokers and recover when a restarted broker sends a lower revision. Rebuild the broker and bridge with the updated demand messages.
+- Bus-to-ROS actions check cancellation before dispatch and request cancellation of late accepted goals after an acceptance timeout or cancellation.
+
+### Breaking
+
+- Rust `TypedTopicMapper::Bus` now requires `prost::Name`. For custom prost messages, enable `prost_build::Config::enable_type_names()` when generating them. Rebuild C++ bridge clients with the updated mapper headers.
+
 ## [3.6.0]
 
 ### Breaking

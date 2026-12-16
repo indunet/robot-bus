@@ -41,7 +41,7 @@ inline ::sensor_msgs::msg::Joy joy_to_ros(const ::sensor_msgs::msg::v1::Joy &bus
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class SensorMsgsJoyMapper
-    : public TypedTopicMapper<SensorMsgsJoyMapper, ::sensor_msgs::msg::Joy> {
+    : public TypedTopicMapper<SensorMsgsJoyMapper, ::sensor_msgs::msg::Joy, ::sensor_msgs::msg::v1::Joy> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::sensor_msgs::msg::Joy &msg) const {
     auto bus = ros2_bridge_mappers::sensor_msgs::joy_to_bus(msg);

@@ -61,7 +61,7 @@ rbus status --json
 rbus peer list
 rbus topic list
 rbus topic echo /examples/imu --once
-rbus topic echo /g1/joint_states --type sensor_msgs.msg.v1.JointState --once --json
+rbus topic echo /g1/joint_states --once --json
 rbus topic hz /g1/joint_states --once
 ```
 
@@ -71,7 +71,7 @@ rbus topic hz /g1/joint_states --once
 
 - `peer list` 查询 `GET /api/v1/peers`，显示本地 Broker 和直连的 Topic 联邦链路。发起端（`out`）根据 HELLO/WELCOME 心跳估算 RTT。接收端（`in`）无法确认的传输和 RTT 显示为 `-`。链路状态受心跳超时影响，Service 和 Action 的可用性需单独检查。
 - `topic list` 依次显示话题、类型、最近一条消息的源 Broker（`lastSource`）、Broker 统计频率和可能的类型冲突。`topic info` 也显示最近来源。联邦按需转发，尚无订阅时远端话题可能不会出现在列表中。Broker 刚开始采样时频率可能为零，终端对尚未见过消息或仍活跃但速率为零的话题显示 `-`。用 `topic hz` 查看本机实际接收频率。
-- `topic echo` 和 `topic hz` 通过发现接口获取 TCP XPUB 端口，按完整名称订阅实时消息，关闭监控时仍可用。`echo` 优先使用本地登记的类型解码内置 Protobuf 消息。跨联邦时类型登记留在源 Broker，可以用 `--type` 指定完整类型名。类型未知或显式使用 `--raw` 时显示十六进制。有类型冲突时请明确指定 `--type` 或 `--raw`。
+- `topic echo` 和 `topic hz` 通过发现接口获取 TCP XPUB 端口，按完整名称订阅实时消息，关闭监控时仍可用。`echo` 订阅后从本机监控 API 查询类型，自动解码本地和联邦的内置 Protobuf 消息。持续输出时最多每秒刷新一次类型。接收端关闭监控或链路中有旧版 Broker 时，可加 `--type sensor_msgs.msg.v1.JointState`。类型未知或使用 `--raw` 时显示十六进制。遇到冲突须指定 `--type` 或 `--raw`。
 - `hz` 用本机连续收到的消息间隔测量频率，每次统计至少 1 秒、至少两条消息。加 `--once` 后，`echo` 打印一条消息，`hz` 打印一轮测量，随后退出。默认持续输出，`--json` 每行一个对象。每次 HTTP 请求和等待下一条匹配消息的超时默认均为 3 秒，可用 `--timeout-ms` 调整。
 
 ## 多机与固定端口

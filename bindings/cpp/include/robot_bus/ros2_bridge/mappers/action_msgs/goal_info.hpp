@@ -36,7 +36,7 @@ inline ::action_msgs::msg::GoalInfo goal_info_to_ros(const ::action_msgs::msg::v
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class ActionMsgsGoalInfoMapper
-    : public TypedTopicMapper<ActionMsgsGoalInfoMapper, ::action_msgs::msg::GoalInfo> {
+    : public TypedTopicMapper<ActionMsgsGoalInfoMapper, ::action_msgs::msg::GoalInfo, ::action_msgs::msg::v1::GoalInfo> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::action_msgs::msg::GoalInfo &msg) const {
     auto bus = ros2_bridge_mappers::action_msgs::goal_info_to_bus(msg);

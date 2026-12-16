@@ -37,7 +37,7 @@ inline ::sensor_msgs::msg::RelativeHumidity relative_humidity_to_ros(const ::sen
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class SensorMsgsRelativeHumidityMapper
-    : public TypedTopicMapper<SensorMsgsRelativeHumidityMapper, ::sensor_msgs::msg::RelativeHumidity> {
+    : public TypedTopicMapper<SensorMsgsRelativeHumidityMapper, ::sensor_msgs::msg::RelativeHumidity, ::sensor_msgs::msg::v1::RelativeHumidity> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::sensor_msgs::msg::RelativeHumidity &msg) const {
     auto bus = ros2_bridge_mappers::sensor_msgs::relative_humidity_to_bus(msg);

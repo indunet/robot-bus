@@ -47,7 +47,7 @@ inline ::geometry_msgs::msg::Inertia inertia_to_ros(const ::geometry_msgs::msg::
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class GeometryMsgsInertiaMapper
-    : public TypedTopicMapper<GeometryMsgsInertiaMapper, ::geometry_msgs::msg::Inertia> {
+    : public TypedTopicMapper<GeometryMsgsInertiaMapper, ::geometry_msgs::msg::Inertia, ::geometry_msgs::msg::v1::Inertia> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::geometry_msgs::msg::Inertia &msg) const {
     auto bus = ros2_bridge_mappers::geometry_msgs::inertia_to_bus(msg);

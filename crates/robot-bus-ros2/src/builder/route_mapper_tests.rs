@@ -42,6 +42,29 @@ fn per_route_custom_topic_mapper_accepted() {
 }
 
 #[test]
+fn compact_topics_use_directional_qos_and_register_protobuf_names() {
+    let b = Ros2Bridge::new("t")
+        .ros_to_bus(
+            "/imu",
+            crate::mappers::sensor_msgs::imu::SensorMsgsImuMapper,
+        )
+        .bus_to_ros("/text", crate::StdMsgsStringMapper);
+    let routes = &b.routes;
+    assert_eq!(routes.len(), 2);
+    assert_eq!(
+        routes[0].mapper.bus_type_name().as_deref(),
+        Some("sensor_msgs.msg.v1.Imu")
+    );
+    assert_eq!(routes[0].ros_qos, RosQos::sensor_data());
+    assert_eq!(routes[1].ros_qos, RosQos::default());
+    for route in routes {
+        assert_eq!(route.ros_topic, route.bus_topic);
+        assert_eq!(route.bus_qos, BusQos::stream());
+        assert!(!route.lazy);
+    }
+}
+
+#[test]
 fn builtin_concrete_mapper() {
     let b = Ros2Bridge::new("t")
         .from_ros("/a", ros_qos())

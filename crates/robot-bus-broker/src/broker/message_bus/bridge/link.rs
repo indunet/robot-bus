@@ -10,6 +10,7 @@
 //! | `SUB topic` / `UNSUB topic`  both     | incremental change of the sender's demand    |
 //! | `SET topic…`                 both     | the sender's whole demand (periodic sync)    |
 //! | `RESYNC`                     both     | "I lost your demand: send `SET` again"       |
+//! | `TYPES [topic type hops]…` both | replace the type hints for requested topics  |
 //! | `DATA topic hops payload`    both     | a message the receiver's side wants          |
 //!
 //! "Demand" is the set of topic prefixes the sender's side has subscribers for. A
@@ -25,6 +26,7 @@ pub(super) const CMD_SUB: &[u8] = b"SUB";
 pub(super) const CMD_UNSUB: &[u8] = b"UNSUB";
 pub(super) const CMD_SET: &[u8] = b"SET";
 pub(super) const CMD_RESYNC: &[u8] = b"RESYNC";
+pub(super) const CMD_TYPES: &[u8] = b"TYPES";
 pub(super) const CMD_DATA: &[u8] = b"DATA";
 /// Fourth `WELCOME` frame: both brokers configured each other and the answering broker
 /// owns the link (its id sorts first); the joining side keeps the connection only.
@@ -50,6 +52,9 @@ pub(super) struct Link {
     pub(super) peer_demand: HashSet<String>,
     /// What we last told the peer we want from it.
     pub(super) sent_demand: HashSet<String>,
+    /// Full snapshots, scoped to this connection and the corresponding demand.
+    pub(super) received_types: super::types::Routes,
+    pub(super) sent_types: Option<super::types::Routes>,
     /// The peer answered recently.
     pub(super) alive: bool,
     /// Out links only: the peer owns this pair's link; we keep the connection but
@@ -73,6 +78,8 @@ impl Link {
             peer_id,
             peer_demand: HashSet::new(),
             sent_demand: HashSet::new(),
+            received_types: Default::default(),
+            sent_types: Default::default(),
             alive: false,
             passive: false,
             last_seen: now,
@@ -91,6 +98,8 @@ impl Link {
             peer_id,
             peer_demand: HashSet::new(),
             sent_demand: HashSet::new(),
+            received_types: Default::default(),
+            sent_types: Default::default(),
             alive: true,
             passive: false,
             last_seen: now,

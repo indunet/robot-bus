@@ -41,7 +41,7 @@ inline ::nav_msgs::msg::Odometry odometry_to_ros(const ::nav_msgs::msg::v1::Odom
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class NavMsgsOdometryMapper
-    : public TypedTopicMapper<NavMsgsOdometryMapper, ::nav_msgs::msg::Odometry> {
+    : public TypedTopicMapper<NavMsgsOdometryMapper, ::nav_msgs::msg::Odometry, ::nav_msgs::msg::v1::Odometry> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::nav_msgs::msg::Odometry &msg) const {
     auto bus = ros2_bridge_mappers::nav_msgs::odometry_to_bus(msg);

@@ -37,7 +37,7 @@ inline ::std_msgs::msg::UInt64MultiArray u_int64_multi_array_to_ros(const ::std_
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class StdMsgsUInt64MultiArrayMapper
-    : public TypedTopicMapper<StdMsgsUInt64MultiArrayMapper, ::std_msgs::msg::UInt64MultiArray> {
+    : public TypedTopicMapper<StdMsgsUInt64MultiArrayMapper, ::std_msgs::msg::UInt64MultiArray, ::std_msgs::msg::v1::UInt64MultiArray> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::std_msgs::msg::UInt64MultiArray &msg) const {
     auto bus = ros2_bridge_mappers::std_msgs::u_int64_multi_array_to_bus(msg);

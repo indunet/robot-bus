@@ -31,6 +31,7 @@ GOLD = {
     MAPPERS / "std_msgs" / "string.rs",
     MAPPERS / "std_msgs" / "empty.rs",
     MAPPERS / "sensor_msgs" / "image.rs",
+    MAPPERS / "sensor_msgs" / "range.rs",  # Jazzy adds variance.
     MAPPERS / "nav_msgs" / "occupancy_grid.rs",
 }
 
@@ -1088,7 +1089,7 @@ inline {ros_ty} {stem}_to_ros(const {bus_ty} &bus) {{
     body += f'''
 #if {has_ros}
 class {struct}
-    : public TypedTopicMapper<{struct}, {ros_ty}> {{
+    : public TypedTopicMapper<{struct}, {ros_ty}, {bus_ty}> {{
  public:
   std::vector<uint8_t> ros_to_bus(const {ros_ty} &msg) const {{
     auto bus = ros2_bridge_mappers::{pkg}::{stem}_to_bus(msg);

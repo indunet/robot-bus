@@ -91,7 +91,7 @@ enum TopicCmd {
         /// Exit after the first message
         #[arg(long)]
         once: bool,
-        /// Protobuf full name if unregistered locally (e.g. sensor_msgs.msg.v1.Imu)
+        /// Override the detected Protobuf full name (e.g. sensor_msgs.msg.v1.Imu)
         #[arg(long = "type", conflicts_with = "raw")]
         type_name: Option<String>,
         /// Print payload bytes as hex without looking up a type

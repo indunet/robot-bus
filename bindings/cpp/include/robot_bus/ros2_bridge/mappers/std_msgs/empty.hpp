@@ -33,7 +33,7 @@ inline ::std_msgs::msg::Empty empty_to_ros(const ::std_msgs::msg::v1::Empty &bus
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class StdMsgsEmptyMapper
-    : public TypedTopicMapper<StdMsgsEmptyMapper, ::std_msgs::msg::Empty> {
+    : public TypedTopicMapper<StdMsgsEmptyMapper, ::std_msgs::msg::Empty, ::std_msgs::msg::v1::Empty> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::std_msgs::msg::Empty &msg) const {
     auto bus = ros2_bridge_mappers::std_msgs::empty_to_bus(msg);

@@ -8,6 +8,8 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
+#include <utility>
 
 namespace robot_bus {
 
@@ -42,7 +44,12 @@ class DemandTracker {
 
   uint32_t subscribers(const std::string &topic) const {
     const auto it = counts_.find(topic);
-    return it == counts_.end() ? 0 : it->second;
+    if (it != counts_.end()) return it->second;
+    if (filters_.count(topic)) return 1;
+    for (auto i = topic.find('/'); i != std::string::npos; i = topic.find('/', i + 1)) {
+      if (filters_.count(topic.substr(0, i + 1))) return 1;
+    }
+    return 0;
   }
 
   void note_started(std::chrono::steady_clock::time_point now) {
@@ -52,7 +59,9 @@ class DemandTracker {
   }
 
   void apply_count(const std::string &topic, uint32_t subscribers, uint64_t revision,
-                   std::chrono::steady_clock::time_point now) {
+                   std::chrono::steady_clock::time_point now, const std::string &instance = {}) {
+    if (!instance_.empty() && instance != instance_) return;
+    instance_ = instance;
     mark_live(now);
     if (revision < applied_revision_) {
       return;
@@ -66,12 +75,19 @@ class DemandTracker {
   }
 
   void apply_snapshot(std::unordered_map<std::string, uint32_t> counts, uint64_t revision,
-                      std::chrono::steady_clock::time_point now) {
+                      std::chrono::steady_clock::time_point now, const std::string &instance = {},
+                      std::unordered_set<std::string> filters = {}) {
+    if (instance != instance_) {
+      if (instance.empty() || instance == previous_instance_) return;
+      previous_instance_ = std::exchange(instance_, instance);
+      applied_revision_ = 0;
+    }
     mark_live(now);
     if (revision < applied_revision_) {
       return;
     }
     applied_revision_ = revision;
+    filters_ = std::move(filters);
     counts_.clear();
     for (const auto &entry : counts) {
       if (entry.second > 0) {
@@ -95,6 +111,9 @@ class DemandTracker {
       console_live_ = false;
       applied_revision_ = 0;
       counts_.clear();
+      filters_.clear();
+      instance_.clear();
+      previous_instance_.clear();
     }
   }
 
@@ -105,6 +124,8 @@ class DemandTracker {
   }
 
   std::unordered_map<std::string, uint32_t> counts_;
+  std::unordered_set<std::string> filters_;
+  std::string instance_, previous_instance_;
   uint64_t applied_revision_ = 0;
   std::optional<bool> console_live_;
   std::optional<std::chrono::steady_clock::time_point> last_demand_at_;

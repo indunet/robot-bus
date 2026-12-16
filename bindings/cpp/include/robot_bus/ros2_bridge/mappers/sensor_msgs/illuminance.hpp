@@ -37,7 +37,7 @@ inline ::sensor_msgs::msg::Illuminance illuminance_to_ros(const ::sensor_msgs::m
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class SensorMsgsIlluminanceMapper
-    : public TypedTopicMapper<SensorMsgsIlluminanceMapper, ::sensor_msgs::msg::Illuminance> {
+    : public TypedTopicMapper<SensorMsgsIlluminanceMapper, ::sensor_msgs::msg::Illuminance, ::sensor_msgs::msg::v1::Illuminance> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::sensor_msgs::msg::Illuminance &msg) const {
     auto bus = ros2_bridge_mappers::sensor_msgs::illuminance_to_bus(msg);

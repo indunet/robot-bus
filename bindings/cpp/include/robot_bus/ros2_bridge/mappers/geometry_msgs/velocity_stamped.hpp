@@ -40,7 +40,7 @@ inline ::geometry_msgs::msg::VelocityStamped velocity_stamped_to_ros(const ::geo
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class GeometryMsgsVelocityStampedMapper
-    : public TypedTopicMapper<GeometryMsgsVelocityStampedMapper, ::geometry_msgs::msg::VelocityStamped> {
+    : public TypedTopicMapper<GeometryMsgsVelocityStampedMapper, ::geometry_msgs::msg::VelocityStamped, ::geometry_msgs::msg::v1::VelocityStamped> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::geometry_msgs::msg::VelocityStamped &msg) const {
     auto bus = ros2_bridge_mappers::geometry_msgs::velocity_stamped_to_bus(msg);

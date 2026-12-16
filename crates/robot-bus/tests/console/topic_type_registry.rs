@@ -415,3 +415,110 @@ fn typed_subscription_restores_metadata_after_broker_restart() {
     drop(node);
     broker.stop().expect("stop");
 }
+
+fn joined_config(id: &str, peer: Option<(&str, &RobotBusBroker)>) -> RobotBusConfig {
+    let mut config = console_enabled_config();
+    config.message.broker_id = id.into();
+    config.message.fed_bind = "tcp://127.0.0.1:0".into();
+    if let Some((broker_id, broker)) = peer {
+        config.message.peers.push(robot_bus::MessagePeer {
+            broker_id: broker_id.into(),
+            fed: broker.message.fed_bind.clone(),
+        });
+    }
+    config
+}
+
+fn wait_for_types(url: &str, topic: &str, expected: Option<&str>, conflicts: &[String]) {
+    let deadline = Instant::now() + Duration::from_secs(7);
+    loop {
+        let topics = get_topics(url);
+        let row = topics.topics.iter().find(|row| row.name == topic);
+        if row.and_then(|t| t.type_name.as_deref()) == expected
+            && row.map_or(&[][..], |t| t.conflict_types.as_slice()) == conflicts
+        {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "waiting for {topic} {expected:?} {conflicts:?}, got {row:?}"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn federation_syncs_only_requested_types_through_a_relay_without_traffic() {
+    let _guard = lock_brokers();
+    let a = RobotBusBroker::start(joined_config("source", None)).unwrap();
+    let driver = tcp_node_on_broker("driver", &a, &a.api_url());
+    driver.register_topic_type("/sensors/imu", &Imu::full_name());
+    driver.register_topic_type("/sensors2/imu", &Imu::full_name());
+    let mut relay = joined_config("relay", Some(("source", &a)));
+    relay.console.enabled = false;
+    let b = RobotBusBroker::start(relay).unwrap();
+    let c = RobotBusBroker::start(joined_config("sink", Some(("relay", &b)))).unwrap();
+    let url = c.api_url();
+    let sub = robot_bus::Subscriber::new(Some(&c.message.xpub_bind)).unwrap();
+    sub.subscribe("/sensors/").unwrap();
+    wait_for_types(&url, "/sensors/imu", Some(&Imu::full_name()), &[]);
+    assert_eq!(get_topic_info(&url, "/sensors/imu").total_msgs, 0);
+    wait_for_types(&url, "/sensors2/imu", None, &[]);
+
+    driver.register_topic_type("/sensors/status", &BusString::full_name());
+    wait_for_types(&url, "/sensors/status", Some(&BusString::full_name()), &[]);
+    driver.register_topic_type("/sensors/imu", &BusString::full_name());
+    wait_for_types(
+        &url,
+        "/sensors/imu",
+        Some(&Imu::full_name()),
+        &[BusString::full_name()],
+    );
+    driver.register_topic_type("/sensors/imu", &Imu::full_name());
+    wait_for_types(&url, "/sensors/imu", Some(&Imu::full_name()), &[]);
+
+    sub.unsubscribe("/sensors/").unwrap();
+    wait_for_types(&url, "/sensors/status", None, &[]);
+    wait_for_types(&url, "/sensors/imu", None, &[]);
+    drop((driver, sub));
+    c.stop().unwrap();
+    b.stop().unwrap();
+    a.stop().unwrap();
+}
+
+#[test]
+fn federation_replaces_types_on_restart_and_keeps_local_claims() {
+    let _guard = lock_brokers();
+    let a = RobotBusBroker::start(joined_config("source", None)).unwrap();
+    let mut restart = joined_config("source", None);
+    restart.message.fed_bind = a.message.fed_bind.clone();
+    let b = RobotBusBroker::start(joined_config("sink", Some(("source", &a)))).unwrap();
+    let url = b.api_url();
+    let topic = "/readings";
+    let sub = robot_bus::Subscriber::new(Some(&b.message.xpub_bind)).unwrap();
+    sub.subscribe(topic).unwrap();
+    let driver = tcp_node_on_broker("driver", &a, &a.api_url());
+    driver.register_topic_type(topic, &Imu::full_name());
+    wait_for_types(&url, topic, Some(&Imu::full_name()), &[]);
+    drop(driver);
+    a.stop().unwrap();
+
+    let a = RobotBusBroker::start(restart).unwrap();
+    wait_for_types(&url, topic, None, &[]);
+    let driver = tcp_node_on_broker("driver", &a, &a.api_url());
+    driver.register_topic_type(topic, &BusString::full_name());
+    wait_for_types(&url, topic, Some(&BusString::full_name()), &[]);
+    let local = tcp_node_on_broker("local", &b, &url);
+    local.register_topic_type(topic, &Imu::full_name());
+    wait_for_types(
+        &url,
+        topic,
+        Some(&Imu::full_name()),
+        &[BusString::full_name()],
+    );
+    sub.unsubscribe(topic).unwrap();
+    wait_for_types(&url, topic, Some(&Imu::full_name()), &[]);
+    drop((driver, local, sub));
+    b.stop().unwrap();
+    a.stop().unwrap();
+}

@@ -11,6 +11,7 @@ from typing import Any, Callable, Optional
 
 import robot_bus
 
+from ..registry import topic_bus_type_name
 from .config import (
     LAZY_UNSUBSCRIBE_DELAY,
     SERVICE_CALL_TIMEOUT,
@@ -72,6 +73,15 @@ def _wait_ros_future(
             on_wait()
         completed.wait(wait)
     return future.result()
+
+
+def _cancel_late_goal(future: Any) -> None:
+    try:
+        handle = future.result()
+        if handle is not None and handle.accepted:
+            handle.cancel_goal_async()
+    except Exception as err:
+        logging.getLogger("robot_bus.ros2_bridge").warning("late ROS goal cleanup: %s", err)
 
 
 # action_msgs/GoalStatus terminal codes.
@@ -450,7 +460,7 @@ class Ros2Bridge:
             msg = TopicDemand()
             msg.ParseFromString(payload)
             self._demand.apply_count(
-                msg.topic, int(msg.subscribers), int(msg.revision), time.monotonic()
+                msg.topic, int(msg.subscribers), int(msg.revision), time.monotonic(), msg.broker_instance
             )
 
         def on_snapshot(payload: bytes) -> None:
@@ -461,7 +471,9 @@ class Ros2Bridge:
             msg = TopicDemandSnapshot()
             msg.ParseFromString(payload)
             counts = {row.topic: int(row.subscribers) for row in msg.topics}
-            self._demand.apply_snapshot(counts, int(msg.revision), time.monotonic())
+            self._demand.apply_snapshot(
+                counts, int(msg.revision), time.monotonic(), msg.broker_instance, msg.transport_filters
+            )
 
         self._keep_alive.append(self._bus.create_subscription(TOPIC_DEMAND, on_demand))
         self._keep_alive.append(self._bus.create_subscription(TOPIC_DEMAND_SNAPSHOT, on_snapshot))
@@ -523,6 +535,10 @@ class Ros2Bridge:
                 "health": health,
             }
         )
+
+        bus_type = topic_bus_type_name(mapper)
+        if bus_type:
+            self._bus.register_topic_type(bus_topic, bus_type)
 
         if callable(getattr(mapper, "attach", None)) and not _topic_supports_lazy(mapper):
             ctx = TopicWireContext(
@@ -860,13 +876,24 @@ class Ros2Bridge:
         def on_bus(payload: bytes, ctx, m=mapper, client=ros_client) -> bytes:
             health.rpc_start()
             goal_handle = None
+            cancel_sent = False
             # One deadline for the server and for acceptance. The result wait
             # starts afterwards and is unlimited unless result_timeout is set.
             accept = _Deadline(accept_timeout)
             try:
                 goal = m.bus_goal_to_ros(_decode(m.bus_goal, payload))
-                if not client.wait_for_server(timeout_sec=accept.remaining()):
-                    raise TimeoutError("timed out waiting for ROS action server")
+                def check_cancel() -> None:
+                    if ctx.cancel_requested():
+                        raise _RpcFailure("cancelled", "cancelled before ROS goal acceptance")
+
+                check_cancel()
+                # Humble's wait_for_server sleeps in 250 ms increments.
+                while not client.server_is_ready():
+                    check_cancel()
+                    left = accept.end - time.monotonic()
+                    if left <= 0:
+                        raise TimeoutError("timed out waiting for ROS action server")
+                    time.sleep(min(0.02, left))
 
                 def on_fb(fb_msg, mm=m) -> None:
                     try:
@@ -876,12 +903,18 @@ class Ros2Bridge:
                         if health.should_log_warn():
                             logging.getLogger("robot_bus.ros2_bridge").warning("action feedback: %s", err)
 
+                check_cancel()
+                accept.remaining()
                 send_future = client.send_goal_async(goal, feedback_callback=on_fb)
-                goal_handle = _wait_ros_future(send_future, accept.remaining())
+                try:
+                    goal_handle = _wait_ros_future(send_future, accept.remaining(), check_cancel)
+                except (TimeoutError, _RpcFailure):
+                    # add_done_callback also covers acceptance racing the timeout.
+                    send_future.add_done_callback(_cancel_late_goal)
+                    raise
                 if goal_handle is None or not goal_handle.accepted:
                     raise _RpcFailure("rejected", "ROS action rejected goal")
                 result_future = goal_handle.get_result_async()
-                cancel_sent = False
 
                 def forward_cancel() -> None:
                     nonlocal cancel_sent
@@ -902,7 +935,7 @@ class Ros2Bridge:
                 return out
             except Exception as err:
                 status = _failure_status(err)
-                if status == "timeout" and goal_handle is not None:
+                if status == "timeout" and goal_handle is not None and not cancel_sent:
                     try:
                         goal_handle.cancel_goal_async()
                     except Exception:

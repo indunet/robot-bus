@@ -38,7 +38,7 @@ inline ::action_msgs::msg::GoalStatusArray goal_status_array_to_ros(const ::acti
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class ActionMsgsGoalStatusArrayMapper
-    : public TypedTopicMapper<ActionMsgsGoalStatusArrayMapper, ::action_msgs::msg::GoalStatusArray> {
+    : public TypedTopicMapper<ActionMsgsGoalStatusArrayMapper, ::action_msgs::msg::GoalStatusArray, ::action_msgs::msg::v1::GoalStatusArray> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::action_msgs::msg::GoalStatusArray &msg) const {
     auto bus = ros2_bridge_mappers::action_msgs::goal_status_array_to_bus(msg);

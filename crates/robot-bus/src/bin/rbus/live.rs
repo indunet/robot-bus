@@ -26,7 +26,7 @@ impl BrokerApi<'_> {
     }
 
     fn registered_type(&self, name: &str) -> Result<Option<String>> {
-        // Type registration is local to a broker and monitoring is optional.
+        // The local monitoring API includes types learned from active subscriptions.
         let path = format!("{TOPICS_PATH}/{}", encode_topic_path(name));
         let Ok((row, _)) = self.get::<TopicRow>(&path) else {
             return Ok(None);
@@ -52,19 +52,29 @@ impl BrokerApi<'_> {
     ) -> Result<()> {
         let mut descriptor = type_name.as_deref().map(message_descriptor).transpose()?;
         let sub = self.subscribe(name)?;
-        let mut payload = receive(&sub, name, timeout)?;
-        if !raw && descriptor.is_none() {
-            if let Some(ty) = self.registered_type(name)? {
-                descriptor = message_descriptor(&ty).ok();
-            }
-            if descriptor.is_none() && !self.json {
-                eprintln!(
-                    "No known local Protobuf type for {name}. Showing hex. Use --type to decode."
-                );
-            }
-        }
+        let auto = !raw && type_name.is_none();
+        let mut detected = None;
+        let mut next_lookup = None;
         let mut out = io::stdout().lock();
         loop {
+            let payload = receive(&sub, name, timeout)?;
+            // Look up after subscribing so the first sample can use a remote type.
+            // Long-running echo also follows late registrations and broker restarts.
+            if auto && next_lookup.is_none_or(|next| Instant::now() >= next) {
+                let current = self.registered_type(name)?;
+                if next_lookup.is_none() || current != detected {
+                    descriptor = current
+                        .as_deref()
+                        .and_then(|ty| message_descriptor(ty).ok());
+                    if descriptor.is_none() && !self.json {
+                        eprintln!(
+                            "No known Protobuf type for {name}. Showing hex. Use --type to decode."
+                        );
+                    }
+                    detected = current;
+                }
+                next_lookup = Some(Instant::now() + Duration::from_secs(1));
+            }
             if let Some(desc) = &descriptor {
                 let message = DynamicMessage::decode(desc.clone(), payload.as_slice())
                     .with_context(|| {
@@ -101,7 +111,6 @@ impl BrokerApi<'_> {
             if once {
                 return Ok(());
             }
-            payload = receive(&sub, name, timeout)?;
         }
     }
 

@@ -16,7 +16,10 @@ ROOT = Path(__file__).resolve().parent.parent
 SCENARIOS = ROOT / "tests" / "ros2_bridge_conformance" / "scenarios"
 
 # suite -> fields exported (in order)
-EXPORTS = {"rpc_error_body": ("name", "status", "message", "body")}
+EXPORTS = {
+    "rpc_error_body": ("name", "status", "message", "body"),
+    "demand": ("name", "instance", "revision", "filter", "topic", "expected"),
+}
 
 
 def main() -> int:

@@ -37,7 +37,7 @@ inline ::sensor_msgs::msg::FluidPressure fluid_pressure_to_ros(const ::sensor_ms
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class SensorMsgsFluidPressureMapper
-    : public TypedTopicMapper<SensorMsgsFluidPressureMapper, ::sensor_msgs::msg::FluidPressure> {
+    : public TypedTopicMapper<SensorMsgsFluidPressureMapper, ::sensor_msgs::msg::FluidPressure, ::sensor_msgs::msg::v1::FluidPressure> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::sensor_msgs::msg::FluidPressure &msg) const {
     auto bus = ros2_bridge_mappers::sensor_msgs::fluid_pressure_to_bus(msg);

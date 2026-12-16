@@ -36,7 +36,7 @@ inline ::geometry_msgs::msg::PolygonInstanceStamped polygon_instance_stamped_to_
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class GeometryMsgsPolygonInstanceStampedMapper
-    : public TypedTopicMapper<GeometryMsgsPolygonInstanceStampedMapper, ::geometry_msgs::msg::PolygonInstanceStamped> {
+    : public TypedTopicMapper<GeometryMsgsPolygonInstanceStampedMapper, ::geometry_msgs::msg::PolygonInstanceStamped, ::geometry_msgs::msg::v1::PolygonInstanceStamped> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::geometry_msgs::msg::PolygonInstanceStamped &msg) const {
     auto bus = ros2_bridge_mappers::geometry_msgs::polygon_instance_stamped_to_bus(msg);

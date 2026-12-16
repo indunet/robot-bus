@@ -1,0 +1,11 @@
+suite: demand
+# Start with broker A at revision 90, local count 2 for /old.
+# Apply one snapshot, then a delayed count from A at revision 89.
+cases:
+  - {name: same_instance_stale, instance: A, revision: 1, filter: /imu, topic: /old, expected: 2}
+  - {name: same_revision_new_filter, instance: A, revision: 90, filter: /imu, topic: /imu, expected: 1}
+  - {name: restart_clears, instance: B, revision: 1, filter: /imu, topic: /old, expected: 0}
+  - {name: restart_activates, instance: B, revision: 0, filter: /imu, topic: /imu, expected: 1}
+  - {name: namespace, instance: B, revision: 1, filter: /cam/, topic: /cam/image, expected: 1}
+  - {name: exact_only, instance: B, revision: 1, filter: /cam, topic: /cam/image, expected: 0}
+  - {name: prefix_collision, instance: B, revision: 1, filter: /imu, topic: /imu2, expected: 0}

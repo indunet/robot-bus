@@ -10,6 +10,8 @@ namespace robot_bus {
 class TopicMapper {
  public:
   virtual ~TopicMapper() = default;
+  /// Protobuf full name, or empty for a raw codec with no known schema.
+  virtual std::string bus_type_name() const { return {}; }
   /// Builtins and [`TypedTopicMapper`] support opt-in `.lazy()`. Attach-only
   /// custom mappers return false (`.lazy().add()` throws).
   virtual bool supports_lazy() const { return false; }

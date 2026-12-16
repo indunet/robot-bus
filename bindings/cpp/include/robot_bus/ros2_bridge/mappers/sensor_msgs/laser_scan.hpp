@@ -55,7 +55,7 @@ inline ::sensor_msgs::msg::LaserScan laser_scan_to_ros(const ::sensor_msgs::msg:
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class SensorMsgsLaserScanMapper
-    : public TypedTopicMapper<SensorMsgsLaserScanMapper, ::sensor_msgs::msg::LaserScan> {
+    : public TypedTopicMapper<SensorMsgsLaserScanMapper, ::sensor_msgs::msg::LaserScan, ::sensor_msgs::msg::v1::LaserScan> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::sensor_msgs::msg::LaserScan &msg) const {
     auto bus = ros2_bridge_mappers::sensor_msgs::laser_scan_to_bus(msg);

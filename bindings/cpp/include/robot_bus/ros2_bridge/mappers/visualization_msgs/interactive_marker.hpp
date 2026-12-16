@@ -58,7 +58,7 @@ inline ::visualization_msgs::msg::InteractiveMarker interactive_marker_to_ros(co
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class VisualizationMsgsInteractiveMarkerMapper
-    : public TypedTopicMapper<VisualizationMsgsInteractiveMarkerMapper, ::visualization_msgs::msg::InteractiveMarker> {
+    : public TypedTopicMapper<VisualizationMsgsInteractiveMarkerMapper, ::visualization_msgs::msg::InteractiveMarker, ::visualization_msgs::msg::v1::InteractiveMarker> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::visualization_msgs::msg::InteractiveMarker &msg) const {
     auto bus = ros2_bridge_mappers::visualization_msgs::interactive_marker_to_bus(msg);

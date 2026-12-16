@@ -48,7 +48,7 @@ inline ::trajectory_msgs::msg::JointTrajectory joint_trajectory_to_ros(const ::t
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class TrajectoryMsgsJointTrajectoryMapper
-    : public TypedTopicMapper<TrajectoryMsgsJointTrajectoryMapper, ::trajectory_msgs::msg::JointTrajectory> {
+    : public TypedTopicMapper<TrajectoryMsgsJointTrajectoryMapper, ::trajectory_msgs::msg::JointTrajectory, ::trajectory_msgs::msg::v1::JointTrajectory> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::trajectory_msgs::msg::JointTrajectory &msg) const {
     auto bus = ros2_bridge_mappers::trajectory_msgs::joint_trajectory_to_bus(msg);

@@ -644,6 +644,20 @@ class Ros2BridgeBuilder {
     return std::move(*this);
   }
 
+  /// Same-name ROS sensor subscription → bus stream.
+  template <typename M>
+  Ros2BridgeBuilder ros_to_bus(const std::string &topic, M mapper) && {
+    return std::move(*this).from_ros(topic, RosQos::sensor_data())
+        .to_bus(topic, BusQos::stream()).mapper(std::move(mapper)).add();
+  }
+
+  /// Same-name bus stream → reliable ROS publisher.
+  template <typename M>
+  Ros2BridgeBuilder bus_to_ros(const std::string &topic, M mapper) && {
+    return std::move(*this).from_bus(topic, BusQos::stream())
+        .to_ros(topic, RosQos::ros_default()).mapper(std::move(mapper)).add();
+  }
+
   Ros2BridgeFromRos from_ros(std::string ros_topic, RosQos ros_qos) && {
     auto state = std::move(state_);
     return Ros2BridgeFromRos(std::move(state), std::move(ros_topic), ros_qos);

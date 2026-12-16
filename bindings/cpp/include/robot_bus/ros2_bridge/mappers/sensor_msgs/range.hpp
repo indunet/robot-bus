@@ -43,7 +43,7 @@ inline ::sensor_msgs::msg::Range range_to_ros(const ::sensor_msgs::msg::v1::Rang
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class SensorMsgsRangeMapper
-    : public TypedTopicMapper<SensorMsgsRangeMapper, ::sensor_msgs::msg::Range> {
+    : public TypedTopicMapper<SensorMsgsRangeMapper, ::sensor_msgs::msg::Range, ::sensor_msgs::msg::v1::Range> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::sensor_msgs::msg::Range &msg) const {
     auto bus = ros2_bridge_mappers::sensor_msgs::range_to_bus(msg);

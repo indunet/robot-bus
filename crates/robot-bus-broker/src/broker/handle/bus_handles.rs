@@ -9,7 +9,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use super::super::action_bus::{self, ActionBusConfig, ActionMetrics};
-use super::super::graph::WorkerGauge;
+use super::super::graph::{GraphState, WorkerGauge};
 use super::super::message_bus::{self, BusConfig, MessageMetrics};
 use super::super::service_bus::{self, ServiceBusConfig, ServiceMetrics};
 
@@ -60,16 +60,14 @@ pub struct MessageBusBroker {
 
 impl MessageBusBroker {
     /// Bind and run the message bus on a background thread.
-    ///
-    /// Pass `Some(metrics)` only when the console (or another observer) needs
-    /// topic counters. Only the standalone libzmq proxy needs a capture socket.
     pub(crate) fn start_with_zmq(
         zmq: ZmqContext,
         config: BusConfig,
-        metrics: Option<Arc<MessageMetrics>>,
         instance: uuid::Uuid,
+        graph: Arc<GraphState>,
     ) -> Result<Self> {
         // Always keep an Arc for `self.metrics` (console may read zeros if unused).
+        let metrics = graph.metrics.clone();
         let stored = metrics.clone().unwrap_or_else(MessageMetrics::new);
         let shutdown = Arc::new(AtomicBool::new(false));
         let shutdown_flag = shutdown.clone();
@@ -82,6 +80,7 @@ impl MessageBusBroker {
                 metrics,
                 Some(bound_tx),
                 Some(instance),
+                Some(graph),
             )
         });
         let ((xsub_bind, xpub_bind, fed_bind), handle) =

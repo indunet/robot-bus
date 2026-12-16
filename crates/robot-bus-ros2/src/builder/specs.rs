@@ -36,11 +36,14 @@ pub(crate) struct LazyRos2ToBus {
 
 pub(crate) enum DemandEvent {
     Count {
+        instance: String,
         topic: String,
         subscribers: u32,
         revision: u64,
     },
     Snapshot {
+        instance: String,
+        filters: Vec<String>,
         counts: HashMap<String, u32>,
         revision: u64,
     },

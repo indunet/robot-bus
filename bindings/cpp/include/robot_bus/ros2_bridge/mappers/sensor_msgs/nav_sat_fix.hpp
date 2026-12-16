@@ -49,7 +49,7 @@ inline ::sensor_msgs::msg::NavSatFix nav_sat_fix_to_ros(const ::sensor_msgs::msg
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class SensorMsgsNavSatFixMapper
-    : public TypedTopicMapper<SensorMsgsNavSatFixMapper, ::sensor_msgs::msg::NavSatFix> {
+    : public TypedTopicMapper<SensorMsgsNavSatFixMapper, ::sensor_msgs::msg::NavSatFix, ::sensor_msgs::msg::v1::NavSatFix> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::sensor_msgs::msg::NavSatFix &msg) const {
     auto bus = ros2_bridge_mappers::sensor_msgs::nav_sat_fix_to_bus(msg);

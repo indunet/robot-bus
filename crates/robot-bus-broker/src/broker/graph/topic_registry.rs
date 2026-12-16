@@ -7,6 +7,7 @@
 //! no endpoints and no traffic.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -124,6 +125,9 @@ impl Entry {
 #[derive(Debug, Default)]
 pub struct TopicTypeRegistry {
     topics: Mutex<HashMap<String, Entry>>,
+    // Remote hints follow active links, never acquire local ownership or grace periods.
+    remote: Mutex<HashMap<String, BTreeSet<String>>>,
+    local_changed: AtomicBool,
 }
 
 impl TopicTypeRegistry {
@@ -161,6 +165,7 @@ impl TopicTypeRegistry {
         if !map.contains_key(topic) {
             let live = live_publisher_ids.cloned().unwrap_or_default();
             map.insert(topic.to_string(), Entry::created(type_name, now_ms, &live));
+            self.local_changed.store(true, Ordering::Release);
             return RegisterOutcome::Created;
         }
         let entry = map.get_mut(topic).expect("just checked");
@@ -170,7 +175,10 @@ impl TopicTypeRegistry {
         if entry.type_name == type_name {
             if let Some(live) = live_publisher_ids {
                 entry.pending = None;
-                entry.conflicts.clear();
+                if !entry.conflicts.is_empty() {
+                    entry.conflicts.clear();
+                    self.local_changed.store(true, Ordering::Release);
+                }
                 entry.adopt_live(now_ms, live);
             }
             return RegisterOutcome::Unchanged;
@@ -182,12 +190,14 @@ impl TopicTypeRegistry {
             if unowned {
                 let previous = entry.type_name.clone();
                 entry.install(type_name, now_ms, live);
+                self.local_changed.store(true, Ordering::Release);
                 return RegisterOutcome::Replaced { previous };
             }
         }
         let kept = entry.type_name.clone();
         entry.pending = Some(type_name.to_string());
         if entry.conflicts.insert(type_name.to_string()) {
+            self.local_changed.store(true, Ordering::Release);
             log::warn!("topic type conflict: {topic} keeping {kept} ignoring {type_name}");
             RegisterOutcome::Conflict { kept }
         } else {
@@ -239,15 +249,42 @@ impl TopicTypeRegistry {
         }
         let previous = entry.type_name.clone();
         entry.install(&pending, now_ms, live_publisher_ids);
+        self.local_changed.store(true, Ordering::Release);
         Some((previous, pending))
     }
 
     pub fn forget(&self, topic: &str) -> bool {
-        self.topics
+        let removed = self
+            .topics
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(topic)
-            .is_some()
+            .is_some();
+        if removed {
+            self.local_changed.store(true, Ordering::Release);
+        }
+        removed
+    }
+
+    pub(crate) fn local_changed(&self) -> bool {
+        self.local_changed.load(Ordering::Acquire)
+    }
+
+    /// Only the forwarder consumes this flag. Never re-export imported names as local.
+    pub(crate) fn local_types(&self) -> Vec<(String, String)> {
+        let map = self.topics.lock().unwrap_or_else(|e| e.into_inner());
+        self.local_changed.store(false, Ordering::Release);
+        map.iter()
+            .flat_map(|(topic, entry)| {
+                std::iter::once(&entry.type_name)
+                    .chain(&entry.conflicts)
+                    .map(move |name| (topic.clone(), name.clone()))
+            })
+            .collect()
+    }
+
+    pub(crate) fn replace_remote(&self, types: HashMap<String, BTreeSet<String>>) {
+        *self.remote.lock().unwrap_or_else(|e| e.into_inner()) = types;
     }
 
     pub fn contains(&self, topic: &str) -> bool {
@@ -255,44 +292,74 @@ impl TopicTypeRegistry {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .contains_key(topic)
+            || self
+                .remote
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains_key(topic)
+    }
+
+    /// Local registrations win. For remote-only conflicts keep the order deterministic.
+    fn resolve(
+        local: Option<&Entry>,
+        remote: Option<&BTreeSet<String>>,
+    ) -> (Option<String>, Vec<String>) {
+        let mut names = remote.cloned().unwrap_or_default();
+        let primary = if let Some(entry) = local {
+            names.extend(entry.conflicts.iter().cloned());
+            names.remove(&entry.type_name);
+            Some(entry.type_name.clone())
+        } else {
+            names.pop_first()
+        };
+        (primary, names.into_iter().collect())
+    }
+
+    pub(crate) fn resolved(&self, topic: &str) -> (Option<String>, Vec<String>) {
+        let local = self.topics.lock().unwrap_or_else(|e| e.into_inner());
+        let remote = self.remote.lock().unwrap_or_else(|e| e.into_inner());
+        Self::resolve(local.get(topic), remote.get(topic))
     }
 
     pub fn get(&self, topic: &str) -> Option<String> {
-        self.topics
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(topic)
-            .map(|entry| entry.type_name.clone())
+        self.resolved(topic).0
     }
 
-    /// Conflicting names recorded for `topic`, in sorted order. Empty if none.
     pub fn conflicts(&self, topic: &str) -> Vec<String> {
-        self.topics
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(topic)
-            .map(|entry| entry.conflicts.iter().cloned().collect())
-            .unwrap_or_default()
+        self.resolved(topic).1
     }
 
-    /// Snapshot of the kept `(topic, type_name)` pairs, sorted by topic.
+    pub(crate) fn resolved_snapshot(
+        &self,
+    ) -> (HashMap<String, String>, HashMap<String, Vec<String>>) {
+        let local = self.topics.lock().unwrap_or_else(|e| e.into_inner());
+        let remote = self.remote.lock().unwrap_or_else(|e| e.into_inner());
+        let mut types = HashMap::new();
+        let mut conflicts = HashMap::new();
+        for topic in local
+            .keys()
+            .chain(remote.keys().filter(|t| !local.contains_key(*t)))
+        {
+            let (name, others) = Self::resolve(local.get(topic), remote.get(topic));
+            if let Some(name) = name {
+                types.insert(topic.clone(), name);
+            }
+            if !others.is_empty() {
+                conflicts.insert(topic.clone(), others);
+            }
+        }
+        (types, conflicts)
+    }
+
+    /// Kept names, sorted by topic.
     pub fn snapshot(&self) -> Vec<(String, String)> {
-        let map = self.topics.lock().unwrap_or_else(|e| e.into_inner());
-        let mut out: Vec<_> = map
-            .iter()
-            .map(|(topic, entry)| (topic.clone(), entry.type_name.clone()))
-            .collect();
+        let mut out: Vec<_> = self.resolved_snapshot().0.into_iter().collect();
         out.sort_by(|a, b| a.0.cmp(&b.0));
         out
     }
 
-    /// Topics that have at least one conflicting name. Names are sorted.
     pub fn conflict_snapshot(&self) -> HashMap<String, Vec<String>> {
-        let map = self.topics.lock().unwrap_or_else(|e| e.into_inner());
-        map.iter()
-            .filter(|(_, entry)| !entry.conflicts.is_empty())
-            .map(|(topic, entry)| (topic.clone(), entry.conflicts.iter().cloned().collect()))
-            .collect()
+        self.resolved_snapshot().1
     }
 
     pub fn lifecycle_snapshot(&self) -> Vec<TopicTypeMeta> {
@@ -320,6 +387,30 @@ fn unix_ms() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remote_names_are_never_republished_as_local_claims() {
+        let registry = TopicTypeRegistry::new();
+        registry.replace_remote(HashMap::from([(
+            "/a".into(),
+            BTreeSet::from(["pkg.C".into(), "pkg.A".into()]),
+        )]));
+        assert_eq!(registry.get("/a").as_deref(), Some("pkg.A"));
+        assert_eq!(registry.conflicts("/a"), ["pkg.C"]);
+        assert!(registry.local_types().is_empty());
+        registry.register("/a", "pkg.C");
+        assert!(registry.local_changed());
+        assert_eq!(registry.get("/a").as_deref(), Some("pkg.C"));
+        assert_eq!(registry.conflicts("/a"), ["pkg.A"]);
+        assert_eq!(registry.local_types(), [("/a".into(), "pkg.C".into())]);
+        assert!(!registry.local_changed());
+        registry.forget("/a");
+        assert!(registry.local_changed());
+        assert!(registry.local_types().is_empty());
+        assert_eq!(registry.get("/a").as_deref(), Some("pkg.A"));
+        registry.replace_remote(HashMap::new());
+        assert!(!registry.contains("/a"));
+    }
 
     #[test]
     fn register_keeps_the_first_type_and_dedups_conflicts() {

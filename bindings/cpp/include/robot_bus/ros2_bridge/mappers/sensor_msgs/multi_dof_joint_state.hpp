@@ -64,7 +64,7 @@ inline ::sensor_msgs::msg::MultiDOFJointState multi_dof_joint_state_to_ros(const
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class SensorMsgsMultiDofJointStateMapper
-    : public TypedTopicMapper<SensorMsgsMultiDofJointStateMapper, ::sensor_msgs::msg::MultiDOFJointState> {
+    : public TypedTopicMapper<SensorMsgsMultiDofJointStateMapper, ::sensor_msgs::msg::MultiDOFJointState, ::sensor_msgs::msg::v1::MultiDOFJointState> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::sensor_msgs::msg::MultiDOFJointState &msg) const {
     auto bus = ros2_bridge_mappers::sensor_msgs::multi_dof_joint_state_to_bus(msg);

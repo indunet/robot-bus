@@ -36,7 +36,7 @@ inline ::geometry_msgs::msg::AccelWithCovarianceStamped accel_with_covariance_st
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class GeometryMsgsAccelWithCovarianceStampedMapper
-    : public TypedTopicMapper<GeometryMsgsAccelWithCovarianceStampedMapper, ::geometry_msgs::msg::AccelWithCovarianceStamped> {
+    : public TypedTopicMapper<GeometryMsgsAccelWithCovarianceStampedMapper, ::geometry_msgs::msg::AccelWithCovarianceStamped, ::geometry_msgs::msg::v1::AccelWithCovarianceStamped> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::geometry_msgs::msg::AccelWithCovarianceStamped &msg) const {
     auto bus = ros2_bridge_mappers::geometry_msgs::accel_with_covariance_stamped_to_bus(msg);

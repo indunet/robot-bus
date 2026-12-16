@@ -38,7 +38,7 @@ inline ::nav_msgs::msg::OccupancyGrid occupancy_grid_to_ros(const ::nav_msgs::ms
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class NavMsgsOccupancyGridMapper
-    : public TypedTopicMapper<NavMsgsOccupancyGridMapper, ::nav_msgs::msg::OccupancyGrid> {
+    : public TypedTopicMapper<NavMsgsOccupancyGridMapper, ::nav_msgs::msg::OccupancyGrid, ::nav_msgs::msg::v1::OccupancyGrid> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::nav_msgs::msg::OccupancyGrid &msg) const {
     auto bus = ros2_bridge_mappers::nav_msgs::occupancy_grid_to_bus(msg);

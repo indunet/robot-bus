@@ -14,11 +14,16 @@ use crate::shutdown;
 use crate::transports::{BindAllOpts, bind_all, bind_tcp, format_endpoints};
 use crate::zmq::{self, Context as ZmqContext, Socket, SocketType};
 use anyhow::{Context, Result};
-use std::sync::Arc;
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::SyncSender;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
+
+/// The forwarder updates this only when a subscription changes.
+/// The graph plane reads it once per snapshot, independently of metrics.
+pub(crate) type TransportFilters = Arc<Mutex<HashSet<String>>>;
 
 #[derive(Clone, Debug)]
 pub struct BusConfig {
@@ -96,7 +101,7 @@ pub fn run_with_shutdown_ctx_bound(
     metrics: Option<Arc<MessageMetrics>>,
     bound_tx: Option<SyncSender<(String, String, String)>>,
 ) -> Result<()> {
-    run_bound(context, config, shutdown, metrics, bound_tx, None)
+    run_bound(context, config, shutdown, metrics, bound_tx, None, None)
 }
 
 pub(super) fn run_bound(
@@ -106,6 +111,7 @@ pub(super) fn run_bound(
     metrics: Option<Arc<MessageMetrics>>,
     bound_tx: Option<SyncSender<(String, String, String)>>,
     instance: Option<uuid::Uuid>,
+    graph: Option<Arc<super::graph::GraphState>>,
 ) -> Result<()> {
     super::validate_broker_id(&config.broker_id)?;
     for peer in &config.peers {
@@ -210,6 +216,7 @@ pub(super) fn run_bound(
     if federated || router.is_some() {
         let join = bridge::JoinRouter {
             socket: router,
+            graph,
             instance,
         };
         return bridge::run_federated(&context, xsub, xpub, join, &config, &shutdown, metrics);

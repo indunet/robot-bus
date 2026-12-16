@@ -45,7 +45,7 @@ inline ::nav_msgs::msg::GridCells grid_cells_to_ros(const ::nav_msgs::msg::v1::G
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class NavMsgsGridCellsMapper
-    : public TypedTopicMapper<NavMsgsGridCellsMapper, ::nav_msgs::msg::GridCells> {
+    : public TypedTopicMapper<NavMsgsGridCellsMapper, ::nav_msgs::msg::GridCells, ::nav_msgs::msg::v1::GridCells> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::nav_msgs::msg::GridCells &msg) const {
     auto bus = ros2_bridge_mappers::nav_msgs::grid_cells_to_bus(msg);

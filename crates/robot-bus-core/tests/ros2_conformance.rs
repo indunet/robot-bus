@@ -1,6 +1,9 @@
 //! Cross-language conformance scenarios (`tests/ros2_bridge_conformance`), Rust runner for
 //! the suites that need no ROS. The route-validation suite runs in `robot-bus-ros2`.
 
+// The bridge normally imports these same SDK modules through the facade.
+extern crate robot_bus_core as robot_bus;
+
 use robot_bus_core::errors::{BusError, rpc_error_body};
 use serde_yaml::Value;
 
@@ -38,5 +41,42 @@ fn rpc_error_body_matches_scenarios() {
             case["message"].as_str().unwrap(),
         ));
         assert_eq!(String::from_utf8(got).unwrap(), expected, "case {name}");
+    }
+}
+
+#[allow(dead_code)]
+#[path = "../../robot-bus-ros2/src/constants.rs"]
+mod constants;
+#[allow(dead_code)]
+#[path = "../../robot-bus-ros2/src/lazy_subscribe.rs"]
+mod lazy_subscribe;
+
+#[test]
+fn demand_matches_scenarios() {
+    use std::{collections::HashMap, time::Instant};
+    for case in load("demand") {
+        let mut tracker = lazy_subscribe::DemandTracker::default();
+        let now = Instant::now();
+        tracker.apply_snapshot(
+            HashMap::from([("/old".into(), 2)]),
+            90,
+            now,
+            "A".into(),
+            vec![],
+        );
+        tracker.apply_snapshot(
+            HashMap::new(),
+            case["revision"].as_u64().unwrap(),
+            now,
+            case["instance"].as_str().unwrap().into(),
+            vec![case["filter"].as_str().unwrap().into()],
+        );
+        tracker.apply_count("/old".into(), 3, 89, now, "A".into());
+        assert_eq!(
+            u64::from(tracker.subscribers(case["topic"].as_str().unwrap())),
+            case["expected"].as_u64().unwrap(),
+            "case {:?}",
+            case["name"]
+        );
     }
 }

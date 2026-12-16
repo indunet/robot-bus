@@ -49,7 +49,7 @@ inline ::stereo_msgs::msg::DisparityImage disparity_image_to_ros(const ::stereo_
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class StereoMsgsDisparityImageMapper
-    : public TypedTopicMapper<StereoMsgsDisparityImageMapper, ::stereo_msgs::msg::DisparityImage> {
+    : public TypedTopicMapper<StereoMsgsDisparityImageMapper, ::stereo_msgs::msg::DisparityImage, ::stereo_msgs::msg::v1::DisparityImage> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::stereo_msgs::msg::DisparityImage &msg) const {
     auto bus = ros2_bridge_mappers::stereo_msgs::disparity_image_to_bus(msg);

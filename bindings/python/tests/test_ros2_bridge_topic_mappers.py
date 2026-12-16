@@ -35,6 +35,17 @@ def test_generated_topic_mapper_catalog():
         assert not name.startswith(EXTENSION_PREFIXES), name
 
 
+def test_builtin_topic_bus_names_match_protobuf_descriptors():
+    from importlib import import_module
+    from robot_bus.ros2_bridge.registry import resolve_mapper, topic_bus_type_name
+
+    for name in _type_names():
+        package, _, message = name.split("/")
+        cls = getattr(import_module(f"robot_bus.{package}.msg.v1"), message)
+        mapper = resolve_mapper(name, "msg")
+        assert topic_bus_type_name(mapper) == cls.DESCRIPTOR.full_name, name
+
+
 def test_pose_stamped_mapper_exists():
     from robot_bus.ros2_bridge import GeometryMsgsPoseStampedMapper
 

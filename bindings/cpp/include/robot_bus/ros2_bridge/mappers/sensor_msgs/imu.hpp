@@ -56,7 +56,7 @@ inline ::sensor_msgs::msg::Imu imu_to_ros(const ::sensor_msgs::msg::v1::Imu &bus
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class SensorMsgsImuMapper
-    : public TypedTopicMapper<SensorMsgsImuMapper, ::sensor_msgs::msg::Imu> {
+    : public TypedTopicMapper<SensorMsgsImuMapper, ::sensor_msgs::msg::Imu, ::sensor_msgs::msg::v1::Imu> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::sensor_msgs::msg::Imu &msg) const {
     auto bus = ros2_bridge_mappers::sensor_msgs::imu_to_bus(msg);

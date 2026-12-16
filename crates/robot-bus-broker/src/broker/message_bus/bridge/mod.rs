@@ -13,6 +13,7 @@
 
 mod dedup;
 mod link;
+mod types;
 
 use crate::zmq::{self, Context as ZmqContext, Socket, SocketType};
 use anyhow::{Context, Result};
@@ -23,12 +24,13 @@ use std::time::Instant;
 
 use self::dedup::{Dedup, epoch_tag, hop_id, parse_stamp};
 use self::link::{
-    CMD_DATA, CMD_HELLO, CMD_RESYNC, CMD_SET, CMD_SUB, CMD_UNSUB, CMD_WELCOME, DEFER,
+    CMD_DATA, CMD_HELLO, CMD_RESYNC, CMD_SET, CMD_SUB, CMD_TYPES, CMD_UNSUB, CMD_WELCOME, DEFER,
     FULL_SYNC_INTERVAL, HELLO_INTERVAL, LINK_TIMEOUT, Link, Side,
 };
 use super::BusConfig;
 use super::metrics::{MessageMetrics, PeerSnapshot};
 use super::peer::MessagePeer;
+use crate::broker::graph::{GraphState, TopicTypeRegistry};
 use crate::console_topics;
 
 const HOP_SEP: char = ',';
@@ -61,7 +63,9 @@ struct Forwarder {
     /// Topic prefixes with a subscriber on our XPUB.
     client_demand: HashSet<String>,
     /// Topic prefixes currently subscribed on our XSUB (what local publishers see).
-    upstream: HashSet<String>,
+    upstream: super::TransportFilters,
+    topic_types: Arc<TopicTypeRegistry>,
+    types_dirty: bool,
     links: Vec<Link>,
     /// Peers we configured with a join link; used to decide link ownership.
     configured_join: HashSet<String>,
@@ -72,6 +76,7 @@ struct Forwarder {
 }
 
 pub(super) struct JoinRouter {
+    pub graph: Option<Arc<GraphState>>,
     pub socket: Option<Socket>,
     pub instance: Option<uuid::Uuid>,
 }
@@ -108,7 +113,16 @@ pub(super) fn run_federated(
         instance: join.instance,
         metrics,
         client_demand: HashSet::new(),
-        upstream: HashSet::new(),
+        upstream: join
+            .graph
+            .as_ref()
+            .map(|g| Arc::clone(&g.transport_filters))
+            .unwrap_or_default(),
+        topic_types: join
+            .graph
+            .map(|g| Arc::clone(&g.topic_types))
+            .unwrap_or_default(),
+        types_dirty: false,
         links: Vec::new(),
         configured_join: HashSet::new(),
         demand_dirty: false,
@@ -228,6 +242,9 @@ impl Forwarder {
     fn route(&mut self, topic: &[u8], payload: &[u8], hops: &str, src: Source) -> Result<()> {
         let topic_str = std::str::from_utf8(topic).unwrap_or("");
         let federate = should_federate(topic_str);
+        // A SUB or TYPES frame can precede DATA in the same poll batch.
+        // Publish metadata before the first sample reaches echo or the next hop.
+        self.sync_types();
         let origin = if src != Source::Local {
             if !federate || hop_contains(hops, &self.id) {
                 return Ok(());
@@ -310,9 +327,16 @@ impl Forwarder {
     fn refresh_upstream(&mut self, topic: &str) -> Result<()> {
         let wanted = self.client_demand.contains(topic)
             || self.links.iter().any(|l| l.peer_demand.contains(topic));
-        let have = self.upstream.contains(topic);
-        if wanted == have {
-            return Ok(());
+        {
+            let mut upstream = self.upstream.lock().unwrap_or_else(|e| e.into_inner());
+            if wanted == upstream.contains(topic) {
+                return Ok(());
+            }
+            if wanted {
+                upstream.insert(topic.to_owned());
+            } else {
+                upstream.remove(topic);
+            }
         }
         let mut frame = Vec::with_capacity(topic.len() + 1);
         frame.push(u8::from(wanted));
@@ -320,11 +344,6 @@ impl Forwarder {
         self.xsub
             .send(&frame, 0)
             .context("update XSUB subscription")?;
-        if wanted {
-            self.upstream.insert(topic.to_string());
-        } else {
-            self.upstream.remove(topic);
-        }
         Ok(())
     }
 
@@ -574,7 +593,7 @@ impl Forwarder {
             }
         }
         if forget_peer {
-            self.set_peer_demand(idx, HashSet::new())?;
+            self.reset_peer(idx)?;
         }
         if resync && !self.links[idx].passive {
             let link = &mut self.links[idx];
@@ -586,7 +605,7 @@ impl Forwarder {
         Ok(())
     }
 
-    /// Frames shared by both link sides (`SUB`, `UNSUB`, `SET`, `RESYNC`, `DATA`).
+    /// Frames shared by both link sides (`SUB`, `UNSUB`, `SET`, `RESYNC`, `TYPES`, `DATA`).
     fn on_link_frame(
         &mut self,
         idx: usize,
@@ -603,6 +622,8 @@ impl Forwarder {
                 let hops = std::str::from_utf8(&rest[1]).unwrap_or("");
                 self.route(&rest[0], &rest[2], hops, Source::Link(idx))?;
             }
+        } else if cmd == CMD_TYPES {
+            self.receive_types(idx, rest);
         } else if cmd == CMD_SUB || cmd == CMD_UNSUB {
             let Some(topic) = rest.first() else {
                 return Ok(());
@@ -617,6 +638,7 @@ impl Forwarder {
                 self.links[idx].peer_demand.remove(&topic)
             };
             if changed {
+                self.types_dirty = true;
                 self.refresh_upstream(&topic)?;
                 self.demand_dirty = true;
             }
@@ -627,6 +649,9 @@ impl Forwarder {
                 .filter(|t| should_federate(t))
                 .collect();
             self.set_peer_demand(idx, new)?;
+            // A periodic SET repairs a lost announcement (including a withdrawal).
+            self.links[idx].sent_types = None;
+            self.types_dirty = true;
         } else if cmd == CMD_RESYNC {
             self.links[idx].full_due = now;
             self.demand_dirty = true;
@@ -634,8 +659,16 @@ impl Forwarder {
         Ok(())
     }
 
-    fn remove_link(&mut self, idx: usize) -> Result<()> {
+    fn reset_peer(&mut self, idx: usize) -> Result<()> {
         self.set_peer_demand(idx, HashSet::new())?;
+        self.links[idx].received_types.clear();
+        self.links[idx].sent_types = None;
+        self.types_dirty = true;
+        Ok(())
+    }
+
+    fn remove_link(&mut self, idx: usize) -> Result<()> {
+        self.reset_peer(idx)?;
         self.peers_dirty = true;
         let link = self.links.remove(idx);
         log::info!("federation: link to broker {} closed", link.peer_id);
@@ -665,7 +698,7 @@ impl Forwarder {
                     let link = &self.links[idx];
                     if link.alive && now.duration_since(link.last_seen) > LINK_TIMEOUT {
                         log::warn!("federation: link to broker {} is down", link.peer_id);
-                        self.set_peer_demand(idx, HashSet::new())?;
+                        self.reset_peer(idx)?;
                         let link = &mut self.links[idx];
                         self.peers_dirty = true;
                         link.rtt = None;
@@ -718,7 +751,9 @@ impl Forwarder {
         if self.demand_dirty || sync_due {
             self.demand_dirty = false;
             self.sync_demand(now);
+            self.types_dirty |= !self.links.is_empty();
         }
+        self.sync_types();
         Ok(())
     }
 }

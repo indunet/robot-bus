@@ -40,7 +40,7 @@ inline ::std_msgs::msg::MultiArrayLayout multi_array_layout_to_ros(const ::std_m
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class StdMsgsMultiArrayLayoutMapper
-    : public TypedTopicMapper<StdMsgsMultiArrayLayoutMapper, ::std_msgs::msg::MultiArrayLayout> {
+    : public TypedTopicMapper<StdMsgsMultiArrayLayoutMapper, ::std_msgs::msg::MultiArrayLayout, ::std_msgs::msg::v1::MultiArrayLayout> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::std_msgs::msg::MultiArrayLayout &msg) const {
     auto bus = ros2_bridge_mappers::std_msgs::multi_array_layout_to_bus(msg);

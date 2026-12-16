@@ -405,17 +405,8 @@ fn rbus_live_topics_across_a_one_sided_join() {
 
     let sample = rbus_json(&remote, &["topic", "echo", topic, "--once"]);
     assert_eq!(sample["position"][0], 1.25, "{sample}");
-    let forwarded = rbus_json(
-        &local,
-        &[
-            "topic",
-            "echo",
-            topic,
-            "--once",
-            "--type",
-            "sensor_msgs.msg.v1.JointState",
-        ],
-    );
+    // No --type hint: even the first sample must be decoded over the join.
+    let forwarded = rbus_json(&local, &["topic", "echo", topic, "--once"]);
     assert_eq!(sample, forwarded);
     let rate = rbus_json(&local, &["topic", "hz", topic, "--once"]);
     assert!(rate["samples"].as_u64().unwrap() >= 2);
@@ -450,6 +441,24 @@ fn rbus_live_topics_across_a_one_sided_join() {
     assert_eq!(peers["peers"][0]["brokerId"], "workstation");
     assert_eq!(peers["peers"][0]["direction"], "in");
     assert!(peers["peers"][0]["rttMs"].is_null());
+
+    node.register_topic_type(topic, "std_msgs.msg.v1.String");
+    assert_failure(
+        run_rbus(&local, &["topic", "echo", topic, "--once"]),
+        "conflicting types",
+    );
+    let explicit = rbus_json(
+        &local,
+        &[
+            "topic",
+            "echo",
+            topic,
+            "--once",
+            "--type",
+            "sensor_msgs.msg.v1.JointState",
+        ],
+    );
+    assert_eq!(explicit, sample);
     stop.send(()).unwrap();
     task.join().unwrap();
     drop(node);

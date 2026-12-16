@@ -41,7 +41,7 @@ inline ::sensor_msgs::msg::RegionOfInterest region_of_interest_to_ros(const ::se
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class SensorMsgsRegionOfInterestMapper
-    : public TypedTopicMapper<SensorMsgsRegionOfInterestMapper, ::sensor_msgs::msg::RegionOfInterest> {
+    : public TypedTopicMapper<SensorMsgsRegionOfInterestMapper, ::sensor_msgs::msg::RegionOfInterest, ::sensor_msgs::msg::v1::RegionOfInterest> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::sensor_msgs::msg::RegionOfInterest &msg) const {
     auto bus = ros2_bridge_mappers::sensor_msgs::region_of_interest_to_bus(msg);

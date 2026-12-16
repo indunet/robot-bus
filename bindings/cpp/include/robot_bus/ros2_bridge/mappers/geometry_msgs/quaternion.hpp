@@ -39,7 +39,7 @@ inline ::geometry_msgs::msg::Quaternion quaternion_to_ros(const ::geometry_msgs:
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class GeometryMsgsQuaternionMapper
-    : public TypedTopicMapper<GeometryMsgsQuaternionMapper, ::geometry_msgs::msg::Quaternion> {
+    : public TypedTopicMapper<GeometryMsgsQuaternionMapper, ::geometry_msgs::msg::Quaternion, ::geometry_msgs::msg::v1::Quaternion> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::geometry_msgs::msg::Quaternion &msg) const {
     auto bus = ros2_bridge_mappers::geometry_msgs::quaternion_to_bus(msg);

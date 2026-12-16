@@ -38,7 +38,7 @@ inline ::visualization_msgs::msg::MarkerArray marker_array_to_ros(const ::visual
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class VisualizationMsgsMarkerArrayMapper
-    : public TypedTopicMapper<VisualizationMsgsMarkerArrayMapper, ::visualization_msgs::msg::MarkerArray> {
+    : public TypedTopicMapper<VisualizationMsgsMarkerArrayMapper, ::visualization_msgs::msg::MarkerArray, ::visualization_msgs::msg::v1::MarkerArray> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::visualization_msgs::msg::MarkerArray &msg) const {
     auto bus = ros2_bridge_mappers::visualization_msgs::marker_array_to_bus(msg);

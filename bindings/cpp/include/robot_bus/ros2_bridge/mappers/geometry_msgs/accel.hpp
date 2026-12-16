@@ -35,7 +35,7 @@ inline ::geometry_msgs::msg::Accel accel_to_ros(const ::geometry_msgs::msg::v1::
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class GeometryMsgsAccelMapper
-    : public TypedTopicMapper<GeometryMsgsAccelMapper, ::geometry_msgs::msg::Accel> {
+    : public TypedTopicMapper<GeometryMsgsAccelMapper, ::geometry_msgs::msg::Accel, ::geometry_msgs::msg::v1::Accel> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::geometry_msgs::msg::Accel &msg) const {
     auto bus = ros2_bridge_mappers::geometry_msgs::accel_to_bus(msg);

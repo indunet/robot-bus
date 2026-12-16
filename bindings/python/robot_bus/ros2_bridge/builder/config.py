@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from enum import Enum, IntEnum
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Iterable, Optional
 
 import robot_bus
 
@@ -204,19 +204,32 @@ class DemandTracker:
 
     def __init__(self) -> None:
         self.counts: dict[str, int] = {}
+        self.instance = ""
+        self.previous_instance = ""
+        self.filters: set[str] = set()
         self.applied_revision = 0
         self.console_live: Optional[bool] = None
         self.last_demand_at: Optional[float] = None
         self.started_at: Optional[float] = None
 
     def subscribers(self, topic: str) -> int:
-        return self.counts.get(topic, 0)
+        if topic in self.counts:
+            return self.counts[topic]
+        return int(
+            topic in self.filters
+            or any(topic[: i + 1] in self.filters for i, ch in enumerate(topic) if ch == "/")
+        )
 
     def note_started(self, now: float) -> None:
         if self.started_at is None:
             self.started_at = now
 
-    def apply_count(self, topic: str, subscribers: int, revision: int, now: float) -> None:
+    def apply_count(
+        self, topic: str, subscribers: int, revision: int, now: float, instance: str = ""
+    ) -> None:
+        if self.instance and instance != self.instance:
+            return  # Only a full snapshot may switch brokers.
+        self.instance = instance
         self._mark_live(now)
         if revision < self.applied_revision:
             return
@@ -226,11 +239,24 @@ class DemandTracker:
         else:
             self.counts[topic] = int(subscribers)
 
-    def apply_snapshot(self, counts: dict[str, int], revision: int, now: float) -> None:
+    def apply_snapshot(
+        self,
+        counts: dict[str, int],
+        revision: int,
+        now: float,
+        instance: str = "",
+        filters: Iterable[str] = (),
+    ) -> None:
+        if instance != self.instance:
+            if not instance or instance == self.previous_instance:
+                return
+            self.previous_instance, self.instance = self.instance, instance
+            self.applied_revision = 0
         self._mark_live(now)
         if revision < self.applied_revision:
             return
         self.applied_revision = revision
+        self.filters = set(filters)
         self.counts = {name: int(n) for name, n in counts.items() if int(n) > 0}
 
     def tick(
@@ -247,6 +273,8 @@ class DemandTracker:
                 self.console_live = False
                 self.applied_revision = 0
                 self.counts.clear()
+                self.filters.clear()
+                self.instance = self.previous_instance = ""
 
     def _mark_live(self, now: float) -> None:
         self.last_demand_at = now
@@ -504,6 +532,16 @@ class Ros2BridgeBuilder:
 
         self._bus_factory = factory
         return self
+
+    def ros_to_bus(self, topic: str, mapper: Any) -> "Ros2BridgeBuilder":
+        """Add a same-name ROS sensor subscription → bus stream."""
+        return (self.from_ros(topic, RosQos.sensor_data())
+                .to_bus(topic, BusQos.stream()).mapper(mapper).add())
+
+    def bus_to_ros(self, topic: str, mapper: Any) -> "Ros2BridgeBuilder":
+        """Add a same-name bus stream → reliable ROS publisher."""
+        return (self.from_bus(topic, BusQos.stream())
+                .to_ros(topic, RosQos.default()).mapper(mapper).add())
 
     def topic(self) -> "Topic":
         """Start a topic route; symmetric with :meth:`service` and :meth:`action`."""

@@ -71,6 +71,17 @@ def _load_builtin() -> dict[str, tuple[str, Any]]:
     return table
 
 
+def topic_bus_type_name(mapper: Any) -> str:
+    """Only bundled topic codecs follow the pkg.msg.v1.Name convention."""
+    custom = getattr(mapper, "bus_type_name", None)
+    if isinstance(custom, str):
+        return custom
+    for ros_name, cls in _load_builtin().values():
+        if type(mapper) is cls and "/msg/" in ros_name:
+            return ros_name.replace("/msg/", ".msg.v1.")
+    return ""
+
+
 def register_mapper(type_name: str, mapper: Any = None, *, override: bool = False) -> Any:
     """Make ``.mapper("pkg/msg/Name")`` resolve to a custom mapper.
 

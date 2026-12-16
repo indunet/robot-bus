@@ -42,7 +42,7 @@ inline ::nav_msgs::msg::MapMetaData map_meta_data_to_ros(const ::nav_msgs::msg::
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class NavMsgsMapMetaDataMapper
-    : public TypedTopicMapper<NavMsgsMapMetaDataMapper, ::nav_msgs::msg::MapMetaData> {
+    : public TypedTopicMapper<NavMsgsMapMetaDataMapper, ::nav_msgs::msg::MapMetaData, ::nav_msgs::msg::v1::MapMetaData> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::nav_msgs::msg::MapMetaData &msg) const {
     auto bus = ros2_bridge_mappers::nav_msgs::map_meta_data_to_bus(msg);

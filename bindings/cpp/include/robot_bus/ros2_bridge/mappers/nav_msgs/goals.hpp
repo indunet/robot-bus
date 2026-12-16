@@ -41,7 +41,7 @@ inline ::nav_msgs::msg::Goals goals_to_ros(const ::nav_msgs::msg::v1::Goals &bus
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class NavMsgsGoalsMapper
-    : public TypedTopicMapper<NavMsgsGoalsMapper, ::nav_msgs::msg::Goals> {
+    : public TypedTopicMapper<NavMsgsGoalsMapper, ::nav_msgs::msg::Goals, ::nav_msgs::msg::v1::Goals> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::nav_msgs::msg::Goals &msg) const {
     auto bus = ros2_bridge_mappers::nav_msgs::goals_to_bus(msg);

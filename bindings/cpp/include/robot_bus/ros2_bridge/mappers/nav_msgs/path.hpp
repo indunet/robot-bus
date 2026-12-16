@@ -41,7 +41,7 @@ inline ::nav_msgs::msg::Path path_to_ros(const ::nav_msgs::msg::v1::Path &bus) {
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class NavMsgsPathMapper
-    : public TypedTopicMapper<NavMsgsPathMapper, ::nav_msgs::msg::Path> {
+    : public TypedTopicMapper<NavMsgsPathMapper, ::nav_msgs::msg::Path, ::nav_msgs::msg::v1::Path> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::nav_msgs::msg::Path &msg) const {
     auto bus = ros2_bridge_mappers::nav_msgs::path_to_bus(msg);

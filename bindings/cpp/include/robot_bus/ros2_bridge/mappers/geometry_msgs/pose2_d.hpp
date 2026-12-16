@@ -37,7 +37,7 @@ inline ::geometry_msgs::msg::Pose2D pose2_d_to_ros(const ::geometry_msgs::msg::v
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class GeometryMsgsPose2DMapper
-    : public TypedTopicMapper<GeometryMsgsPose2DMapper, ::geometry_msgs::msg::Pose2D> {
+    : public TypedTopicMapper<GeometryMsgsPose2DMapper, ::geometry_msgs::msg::Pose2D, ::geometry_msgs::msg::v1::Pose2D> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::geometry_msgs::msg::Pose2D &msg) const {
     auto bus = ros2_bridge_mappers::geometry_msgs::pose2_d_to_bus(msg);

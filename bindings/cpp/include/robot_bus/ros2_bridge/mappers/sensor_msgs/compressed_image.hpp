@@ -37,7 +37,7 @@ inline ::sensor_msgs::msg::CompressedImage compressed_image_to_ros(const ::senso
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class SensorMsgsCompressedImageMapper
-    : public TypedTopicMapper<SensorMsgsCompressedImageMapper, ::sensor_msgs::msg::CompressedImage> {
+    : public TypedTopicMapper<SensorMsgsCompressedImageMapper, ::sensor_msgs::msg::CompressedImage, ::sensor_msgs::msg::v1::CompressedImage> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::sensor_msgs::msg::CompressedImage &msg) const {
     auto bus = ros2_bridge_mappers::sensor_msgs::compressed_image_to_bus(msg);

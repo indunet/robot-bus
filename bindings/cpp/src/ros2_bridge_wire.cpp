@@ -404,6 +404,14 @@ void wire_topic_builtin(rclcpp::Node::SharedPtr ros_node, Node &bus_node,
                         std::unordered_set<std::string> &eager_bus_topics,
                         std::shared_ptr<DropStats> stats,
                         std::shared_ptr<RouteHealth> health) {
+  switch (route.builtin) {
+    case TopicBuiltin::StdMsgsString:
+      detail::register_message_type<::std_msgs::msg::v1::String>(bus_node, route.bus_topic.c_str());
+      break;
+    case TopicBuiltin::SensorMsgsImage:
+      detail::register_message_type<::sensor_msgs::msg::v1::Image>(bus_node, route.bus_topic.c_str());
+      break;
+  }
   if (route.direction == Direction::Ros2ToBus) {
     switch (route.builtin) {
       case TopicBuiltin::StdMsgsString:
@@ -441,6 +449,8 @@ void wire_topic(rclcpp::Node::SharedPtr ros_node, Node &bus_node, const TopicRou
                 std::unordered_set<std::string> &eager_bus_topics,
                 std::shared_ptr<DropStats> stats, std::shared_ptr<RouteHealth> health) {
   if (route.is_custom()) {
+    const auto bus_type = route.custom->bus_type_name();
+    if (!bus_type.empty()) bus_node.register_topic_type(route.bus_topic.c_str(), bus_type.c_str());
     keep_alive.push_back(std::shared_ptr<void>(route.custom));
     if (route.lazy) {
       auto pub = std::make_shared<TopicPublisher>(make_bus_publisher(bus_node, route));

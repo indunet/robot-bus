@@ -37,7 +37,7 @@ inline ::geometry_msgs::msg::Point point_to_ros(const ::geometry_msgs::msg::v1::
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class GeometryMsgsPointMapper
-    : public TypedTopicMapper<GeometryMsgsPointMapper, ::geometry_msgs::msg::Point> {
+    : public TypedTopicMapper<GeometryMsgsPointMapper, ::geometry_msgs::msg::Point, ::geometry_msgs::msg::v1::Point> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::geometry_msgs::msg::Point &msg) const {
     auto bus = ros2_bridge_mappers::geometry_msgs::point_to_bus(msg);

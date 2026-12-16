@@ -39,7 +39,7 @@ inline ::std_msgs::msg::ColorRGBA color_rgba_to_ros(const ::std_msgs::msg::v1::C
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class StdMsgsColorRgbaMapper
-    : public TypedTopicMapper<StdMsgsColorRgbaMapper, ::std_msgs::msg::ColorRGBA> {
+    : public TypedTopicMapper<StdMsgsColorRgbaMapper, ::std_msgs::msg::ColorRGBA, ::std_msgs::msg::v1::ColorRGBA> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::std_msgs::msg::ColorRGBA &msg) const {
     auto bus = ros2_bridge_mappers::std_msgs::color_rgba_to_bus(msg);

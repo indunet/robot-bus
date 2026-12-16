@@ -41,7 +41,7 @@ inline ::sensor_msgs::msg::MagneticField magnetic_field_to_ros(const ::sensor_ms
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class SensorMsgsMagneticFieldMapper
-    : public TypedTopicMapper<SensorMsgsMagneticFieldMapper, ::sensor_msgs::msg::MagneticField> {
+    : public TypedTopicMapper<SensorMsgsMagneticFieldMapper, ::sensor_msgs::msg::MagneticField, ::sensor_msgs::msg::v1::MagneticField> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::sensor_msgs::msg::MagneticField &msg) const {
     auto bus = ros2_bridge_mappers::sensor_msgs::magnetic_field_to_bus(msg);

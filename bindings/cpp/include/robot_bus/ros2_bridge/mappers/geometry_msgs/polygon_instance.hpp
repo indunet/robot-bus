@@ -35,7 +35,7 @@ inline ::geometry_msgs::msg::PolygonInstance polygon_instance_to_ros(const ::geo
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class GeometryMsgsPolygonInstanceMapper
-    : public TypedTopicMapper<GeometryMsgsPolygonInstanceMapper, ::geometry_msgs::msg::PolygonInstance> {
+    : public TypedTopicMapper<GeometryMsgsPolygonInstanceMapper, ::geometry_msgs::msg::PolygonInstance, ::geometry_msgs::msg::v1::PolygonInstance> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::geometry_msgs::msg::PolygonInstance &msg) const {
     auto bus = ros2_bridge_mappers::geometry_msgs::polygon_instance_to_bus(msg);

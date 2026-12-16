@@ -36,7 +36,7 @@ inline ::geometry_msgs::msg::Vector3Stamped vector3_stamped_to_ros(const ::geome
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class GeometryMsgsVector3StampedMapper
-    : public TypedTopicMapper<GeometryMsgsVector3StampedMapper, ::geometry_msgs::msg::Vector3Stamped> {
+    : public TypedTopicMapper<GeometryMsgsVector3StampedMapper, ::geometry_msgs::msg::Vector3Stamped, ::geometry_msgs::msg::v1::Vector3Stamped> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::geometry_msgs::msg::Vector3Stamped &msg) const {
     auto bus = ros2_bridge_mappers::geometry_msgs::vector3_stamped_to_bus(msg);

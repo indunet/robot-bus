@@ -91,6 +91,23 @@ def test_topic_qos_requires_reliability():
     assert latched.depth == 1
 
 
+def test_compact_topic_routes():
+    from robot_bus.ros2_bridge import Direction, Ros2Bridge, StdMsgsStringMapper
+
+    b = (Ros2Bridge.new("compact")
+         .ros_to_bus("/imu", "sensor_msgs/msg/Imu")
+         .bus_to_ros("/text", StdMsgsStringMapper()))
+    imu, text = b._routes
+    assert imu["direction"] == Direction.Ros2ToBus
+    assert imu["ros_qos"].is_best_effort and imu["ros_qos"].depth == 5
+    assert text["direction"] == Direction.BusToRos2
+    assert text["ros_qos"].is_reliable and text["ros_qos"].depth == 10
+    for route in b._routes:
+        assert route["ros_topic"] == route["bus_topic"]
+        assert route["bus_qos"].hwm == 8
+        assert not route["lazy"]
+
+
 def test_incomplete_topic_qos_rejected():
     from robot_bus.ros2_bridge import Ros2Bridge, RosQos
 

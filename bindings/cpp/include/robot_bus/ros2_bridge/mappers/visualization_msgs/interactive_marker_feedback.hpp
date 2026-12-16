@@ -51,7 +51,7 @@ inline ::visualization_msgs::msg::InteractiveMarkerFeedback interactive_marker_f
 
 #if defined(ROBOT_BUS_HAS_ROS2)
 class VisualizationMsgsInteractiveMarkerFeedbackMapper
-    : public TypedTopicMapper<VisualizationMsgsInteractiveMarkerFeedbackMapper, ::visualization_msgs::msg::InteractiveMarkerFeedback> {
+    : public TypedTopicMapper<VisualizationMsgsInteractiveMarkerFeedbackMapper, ::visualization_msgs::msg::InteractiveMarkerFeedback, ::visualization_msgs::msg::v1::InteractiveMarkerFeedback> {
  public:
   std::vector<uint8_t> ros_to_bus(const ::visualization_msgs::msg::InteractiveMarkerFeedback &msg) const {
     auto bus = ros2_bridge_mappers::visualization_msgs::interactive_marker_feedback_to_bus(msg);
