@@ -94,6 +94,14 @@ jobs:
         run: ./scripts/build_android_native.sh
         env:
           ANDROID_API_LEVEL: "24"
+          ROBOT_BUS_SYMBOLS_DIR: ${{ runner.temp }}/robot-bus-android-symbols
+
+      - name: Archive unstripped Android libraries
+        uses: actions/upload-artifact@v4
+        with:
+          name: robot-bus-android-symbols-${{ github.sha }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/robot-bus-android-symbols
+          if-no-files-found: error
 
       - name: Publish Android AAR
         working-directory: bindings/android

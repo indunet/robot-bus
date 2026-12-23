@@ -448,6 +448,7 @@ jobs:
         run: ./scripts/build_android_native.sh
         env:
           ANDROID_API_LEVEL: "24"
+          ROBOT_BUS_SYMBOLS_DIR: ${{ runner.temp }}/robot-bus-android-symbols
       # Host JVM unit tests load desktop librobot_bus_c (see just test-android),
       # not the Android ABI .so under jniLibs.
       # This job compiles bindings/java into the AAR. Keep it on every push and

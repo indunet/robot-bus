@@ -63,3 +63,12 @@ just test-android
 Published by `.github/workflows/publish-maven-android.yml` (GitHub Release
 `published` or `workflow_dispatch`). The AAR compiles `bindings/java` sources
 directly and does **not** require installing the Java JAR.
+
+The publishing workflow strips unneeded native symbols from each ABI's
+`librobot_bus_c.so` and `libc++_shared.so`. For crash analysis, download the
+`robot-bus-android-symbols-*` artifact from the matching GitHub Actions run.
+It contains the original libraries grouped by ABI.
+
+Local builds keep symbols by default. To reproduce the smaller release AAR,
+run `ROBOT_BUS_SYMBOLS_DIR="$PWD/target/android-symbols" just android-dev`
+from the repository root.
