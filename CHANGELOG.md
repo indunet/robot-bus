@@ -6,6 +6,8 @@ Record changes under the applicable version. Explain what changed, why it change
 
 ## [Unreleased]
 
+## [3.7.0]
+
 ### Added
 
 - Native service clients multiplex concurrent calls over one DEALER per client. Rust raw and typed clients support `call_async`. Service clients on a Node share one I/O thread. A native client returns `Busy` above 64 outstanding calls. The WebSocket gateway keeps its admission limits and shares one DEALER.
@@ -15,6 +17,9 @@ Record changes under the applicable version. Explain what changed, why it change
 
 ### Changed
 
+- A TCP topic federation link now opens a second connection for large messages, so camera frames no longer hold up IMU, joint and other small topics when the network falls behind. A topic moves to the second connection with its first forwarded payload of 16 KiB or more and stays there. Order between different topics is not guaranteed, and a topic's messages can arrive out of order at the moment it moves. This does not add bandwidth: large topics still queue, and can wait longer than before, when the network cannot carry them. IPC and inproc links keep one connection. No configuration or API change is needed.
+- Each broker now remembers the last 262,144 federated messages per origin when dropping duplicates, up from 8192, so a large message that waited behind many small ones is not mistaken for an old one. This uses 32 KiB per origin, for up to 256 origins.
+
 - Native endpoints and brokers now default to 256 messages per direction for topics, 16 for services and 32 for actions. Dedicated federation sockets retain their minimum of 1024. Larger transport queues can absorb bursts but may increase memory use and latency under load.
 
 ### Fixed
@@ -23,6 +28,8 @@ Record changes under the applicable version. Explain what changed, why it change
 - Bus-to-ROS actions check cancellation before dispatch and request cancellation of late accepted goals after an acceptance timeout or cancellation.
 
 ### Breaking
+
+- The broker federation protocol is now `rbf2`, and brokers reject peers that use any other version, including 3.6.1. Upgrade all linked brokers together. Clients are not affected.
 
 - Native subscriptions default to 8 pending samples independently of the receive HWM. If you previously used `set_stream_hwm` to size callback queues, pass `QosProfile::keep_last(N)` when creating each subscription.
 

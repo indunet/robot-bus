@@ -11,17 +11,17 @@ use uuid::Uuid;
 const MAGIC: &[u8] = b"RBF\x01";
 const MAX_FIELDS: usize = 5;
 
-/// Discovery and JOIN both identify the required ROUTER-to-DEALER wire format.
-pub(super) const RPC_FRAME: &str = "rbf1";
+/// Federation protocol version, required in discovery and in the epoch of every handshake.
+pub(super) const FED_PROTOCOL: &str = "rbf2";
 
 pub(super) fn epoch() -> String {
-    format!("{RPC_FRAME}:{}", Uuid::new_v4().simple())
+    format!("{FED_PROTOCOL}:{}", Uuid::new_v4().simple())
 }
 
 pub(super) fn join_epoch(raw: &[u8]) -> Option<&str> {
     let epoch = std::str::from_utf8(raw).ok()?;
     let (version, id) = epoch.split_once(':')?;
-    (version == RPC_FRAME && !id.is_empty()).then_some(epoch)
+    (version == FED_PROTOCOL && !id.is_empty()).then_some(epoch)
 }
 
 pub(super) const FED_ID_PREFIX: &str = "fed/";
@@ -280,10 +280,10 @@ mod tests {
     }
 
     #[test]
-    fn join_requires_current_framing() {
+    fn join_requires_current_protocol() {
         let epoch = epoch();
         assert_eq!(join_epoch(epoch.as_bytes()), Some(epoch.as_str()));
-        for invalid in ["old-epoch", "rbf1:", "rbf2:epoch"] {
+        for invalid in ["old-epoch", "rbf2:", "rbf1:epoch"] {
             assert_eq!(join_epoch(invalid.as_bytes()), None);
         }
     }
@@ -296,7 +296,7 @@ mod tests {
             .unwrap();
         let join = backend.recv_multipart(0).unwrap();
         let id = join[0].as_slice();
-        let ack: &[&[u8]] = &[CMD_JOIN_ACK, b"b", b"rbf1:epoch", DEFER];
+        let ack: &[&[u8]] = &[CMD_JOIN_ACK, b"b", b"rbf2:epoch", DEFER];
         backend
             .send_multipart(std::iter::once(id).chain(ack.iter().copied()), 0)
             .unwrap();

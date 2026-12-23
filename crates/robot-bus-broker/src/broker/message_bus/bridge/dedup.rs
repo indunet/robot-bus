@@ -19,14 +19,16 @@
 //!
 //! Receivers keep a sliding bit window per `(origin, epoch)`. The first copy of a sequence
 //! number is accepted, later copies are dropped. The window tolerates reordering between
-//! paths; a copy older than the window is treated as a duplicate, because on a single path
-//! messages never overtake each other, so only a second path can deliver it that late.
+//! paths and between the two lanes of a link; a copy older than the window is treated as a
+//! duplicate. The window must therefore outlast the backlog of a congested bulk lane: small
+//! topics keep advancing the origin's sequence while a large message waits.
 
 use std::collections::HashMap;
 use std::time::Instant;
 
 /// Sequence numbers remembered per origin. Must be a multiple of 64.
-pub(super) const WINDOW_BITS: u64 = 8192;
+/// 32 KiB per origin; at 5000 federated messages per second it spans about 50 seconds.
+pub(super) const WINDOW_BITS: u64 = 1 << 18;
 const WORDS: usize = (WINDOW_BITS / 64) as usize;
 /// Origins tracked at once. The least recently used one is dropped beyond this, so a
 /// peer that invents origin ids cannot grow broker memory.
@@ -79,7 +81,7 @@ pub(super) fn hop_id(element: &str) -> &str {
 /// Sliding window over the most recent sequence numbers of one `(origin, epoch)`.
 struct SeqWindow {
     highest: u64,
-    bits: [u64; WORDS],
+    bits: Box<[u64]>,
     last_used: Instant,
 }
 
@@ -87,7 +89,7 @@ impl SeqWindow {
     fn new(seq: u64, now: Instant) -> Self {
         let mut w = Self {
             highest: seq,
-            bits: [0; WORDS],
+            bits: vec![0; WORDS].into_boxed_slice(),
             last_used: now,
         };
         w.set(seq);
@@ -115,7 +117,7 @@ impl SeqWindow {
         if seq > self.highest {
             let advance = seq - self.highest;
             if advance >= WINDOW_BITS {
-                self.bits = [0; WORDS];
+                self.bits.fill(0);
             } else {
                 for s in (self.highest + 1)..seq {
                     self.clear(s);
@@ -249,6 +251,18 @@ mod tests {
         assert!(!dup(&mut d, "a", E1, 5));
         assert!(!dup(&mut d, "a", E1, 3), "3 was skipped, not delivered");
         assert!(dup(&mut d, "a", E1, 5));
+    }
+
+    #[test]
+    fn large_message_survives_a_long_wait_on_the_bulk_lane() {
+        let mut d = Dedup::default();
+        assert!(!dup(&mut d, "a", E1, 1));
+        // 2 waits behind other bulk data while 100 000 small messages overtake it.
+        for seq in 3..=100_000 {
+            assert!(!dup(&mut d, "a", E1, seq));
+        }
+        assert!(!dup(&mut d, "a", E1, 2));
+        assert!(dup(&mut d, "a", E1, 2));
     }
 
     #[test]

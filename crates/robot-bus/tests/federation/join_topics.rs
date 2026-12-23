@@ -12,20 +12,25 @@ use crate::message_bus_federation::{
 };
 use robot_bus::{Node, NodeOptions, Publisher, QosProfile, RobotBusBroker, Subscriber};
 
-fn subscriber(broker: &RobotBusBroker, topic: &str) -> Subscriber {
+pub(crate) fn subscriber(broker: &RobotBusBroker, topic: &str) -> Subscriber {
     let sub = Subscriber::new(Some(&connect_addr(&broker.message.xpub_bind))).expect("subscriber");
     sub.subscribe(topic).expect("subscribe");
     sub
 }
 
-fn publisher(broker: &RobotBusBroker) -> Publisher {
+pub(crate) fn publisher(broker: &RobotBusBroker) -> Publisher {
     let publ = Publisher::new(Some(&connect_addr(&broker.message.xsub_bind))).expect("publisher");
     thread::sleep(Duration::from_millis(100));
     publ
 }
 
 /// Publish until `sub` sees `payload` (demand needs a moment to travel between brokers).
-fn publish_until_received(publ: &Publisher, topic: &str, sub: &Subscriber, payload: &[u8]) {
+pub(crate) fn publish_until_received(
+    publ: &Publisher,
+    topic: &str,
+    sub: &Subscriber,
+    payload: &[u8],
+) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
         publ.publish(topic, payload).expect("publish");
@@ -452,8 +457,20 @@ fn outbound_link_ignores_data_until_welcome() {
     peer.send_multipart([id, b"WELCOME", b"peer", b""], 0)
         .unwrap();
     send_data(b"peer#01234567#2", b"invalid");
-    peer.send_multipart([id, b"WELCOME", b"peer", b"epoch"], 0)
+    peer.send_multipart([id, b"WELCOME", b"peer", b"rbf2:epoch"], 0)
         .unwrap();
+    let recv = |want: &[u8]| loop {
+        let frames = peer.recv_multipart(0).unwrap();
+        if frames[1] == want {
+            return frames;
+        }
+    };
+    let lane = recv(b"LANE");
+    send_data(b"peer#01234567#2", b"half open");
+    std::thread::sleep(Duration::from_millis(200));
+    peer.send_multipart([lane[0].as_slice(), b"LANE"], 0)
+        .unwrap();
+    recv(b"RESYNC"); // the link is up
     send_data(b"peer", b"unstamped");
     send_data(b"peer#01234567#3", b"joined");
     // The pipe preserves order, so an early message would arrive first.

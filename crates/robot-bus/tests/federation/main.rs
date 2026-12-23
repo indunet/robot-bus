@@ -5,6 +5,7 @@ mod common;
 
 mod action_bus_federation;
 mod auto_federation;
+mod bulk_lane;
 mod ipc_federation;
 mod join_actions;
 mod join_services;

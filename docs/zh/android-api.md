@@ -12,7 +12,7 @@ Android 和 Java 共用[流式 Action 服务端](java-api.md)。Kotlin 处理函
 
 ```bash
 # Maven Central (when published)
-# implementation("org.indunet:robot-bus-android:3.6.1")
+# implementation("org.indunet:robot-bus-android:3.7.0")
 
 # 本地：
 just gen-android    # → bindings/android/generated/
@@ -40,7 +40,7 @@ class App : Application() {
 ```kotlin
 // build.gradle.kts
 dependencies {
-  implementation("org.indunet:robot-bus-android:3.6.1")
+  implementation("org.indunet:robot-bus-android:3.7.0")
 }
 ```
 

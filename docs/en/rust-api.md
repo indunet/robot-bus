@@ -5,11 +5,11 @@ English | [中文](../zh/rust-api.md)
 `Cargo.toml`:
 
 ```toml
-robot-bus = "3.6.1"
+robot-bus = "3.7.0"
 # Local: robot-bus = { path = "../crates/robot-bus" }
 # `robot-bus` is a facade over `robot-bus-core` (SDK) and `robot-bus-broker` (broker,
 # WebSocket server, embedded console). It has no features: you get everything.
-# Client-only programs can depend on the SDK crate alone: robot-bus-core = "3.6.1"
+# Client-only programs can depend on the SDK crate alone: robot-bus-core = "3.7.0"
 ```
 
 ## Broker startup
@@ -113,9 +113,9 @@ broker.stop()?;
 
 **I/O threads:** libzmq copies every message between its sockets and the kernel on its I/O threads, and a context has one by default. `RobotBusBroker::start` therefore gives its private context up to 4 I/O threads (fewer on a machine with fewer CPUs), so the broker can write one large frame to several subscribers in parallel. Set `ROBOT_BUS_IO_THREADS` (1–64) to override; an invalid value falls back to the default. `start_with_context` uses the context you pass, which has one I/O thread unless you create it with `Context::with_io_threads(n)`. Nodes and publishers need no setting for ordinary traffic.
 
-For [broker federation](architecture.md#broker-federation), start the target broker, then give the joining broker `--peer HOST:PORT` using the target’s HTTP API port. A target that advertises `federation: ["join", "rbf1"]` accepts a one-sided join for bidirectional topic, service, and action traffic. Plain `--peer` uses TCP, `--peer ipc+HOST:PORT` requires IPC, and `--peer auto+HOST:PORT` selects a transport at startup. In embedded Rust, add the peer API address without `auto+` to `RobotBusConfig::auto_peers`.
+For [broker federation](architecture.md#broker-federation), start the target broker, then give the joining broker `--peer HOST:PORT` using the target’s HTTP API port. A target that advertises `federation: ["join", "rbf2"]` accepts a one-sided join for bidirectional topic, service, and action traffic. Plain `--peer` uses TCP, `--peer ipc+HOST:PORT` requires IPC, and `--peer auto+HOST:PORT` selects a transport at startup. In embedded Rust, add the peer API address without `auto+` to `RobotBusConfig::auto_peers`.
 
-The target must support both `join` and `rbf1` and enable its topic federation port. Embedded applications can pass the same addresses to `apply_api_peers`. For fixed IPC directories, set a distinct `--ipc-dir DIR` per broker. Reserved `/robot_bus` topics stay local.
+The target must support both `join` and `rbf2` and enable its topic federation port. Embedded applications can pass the same addresses to `apply_api_peers`. For fixed IPC directories, set a distinct `--ipc-dir DIR` per broker. Reserved `/robot_bus` topics stay local.
 
 Typical flow: `Context` → `Node::with_context` → `create_*` → `node.spin()` (or convenience `Node::new`). For multiple nodes or parallelism, use `executor.add_node` + `executor.spin`. For WebSocket communication, use `Node::ws` / `Node::ws_at` (see “WebSocket RPC mode Node” below).
 
@@ -316,7 +316,7 @@ For native topics, **transport limits apply per connection in each direction, an
 | Subscriber receives | One executor uses a single SUB socket for the same broker subscription endpoint. Both topics share its receive HWM (default 256). |
 | Waiting for callbacks | Two separate subscriptions have two queues. You can use `keep_last(1)` for `/camera` and `keep_last(20)` for `/imu`. |
 
-Heavy camera traffic can still affect IMU messages on the shared connection even with separate callback queues. Increasing subscription depth cannot recover messages lost in transit. Dedicated broker federation connections have a separate minimum HWM of 1024 in each direction, shared by all topics forwarded over that connection in that direction.
+Heavy camera traffic can still affect IMU messages on the shared connection even with separate callback queues. Increasing subscription depth cannot recover messages lost in transit. Dedicated broker federation connections have a separate minimum HWM of 1024 in each direction, shared by all topics forwarded over that connection in that direction. A TCP federation link uses a second connection for topics whose payloads reach 16 KiB, so there `/camera` does not delay `/imu`.
 
 `QosProfile::keep_last(N)` bounds each native Node subscription to its newest N pending samples. When full, it evicts the oldest before adding the new sample. The receive thread keeps going while a user callback runs. `keep_last(1)` keeps one pending sample. Each subscription defaults to 8 pending samples. Changing the receive HWM leaves the depth of existing and new subscriptions unchanged. A prefix filter shares one queue across its matching topics.
 

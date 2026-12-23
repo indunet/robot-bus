@@ -4,7 +4,7 @@ English | [中文](../zh/java-api.md)
 
 ```bash
 # Maven Central (when published)
-# implementation("org.indunet:robot-bus:3.6.1")           // JVM
+# implementation("org.indunet:robot-bus:3.7.0")           // JVM
 
 # Local:
 just java-dev       # gen-java + cargo FFI + mvn test

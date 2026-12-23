@@ -312,7 +312,7 @@ fn advertisements_before_join_do_not_register_a_service() {
         .unwrap();
     // JOIN_ACK is a barrier: the broker has already processed the earlier frame.
     dealer
-        .send_multipart([b"JOIN".as_slice(), b"rbf1:epoch"], 0)
+        .send_multipart([b"JOIN".as_slice(), b"rbf2:epoch"], 0)
         .unwrap();
     assert!(dealer.poll(zmq::POLLIN, 3000).unwrap() > 0);
     let ack = dealer.recv_multipart(0).unwrap();

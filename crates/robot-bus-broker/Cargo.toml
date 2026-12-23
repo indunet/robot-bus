@@ -48,8 +48,8 @@ console-api = [
 console = ["console-api", "dep:rust-embed", "dep:mime_guess"]
 
 [dependencies]
-robot-bus-core = { path = "../robot-bus-core", version = "=3.6.1" }
-robot-bus-msgs = { path = "../robot-bus-msgs", version = "3.6.1" }
+robot-bus-core = { path = "../robot-bus-core", version = "=3.7.0" }
+robot-bus-msgs = { path = "../robot-bus-msgs", version = "3.7.0" }
 anyhow = "1"
 axum = { version = "0.8", optional = true, default-features = false, features = ["http1", "tokio", "query", "json"] }
 crossbeam-channel = "0.5"

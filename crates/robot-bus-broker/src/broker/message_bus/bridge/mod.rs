@@ -5,7 +5,8 @@
 //! - **Join links** ([`link`]): the joining broker connects one DEALER to the joined
 //!   broker's federation ROUTER. Both sides exchange their subscription demand and send
 //!   `DATA` frames only for topics the other side wants. Only the joining broker needs
-//!   `--peer`; the joined broker learns about the link when it connects.
+//!   `--peer`; the joined broker learns about the link when it connects. TCP links add a
+//!   second connection for topics with large payloads, so they do not delay small ones.
 //!
 //! `hop_path` is a comma-separated list of `broker_id`s (loop prevention). Reserved
 //! `/robot_bus` console / status topics stay local: never sent to peers, never accepted
@@ -24,17 +25,20 @@ use std::time::Instant;
 
 use self::dedup::{Dedup, epoch_tag, hop_id, parse_stamp};
 use self::link::{
-    CMD_DATA, CMD_HELLO, CMD_RESYNC, CMD_SET, CMD_SUB, CMD_TYPES, CMD_UNSUB, CMD_WELCOME, DEFER,
-    FULL_SYNC_INTERVAL, HELLO_INTERVAL, LINK_TIMEOUT, Link, Side,
+    BULK_BYTES, CMD_DATA, CMD_HELLO, CMD_LANE, CMD_RESYNC, CMD_SET, CMD_SUB, CMD_TYPES, CMD_UNSUB,
+    CMD_WELCOME, DEFER, FULL_SYNC_INTERVAL, HELLO_INTERVAL, LINK_TIMEOUT, Link, Side,
 };
 use super::BusConfig;
 use super::metrics::{MessageMetrics, PeerSnapshot};
 use super::peer::MessagePeer;
 use crate::broker::graph::{GraphState, TopicTypeRegistry};
+use crate::broker::rpc_link::{self, join_epoch};
 use crate::console_topics;
 
 const HOP_SEP: char = ',';
 const POLL_MS: i64 = 100;
+/// Bulk messages handled before small topics are polled again.
+const BULK_BATCH: usize = 16;
 
 /// Where a message entered the forwarder.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -67,6 +71,9 @@ struct Forwarder {
     topic_types: Arc<TopicTypeRegistry>,
     types_dirty: bool,
     links: Vec<Link>,
+    /// Topics that have carried a payload of [`BULK_BYTES`]. They stay on the bulk lane, so
+    /// one topic does not alternate between connections and arrive out of order.
+    bulk_topics: HashSet<String>,
     /// Peers we configured with a join link; used to decide link ownership.
     configured_join: HashSet<String>,
     demand_dirty: bool,
@@ -100,10 +107,10 @@ pub(super) fn run_federated(
     xpub.set_xpub_verbose(true)
         .context("enable XPUB verbose subscriptions")?;
 
-    let epoch = uuid::Uuid::new_v4().simple().to_string();
+    let epoch = rpc_link::epoch();
     let mut fwd = Forwarder {
         id,
-        epoch_tag: epoch_tag(&epoch),
+        epoch_tag: epoch_tag(epoch.split_once(':').map_or("", |(_, id)| id)),
         epoch,
         next_seq: 0,
         dedup: Dedup::default(),
@@ -124,6 +131,7 @@ pub(super) fn run_federated(
             .unwrap_or_default(),
         types_dirty: false,
         links: Vec::new(),
+        bulk_topics: HashSet::new(),
         configured_join: HashSet::new(),
         demand_dirty: false,
         peers_dirty: !config.peers.is_empty(),
@@ -146,6 +154,22 @@ pub(super) fn run_federated(
 impl Forwarder {
     fn add_peer(&mut self, context: &ZmqContext, peer: &MessagePeer, now: Instant) -> Result<()> {
         let fed = &peer.fed;
+        let socket = self.connect_dealer(context, fed)?;
+        if !peer.broker_id.is_empty() {
+            self.configured_join.insert(peer.broker_id.clone());
+        }
+        let transport = fed.split_once("://").map(|(scheme, _)| scheme.to_owned());
+        // Same-host transports have no bandwidth shortage to isolate small topics from.
+        let bulk = (transport.as_deref() == Some("tcp"))
+            .then(|| self.connect_dealer(context, fed))
+            .transpose()?;
+        let mut link = Link::new_out(socket, bulk, peer.broker_id.clone(), now);
+        link.transport = transport;
+        self.links.push(link);
+        Ok(())
+    }
+
+    fn connect_dealer(&self, context: &ZmqContext, fed: &str) -> Result<Socket> {
         let socket = context
             .socket(SocketType::DEALER)
             .context("create federation DEALER")?;
@@ -155,13 +179,7 @@ impl Forwarder {
         socket
             .connect(fed)
             .with_context(|| format!("connect federation DEALER -> {fed}"))?;
-        if !peer.broker_id.is_empty() {
-            self.configured_join.insert(peer.broker_id.clone());
-        }
-        let mut link = Link::new_out(socket, peer.broker_id.clone(), now);
-        link.transport = fed.split_once("://").map(|(scheme, _)| scheme.to_owned());
-        self.links.push(link);
-        Ok(())
+        Ok(socket)
     }
 
     fn run(&mut self, shutdown: &AtomicBool) -> Result<()> {
@@ -174,7 +192,7 @@ impl Forwarder {
                 .map(|(i, _)| i)
                 .collect();
 
-            let mut items = Vec::with_capacity(3 + out_links.len());
+            let mut items = Vec::with_capacity(3 + 2 * out_links.len());
             items.push(self.xsub.as_poll_item(zmq::POLLIN));
             items.push(self.xpub.as_poll_item(zmq::POLLIN));
             let router_slot = self.router.as_ref().map(|r| {
@@ -187,6 +205,14 @@ impl Forwarder {
                     items.push(sock.as_poll_item(zmq::POLLIN));
                 }
             }
+            let bulk_base = items.len();
+            let mut bulk_links = Vec::new();
+            for &i in &out_links {
+                if let Some(Side::Out(sock)) = &self.links[i].bulk {
+                    items.push(sock.as_poll_item(zmq::POLLIN));
+                    bulk_links.push(i);
+                }
+            }
 
             if zmq::poll(&mut items, POLL_MS).is_err() {
                 break;
@@ -196,6 +222,9 @@ impl Forwarder {
             let router_ready = router_slot.is_some_and(|s| items[s].is_readable());
             let out_ready: Vec<bool> = (0..out_links.len())
                 .map(|i| items[out_base + i].is_readable())
+                .collect();
+            let bulk_ready: Vec<bool> = (0..bulk_links.len())
+                .map(|i| items[bulk_base + i].is_readable())
                 .collect();
             drop(items);
 
@@ -215,6 +244,11 @@ impl Forwarder {
             for (slot, ready) in out_ready.into_iter().enumerate() {
                 if ready {
                     self.on_dealer(out_links[slot])?;
+                }
+            }
+            for (slot, ready) in bulk_ready.into_iter().enumerate() {
+                if ready {
+                    self.on_bulk_dealer(bulk_links[slot])?;
                 }
             }
 
@@ -277,18 +311,34 @@ impl Forwarder {
         } else {
             format!("{hops}{HOP_SEP}{}", self.id)
         };
+        let bulk = self.is_bulk(topic_str, payload.len());
         for (i, link) in self.links.iter().enumerate() {
             if src == Source::Link(i) || !link.active() || hop_contains(hops, &link.peer_id) {
                 continue;
             }
             if link.wants(topic_str) {
-                link.send(
+                link.send_data(
                     self.router.as_ref(),
                     &[CMD_DATA, topic, out_hops.as_bytes(), payload],
+                    bulk,
                 );
             }
         }
         Ok(())
+    }
+
+    /// Whether `topic` belongs on the bulk lane, judging by this and earlier payloads.
+    fn is_bulk(&mut self, topic: &str, payload_len: usize) -> bool {
+        // Live and replayed samples of a retained topic must share a lane.
+        let logical = crate::runtime::retained_topic::internal_source_topic(topic).unwrap_or(topic);
+        if self.bulk_topics.contains(logical) {
+            return true;
+        }
+        if payload_len < BULK_BYTES {
+            return false;
+        }
+        self.bulk_topics.insert(logical.to_owned());
+        true
     }
 
     /// Hop path for a message this broker publishes to its peers: its own id, stamped with
@@ -439,6 +489,14 @@ impl Forwarder {
                 self.on_hello(&frames, now)?;
                 continue;
             }
+            if frames[1] == CMD_LANE {
+                self.on_lane(&frames, now);
+                continue;
+            }
+            if let Some(idx) = self.links.iter().position(|l| l.is_bulk_in(&frames[0])) {
+                self.on_bulk_frame(idx, &frames[1], &frames[2..], now)?;
+                continue;
+            }
             let Some(idx) = self.links.iter().position(|l| l.is_in(&frames[0])) else {
                 continue; // not joined (or expired): its next HELLO re-creates the link
             };
@@ -446,17 +504,20 @@ impl Forwarder {
         }
     }
 
-    /// `[identity] HELLO id epoch`
+    /// `[identity] HELLO id epoch [LANE]`
     fn on_hello(&mut self, frames: &[Vec<u8>], now: Instant) -> Result<()> {
-        if frames.len() != 4 || frames[2].is_empty() || frames[3].is_empty() {
+        if !matches!(frames.len(), 4 | 5) || frames.get(4).is_some_and(|flag| flag != CMD_LANE) {
             return Ok(());
         }
+        let Some(epoch) = join_epoch(&frames[3]).map(str::to_owned) else {
+            return Ok(());
+        };
+        let has_lane = frames.len() == 5;
         let identity = frames[0].clone();
         let peer_id = String::from_utf8_lossy(&frames[2]).into_owned();
         if peer_id.is_empty() || crate::broker::validate_broker_id(&peer_id).is_err() {
             return Ok(());
         }
-        let epoch = String::from_utf8_lossy(&frames[3]).into_owned();
         let existing = self.links.iter().position(|l| l.is_in(&identity));
 
         // Both brokers configured each other: the link belongs to the smaller id. We keep
@@ -491,17 +552,108 @@ impl Forwarder {
         }
 
         self.peers_dirty = true;
-        log::info!("federation: broker {peer_id} joined");
-        self.links
-            .push(Link::new_in(identity.clone(), peer_id, epoch, now));
+        self.links.push(Link::new_in(
+            identity.clone(),
+            peer_id,
+            epoch,
+            has_lane,
+            now,
+        ));
         self.send_router(
             &identity,
             &[CMD_WELCOME, self.id.as_bytes(), self.epoch.as_bytes()],
         );
-        // We know nothing about what it wants; it knows nothing about us.
-        self.send_router(&identity, &[CMD_RESYNC]);
-        self.demand_dirty = true;
+        if !has_lane {
+            self.link_up(self.links.len() - 1, now);
+        }
         Ok(())
+    }
+
+    /// All connections are attached: exchange the complete demand in both directions.
+    fn link_up(&mut self, idx: usize, now: Instant) {
+        let link = &mut self.links[idx];
+        log::info!("federation: link to broker {} is up", link.peer_id);
+        link.sent_demand.clear();
+        link.full_due = now;
+        link.send(self.router.as_ref(), &[CMD_RESYNC]);
+        self.demand_dirty = true;
+        self.peers_dirty = true;
+    }
+
+    /// `[identity] LANE id epoch`: the second connection of a joined broker.
+    fn on_lane(&mut self, frames: &[Vec<u8>], now: Instant) {
+        let [identity, _, id, epoch] = frames else {
+            return;
+        };
+        // Unknown until its HELLO arrives on the first connection; the joiner retries.
+        let Some(idx) = self.links.iter().position(|l| {
+            matches!(l.side, Side::In(_))
+                && l.peer_id.as_bytes() == id.as_slice()
+                && l.peer_epoch.as_ref().map(String::as_bytes) == Some(epoch.as_slice())
+        }) else {
+            return;
+        };
+        let link = &mut self.links[idx];
+        link.bulk = Some(Side::In(identity.clone()));
+        let was_attached = std::mem::replace(&mut link.attached, true);
+        self.send_router(identity, &[CMD_LANE]);
+        if !was_attached {
+            self.link_up(idx, now);
+        }
+    }
+
+    /// Frames on a bulk connection. They never refresh `Link::last_seen`: a dead first
+    /// connection must be noticed even while bulk data still flows.
+    fn on_bulk_frame(
+        &mut self,
+        idx: usize,
+        cmd: &[u8],
+        rest: &[Vec<u8>],
+        now: Instant,
+    ) -> Result<()> {
+        let link = &mut self.links[idx];
+        if cmd == CMD_LANE && link.alive && !link.passive && !link.attached {
+            link.attached = true;
+            self.link_up(idx, now);
+        } else if cmd == CMD_DATA && rest.len() == 3 && link.active() {
+            let hops = std::str::from_utf8(&rest[1]).unwrap_or("");
+            self.route(&rest[0], &rest[2], hops, Source::Link(idx))?;
+        }
+        Ok(())
+    }
+
+    fn on_bulk_dealer(&mut self, idx: usize) -> Result<()> {
+        for _ in 0..BULK_BATCH {
+            let frames = {
+                let Some(Side::Out(sock)) = &self.links[idx].bulk else {
+                    return Ok(());
+                };
+                match sock.recv_multipart(zmq::DONTWAIT) {
+                    Ok(f) => f,
+                    Err(_) => return Ok(()),
+                }
+            };
+            if let Some((cmd, rest)) = frames.split_first() {
+                self.on_bulk_frame(idx, cmd, rest, Instant::now())?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Announce an outbound bulk connection. Repeated, because the peer knows it by a
+    /// connection identity that changes when it reconnects.
+    fn announce_lane(&mut self, idx: usize, now: Instant) {
+        let link = &mut self.links[idx];
+        let Some(lane @ Side::Out(_)) = &link.bulk else {
+            return;
+        };
+        if !link.alive || link.passive || now < link.next_lane {
+            return;
+        }
+        let sent = lane.send(None, &[CMD_LANE, self.id.as_bytes(), self.epoch.as_bytes()]);
+        // IMMEDIATE can reject the frame before connect completes.
+        let retry = std::time::Duration::from_millis(POLL_MS as u64);
+        link.next_lane = now + if sent { HELLO_INTERVAL } else { retry };
     }
 
     fn send_router(&self, identity: &[u8], frames: &[&[u8]]) {
@@ -541,15 +693,16 @@ impl Forwarder {
         if !matches!(frames, [_, _, _] | [_, _, _, _])
             || frames.get(3).is_some_and(|flag| flag != DEFER)
             || frames[1].is_empty()
-            || frames[2].is_empty()
         {
             return Ok(());
         }
+        let Some(epoch) = join_epoch(&frames[2]).map(str::to_owned) else {
+            return Ok(());
+        };
         let peer_id = String::from_utf8_lossy(&frames[1]).into_owned();
         if peer_id.is_empty() || crate::broker::validate_broker_id(&peer_id).is_err() {
             return Ok(());
         }
-        let epoch = String::from_utf8_lossy(&frames[2]).into_owned();
         let defer = frames.get(3).is_some_and(|f| f == DEFER);
 
         let (mut resync, mut forget_peer) = (false, false);
@@ -564,7 +717,6 @@ impl Forwarder {
             if !link.alive {
                 link.alive = true;
                 resync = true;
-                log::info!("federation: link to broker {peer_id} is up");
             }
             if link.peer_epoch.as_deref().is_some_and(|old| old != epoch) {
                 // The peer restarted: what it wanted before is gone, and it knows nothing of us.
@@ -590,12 +742,9 @@ impl Forwarder {
         if forget_peer {
             self.reset_peer(idx)?;
         }
-        if resync && !self.links[idx].passive {
-            let link = &mut self.links[idx];
-            link.sent_demand.clear();
-            link.full_due = now;
-            link.send(self.router.as_ref(), &[CMD_RESYNC]);
-            self.demand_dirty = true;
+        // With a bulk lane, the link comes up when the peer confirms it.
+        if resync && self.links[idx].active() {
+            self.link_up(idx, now);
         }
         Ok(())
     }
@@ -656,8 +805,11 @@ impl Forwarder {
 
     fn reset_peer(&mut self, idx: usize) -> Result<()> {
         self.set_peer_demand(idx, HashSet::new())?;
-        self.links[idx].received_types.clear();
-        self.links[idx].sent_types = None;
+        let link = &mut self.links[idx];
+        link.attached = link.bulk.is_none();
+        link.next_lane = Instant::now();
+        link.received_types.clear();
+        link.sent_types = None;
         self.types_dirty = true;
         Ok(())
     }
@@ -674,12 +826,16 @@ impl Forwarder {
     fn tick(&mut self, now: Instant) -> Result<()> {
         let mut idx = 0;
         while idx < self.links.len() {
+            self.announce_lane(idx, now);
             match &self.links[idx].side {
                 Side::Out(_) => {
                     if now >= self.links[idx].next_hello {
                         let (id, epoch) = (self.id.clone(), self.epoch.clone());
-                        let sent = self.links[idx]
-                            .send(None, &[CMD_HELLO, id.as_bytes(), epoch.as_bytes()]);
+                        let mut hello = vec![CMD_HELLO, id.as_bytes(), epoch.as_bytes()];
+                        if self.links[idx].bulk.is_some() {
+                            hello.push(CMD_LANE);
+                        }
+                        let sent = self.links[idx].send(None, &hello);
                         if sent {
                             // No sequence in WELCOME. Skip ambiguous overlapping probes.
                             let link = &mut self.links[idx];
@@ -728,7 +884,7 @@ impl Forwarder {
                         } else {
                             "in"
                         },
-                        status: if link.alive {
+                        status: if link.alive && link.attached {
                             "connected"
                         } else {
                             "disconnected"

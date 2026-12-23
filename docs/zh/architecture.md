@@ -32,7 +32,7 @@ Broker 可以在应用内启动，也可以作为独立进程运行。话题用 
 
 ![Broker B 先通过 HTTP 发现 Broker A，再用 ZeroMQ 双向转发话题、服务和 Action](../images/architecture-federation-zh.svg)
 
-两个 Broker 都使用当前版本时，先启动 A，再在启动 B 时传入 `--peer A:15560`。A 在发现响应中返回 `federation: ["join", "rbf1"]` 和 `messageFedPort`，B 使用公布的端点加入 A。只需在 B 上配置，业务流量就可以双向转发，客户端仍连接各自的 Broker。话题联邦会交换订阅需求，保留的 `/robot_bus` 话题仍留在本地。
+两个 Broker 都使用当前版本时，先启动 A，再在启动 B 时传入 `--peer A:15560`。A 在发现响应中返回 `federation: ["join", "rbf2"]` 和 `messageFedPort`，B 使用公布的端点加入 A。只需在 B 上配置，业务流量就可以双向转发，客户端仍连接各自的 Broker。话题联邦会交换订阅需求，保留的 `/robot_bus` 话题仍留在本地。
 
 客户端向本地 Broker 查询服务和 Action 的就绪状态。只要还有本地 worker 或可用的远端路由，查询就会返回就绪。负责拓扑注册、注销、话题类型注册和就绪查询的四个内置服务只在本地运行。
 
@@ -40,7 +40,7 @@ Broker 之间可以连成环，例如 A→B、B→C、C→A。此时话题消息
 
 `--peer auto+A:15560` 仍需提供对端 HTTP API 地址，不会扫描局域网。启动时，话题、服务和 Action 整组选择一种传输：仅嵌入式 Broker 共享同一个 ZeroMQ `Context` 时优先用 inproc；否则三路 IPC 套接字都验证为该对端实例时用 IPC；其余情况走 TCP。Rust 嵌入式启动可将 API 地址加入 `RobotBusConfig::auto_peers`。运行中不会重新选传输；如果对端重启后端点变了，重启发起连接的 Broker 可重新选择。
 
-不带前缀的 `--peer A:15560` 固定走 TCP；`--peer ipc+A:15560` 强制走 IPC，不回退。对端必须同时声明 `join` 和 `rbf1` 能力并提供非零的 `messageFedPort`。`rbf1` 表示发往联邦 DEALER 的服务和 Action 消息采用单帧编码。请先升级双方 Broker 并开启联邦端口，再建立连接。双方都配置时，每条总线仍只使用一条有效连接。显式端点和固定 IPC 目录见 [Broker 启动选项](rust-api.md#broker启动)。
+不带前缀的 `--peer A:15560` 固定走 TCP；`--peer ipc+A:15560` 强制走 IPC，不回退。对端必须同时声明 `join` 和 `rbf2` 能力并提供非零的 `messageFedPort`。`rbf2` 是联邦协议版本，版本不同的对端会被拒绝，因此所有互联的 Broker 要使用同一版 robot-bus，并开启联邦端口。双方都配置时，每条总线仍只使用一条有效链路。TCP 话题链路包含两条连接：载荷达到 16 KiB 的话题会改走第二条，避免大消息堵住小消息。IPC 和 inproc 链路只用一条。显式端点和固定 IPC 目录见 [Broker 启动选项](rust-api.md#broker启动)。
 
 ## 载荷编码
 

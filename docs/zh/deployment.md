@@ -69,7 +69,7 @@ rbus topic hz /g1/joint_states --once
 
 `status`、`peer list`、`topic list`、`topic info`、`service list` 和 `action list` 依赖监控 API。所有命令都支持 `--json`。`--url` 优先于 `ROBOT_BUS_BROKER_URL`，默认地址是 `http://127.0.0.1:15560`。
 
-- `peer list` 查询 `GET /api/v1/peers`，显示本地 Broker 和直连的 Topic 联邦链路。发起端（`out`）根据 HELLO/WELCOME 心跳估算 RTT。接收端（`in`）无法确认的传输和 RTT 显示为 `-`。链路状态受心跳超时影响，Service 和 Action 的可用性需单独检查。
+- `peer list` 查询 `GET /api/v1/peers`，显示本地 Broker 和直连的 Topic 联邦链路。发起端（`out`）根据 HELLO/WELCOME 心跳估算 RTT。TCP 链路的心跳与小消息共用一条连接，因此 RTT 不反映图像等大消息的积压。接收端（`in`）无法确认的传输和 RTT 显示为 `-`。链路状态受心跳超时影响，Service 和 Action 的可用性需单独检查。
 - `topic list` 依次显示话题、类型、最近一条消息的源 Broker（`lastSource`）、Broker 统计频率和可能的类型冲突。`topic info` 也显示最近来源。联邦按需转发，尚无订阅时远端话题可能不会出现在列表中。Broker 刚开始采样时频率可能为零，终端对尚未见过消息或仍活跃但速率为零的话题显示 `-`。用 `topic hz` 查看本机实际接收频率。
 - `topic echo` 和 `topic hz` 通过发现接口获取 TCP XPUB 端口，按完整名称订阅实时消息，关闭监控时仍可用。`echo` 订阅后从本机监控 API 查询类型，自动解码本地和联邦的内置 Protobuf 消息。持续输出时最多每秒刷新一次类型。接收端关闭监控或链路中有旧版 Broker 时，可加 `--type sensor_msgs.msg.v1.JointState`。类型未知或使用 `--raw` 时显示十六进制。遇到冲突须指定 `--type` 或 `--raw`。
 - `hz` 用本机连续收到的消息间隔测量频率，每次统计至少 1 秒、至少两条消息。加 `--once` 后，`echo` 打印一条消息，`hz` 打印一轮测量，随后退出。默认持续输出，`--json` 每行一个对象。每次 HTTP 请求和等待下一条匹配消息的超时默认均为 3 秒，可用 `--timeout-ms` 调整。
@@ -96,7 +96,7 @@ python -m robot_bus.broker --tcp-only \
 | 15662 / 15663 | Service frontend / backend | 原生调用端 / 服务端 |
 | 15664 / 15665 | Action frontend / backend | 原生调用端 / 服务端 |
 
-原生客户端沿用访问 `/discover` 的 IP 或域名，从响应中取六个数字数据端口。使用 `--peer` 的 Broker 要求对端同时声明 `join` 和 `rbf1` 能力并提供非零的 `messageFedPort`。broker 默认不推断也不返回主机地址。排查时请从客户端检查**入口主机加数据端口**是否可达。broker 与使用发现功能的客户端要一起升级；旧版端点字符串格式不再受支持。
+原生客户端沿用访问 `/discover` 的 IP 或域名，从响应中取六个数字数据端口。使用 `--peer` 的 Broker 要求对端同时声明 `join` 和 `rbf2` 能力并提供非零的 `messageFedPort`。broker 默认不推断也不返回主机地址。排查时请从客户端检查**入口主机加数据端口**是否可达。broker 与使用发现功能的客户端要一起升级；旧版端点字符串格式不再受支持。
 
 指定 `--broker-id` 时请避开英文逗号。联邦路由用英文逗号分隔经过的 Broker ID。省略该参数时会自动生成 UUID。
 

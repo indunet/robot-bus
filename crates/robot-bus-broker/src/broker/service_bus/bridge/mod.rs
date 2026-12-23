@@ -897,7 +897,7 @@ mod tests {
         let frontend = context.socket(zmq::SocketType::ROUTER).unwrap();
         let backend = context.socket(zmq::SocketType::ROUTER).unwrap();
         let id = b"fed/one";
-        st.add_in_link(id, "one".into(), Some("rbf1:old".into()), now);
+        st.add_in_link(id, "one".into(), Some("rbf2:old".into()), now);
         st.registry.register_federated(
             id.to_vec(),
             "old".into(),
@@ -907,10 +907,10 @@ mod tests {
             "one".into(),
         );
         st.note_workers(None, "old");
-        st.handle_join(&frontend, &backend, id, b"rbf1:old", now, None)
+        st.handle_join(&frontend, &backend, id, b"rbf2:old", now, None)
             .unwrap();
         assert_eq!(st.workers.get(WorkerKind::Service, "old"), 1);
-        st.handle_join(&frontend, &backend, id, b"rbf1:new", now, None)
+        st.handle_join(&frontend, &backend, id, b"rbf2:new", now, None)
             .unwrap();
         assert_eq!(st.workers.get(WorkerKind::Service, "old"), 0);
         assert!(!st.registry.is_alive(id));

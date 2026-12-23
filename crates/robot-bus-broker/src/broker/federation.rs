@@ -18,7 +18,7 @@ use crate::zmq::{Context as ZmqContext, Socket};
 
 use super::action_bus::ActionPeer;
 use super::message_bus::MessagePeer;
-use super::rpc_link::RPC_FRAME;
+use super::rpc_link::FED_PROTOCOL;
 use super::service_bus::ServicePeer;
 
 /// `--peer` prefix selecting the peer's IPC endpoints (same host only).
@@ -81,8 +81,8 @@ impl FederationPeerEndpoints {
             disc.broker_id
         );
         anyhow::ensure!(
-            disc.federation.iter().any(|cap| cap == RPC_FRAME),
-            "peer {} lacks Join single-frame RPC ({RPC_FRAME}). Upgrade the peer before joining",
+            disc.federation.iter().any(|cap| cap == FED_PROTOCOL),
+            "peer {} does not support Join protocol {FED_PROTOCOL}. Run the same robot-bus version on both brokers",
             disc.broker_id
         );
         super::validate_broker_id(&disc.broker_id)?;
@@ -319,20 +319,23 @@ mod tests {
             ipc_dir,
             inproc_prefix: None,
             message_fed_port: 7,
-            federation: vec![crate::discovery::FEDERATION_JOIN.into(), RPC_FRAME.into()],
+            federation: vec![
+                crate::discovery::FEDERATION_JOIN.into(),
+                FED_PROTOCOL.into(),
+            ],
             broker_instance: None,
         }
     }
 
     #[test]
-    fn requires_join_single_frame_rpc_and_a_federation_port() {
+    fn requires_join_current_protocol_and_a_federation_port() {
         let mut old = disc(None);
-        old.federation.retain(|cap| cap == RPC_FRAME);
-        let mut multipart = disc(None);
-        multipart.federation.retain(|cap| cap != RPC_FRAME);
+        old.federation.retain(|cap| cap == FED_PROTOCOL);
+        let mut previous = disc(None);
+        previous.federation = vec!["join".into(), "rbf1".into()];
         let mut disabled = disc(None);
         disabled.message_fed_port = 0;
-        for d in [old, multipart, disabled] {
+        for d in [old, previous, disabled] {
             for result in [
                 FederationPeerEndpoints::from_discover(&d, API),
                 FederationPeerEndpoints::from_discover_ipc(&d, API),

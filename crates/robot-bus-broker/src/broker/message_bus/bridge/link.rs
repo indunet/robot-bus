@@ -1,17 +1,28 @@
 //! Federation links over the dedicated federation channel.
 //!
 //! The joining broker (A) connects a DEALER to the joined broker's (B) federation
-//! ROUTER. Everything runs over that one connection, initiated by A:
+//! ROUTER, and over TCP a second one, the bulk lane (below):
 //!
 //! | frames (DEALER view)                  | meaning                                      |
 //! |---------------------------------------|----------------------------------------------|
-//! | `HELLO  id epoch`            A → B    | keep-alive / join request (every second)     |
+//! | `HELLO  id epoch [LANE]`     A → B    | keep-alive / join request (every second);    |
+//! |                                       | `LANE`: A also opens a bulk connection       |
 //! | `WELCOME id epoch [DEFER]`   B → A    | answer to HELLO; `DEFER`: B owns the link    |
 //! | `SUB topic` / `UNSUB topic`  both     | incremental change of the sender's demand    |
 //! | `SET topic…`                 both     | the sender's whole demand (periodic sync)    |
 //! | `RESYNC`                     both     | "I lost your demand: send `SET` again"       |
 //! | `TYPES [topic type hops]…` both | replace the type hints for requested topics  |
 //! | `DATA topic hops payload`    both     | a message the receiver's side wants          |
+//! | `LANE id epoch`              A → B    | bulk connection: belongs to A's link (every  |
+//! |                                       | second, so a reconnect is noticed)           |
+//! | `LANE`                       B → A    | bulk connection: attached                    |
+//!
+//! Epochs start with the protocol version; a broker ignores handshakes of any other.
+//!
+//! Large messages delay everything queued behind them on one TCP connection. The sender
+//! therefore moves topics that carry large payloads to the bulk lane, and the first
+//! connection keeps control frames and small topics. The lane carries only `LANE` and
+//! `DATA`. A TCP link is up once both connections are attached.
 //!
 //! "Demand" is the set of topic prefixes the sender's side has subscribers for. A
 //! broker only sends a topic over a link when the other side asked for it.
@@ -28,6 +39,7 @@ pub(super) const CMD_SET: &[u8] = b"SET";
 pub(super) const CMD_RESYNC: &[u8] = b"RESYNC";
 pub(super) const CMD_TYPES: &[u8] = b"TYPES";
 pub(super) const CMD_DATA: &[u8] = b"DATA";
+pub(super) const CMD_LANE: &[u8] = b"LANE";
 /// Fourth `WELCOME` frame: both brokers configured each other and the answering broker
 /// owns the link (its id sorts first); the joining side keeps the connection only.
 pub(super) const DEFER: &[u8] = b"DEFER";
@@ -37,6 +49,9 @@ pub(super) const HELLO_INTERVAL: Duration = Duration::from_secs(1);
 pub(super) const LINK_TIMEOUT: Duration = Duration::from_secs(5);
 /// Re-send the whole demand this often (heals lost `SUB` / `UNSUB` frames).
 pub(super) const FULL_SYNC_INTERVAL: Duration = Duration::from_secs(10);
+
+/// A topic moves to the bulk lane once it carries a payload of at least this size.
+pub(super) const BULK_BYTES: usize = 16 * 1024;
 
 pub(super) enum Side {
     /// We connected (a configured `--peer`).
@@ -69,10 +84,21 @@ pub(super) struct Link {
     pub(super) peer_epoch: Option<String>,
     /// Send a full `SET` once this time has passed.
     pub(super) full_due: Instant,
+    /// The second connection of a TCP link. In links learn it from `LANE`.
+    pub(super) bulk: Option<Side>,
+    /// Every connection of this link is attached. Always true with a single connection.
+    pub(super) attached: bool,
+    /// Out links only: when to send the next `LANE`.
+    pub(super) next_lane: Instant,
 }
 
 impl Link {
-    pub(super) fn new_out(socket: Socket, peer_id: String, now: Instant) -> Self {
+    pub(super) fn new_out(
+        socket: Socket,
+        bulk: Option<Socket>,
+        peer_id: String,
+        now: Instant,
+    ) -> Self {
         Self {
             side: Side::Out(socket),
             peer_id,
@@ -89,10 +115,19 @@ impl Link {
             rtt: None,
             peer_epoch: None,
             full_due: now,
+            attached: bulk.is_none(),
+            bulk: bulk.map(Side::Out),
+            next_lane: now,
         }
     }
 
-    pub(super) fn new_in(identity: Vec<u8>, peer_id: String, epoch: String, now: Instant) -> Self {
+    pub(super) fn new_in(
+        identity: Vec<u8>,
+        peer_id: String,
+        epoch: String,
+        has_lane: bool,
+        now: Instant,
+    ) -> Self {
         Self {
             side: Side::In(identity),
             peer_id,
@@ -109,12 +144,15 @@ impl Link {
             rtt: None,
             peer_epoch: Some(epoch),
             full_due: now,
+            bulk: None,
+            attached: !has_lane,
+            next_lane: now,
         }
     }
 
     /// Demand and data may flow.
     pub(super) fn active(&self) -> bool {
-        self.alive && !self.passive
+        self.alive && self.attached && !self.passive
     }
 
     pub(super) fn wants(&self, topic: &str) -> bool {
@@ -122,12 +160,34 @@ impl Link {
     }
 
     pub(super) fn is_in(&self, identity: &[u8]) -> bool {
-        matches!(&self.side, Side::In(id) if id == identity)
+        self.side.is_in(identity)
+    }
+
+    pub(super) fn is_bulk_in(&self, identity: &[u8]) -> bool {
+        self.bulk.as_ref().is_some_and(|side| side.is_in(identity))
     }
 
     /// Send without blocking. Returns whether the frames were accepted.
     pub(super) fn send(&self, router: Option<&Socket>, frames: &[&[u8]]) -> bool {
-        match &self.side {
+        self.side.send(router, frames)
+    }
+
+    /// Send `DATA`, over the bulk lane when `bulk` is set and the link has one.
+    pub(super) fn send_data(&self, router: Option<&Socket>, frames: &[&[u8]], bulk: bool) -> bool {
+        match &self.bulk {
+            Some(lane) if bulk => lane.send(router, frames),
+            _ => self.send(router, frames),
+        }
+    }
+}
+
+impl Side {
+    fn is_in(&self, identity: &[u8]) -> bool {
+        matches!(self, Side::In(id) if id == identity)
+    }
+
+    pub(super) fn send(&self, router: Option<&Socket>, frames: &[&[u8]]) -> bool {
+        match self {
             Side::Out(dealer) => dealer
                 .send_multipart(frames.iter().copied(), zmq::DONTWAIT)
                 .is_ok(),

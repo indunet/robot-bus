@@ -5,11 +5,11 @@
 `Cargo.toml`：
 
 ```toml
-robot-bus = "3.6.1"
+robot-bus = "3.7.0"
 # 本地：robot-bus = { path = "../crates/robot-bus" }
 # `robot-bus` 是 `robot-bus-core`（SDK）和 `robot-bus-broker`（broker、WebSocket 服务端、
 # 内嵌控制台）的门面，没有 feature：装上就是全部功能。
-# 只写客户端时可以只依赖 SDK 包：robot-bus-core = "3.6.1"
+# 只写客户端时可以只依赖 SDK 包：robot-bus-core = "3.7.0"
 ```
 
 ## Broker启动
@@ -113,9 +113,9 @@ broker.stop()?;
 
 **I/O 线程：** libzmq 在 I/O 线程里完成 socket 与内核之间的每一次消息拷贝，而一个 Context 默认只有 1 个 I/O 线程。因此 `RobotBusBroker::start` 给它自建的 Context 最多 4 个 I/O 线程（CPU 更少的机器取 CPU 数），让 Broker 能并行地把一帧大图写给多个订阅者。可用环境变量 `ROBOT_BUS_IO_THREADS`（1–64）覆盖；值无效时回到默认。`start_with_context` 使用你传入的 Context，除非用 `Context::with_io_threads(n)` 创建，否则只有 1 个 I/O 线程。普通流量下 Node 和 Publisher 不需要设置。
 
-配置 [Broker 联邦](architecture.md#broker-联邦)时，先启动目标 Broker，再给发起加入的一方传入 `--peer HOST:PORT`，端口填目标的 HTTP API 端口。目标在发现响应中声明 `federation: ["join", "rbf1"]` 时，只需在一侧配置，话题、服务和 Action 即可双向转发。普通 `--peer` 走 TCP，`--peer ipc+HOST:PORT` 强制使用 IPC，`--peer auto+HOST:PORT` 在启动时自动选传输。嵌入式 Rust 可给 `RobotBusConfig::auto_peers` 添加对端 API 地址（不带 `auto+`）。
+配置 [Broker 联邦](architecture.md#broker-联邦)时，先启动目标 Broker，再给发起加入的一方传入 `--peer HOST:PORT`，端口填目标的 HTTP API 端口。目标在发现响应中声明 `federation: ["join", "rbf2"]` 时，只需在一侧配置，话题、服务和 Action 即可双向转发。普通 `--peer` 走 TCP，`--peer ipc+HOST:PORT` 强制使用 IPC，`--peer auto+HOST:PORT` 在启动时自动选传输。嵌入式 Rust 可给 `RobotBusConfig::auto_peers` 添加对端 API 地址（不带 `auto+`）。
 
-对端必须同时支持 `join` 和 `rbf1` 并开启话题联邦端口。嵌入式应用可用 `apply_api_peers` 传入与 `--peer` 相同的地址。使用固定 IPC 目录时，每个 Broker 应设置独立的 `--ipc-dir DIR`。保留的 `/robot_bus` 话题只在本地传递。
+对端必须同时支持 `join` 和 `rbf2` 并开启话题联邦端口。嵌入式应用可用 `apply_api_peers` 传入与 `--peer` 相同的地址。使用固定 IPC 目录时，每个 Broker 应设置独立的 `--ipc-dir DIR`。保留的 `/robot_bus` 话题只在本地传递。
 
 典型流程：`Context` → `Node::with_context` → `create_*` → `node.spin()`（或便捷 `Node::new`）。多节点或需并行时再 `executor.add_node` + `executor.spin`。仅连 WebSocket RPC服务端时用 `Node::ws` / `Node::ws_at`（见下文「WebSocket RPC模式 Node」）。
 
@@ -316,7 +316,7 @@ node.create_timer(
 | 订阅端接收 | 同一执行器连接同一个 Broker 订阅端点时共用一个 SUB 套接字。两个话题共用接收水位（默认 256）。 |
 | 等待回调 | 分别创建两个订阅，就有两条队列。可以给 `/camera` 设 `keep_last(1)`，给 `/imu` 设 `keep_last(20)`。 |
 
-因此，即使两个订阅的回调队列独立，图像流量大时仍可能影响同一连接上的 IMU 消息。调大订阅深度无法找回传输中丢失的消息。Broker 之间的邦联专用连接另设收发水位，默认下限为 1024，同一连接转发的所有话题共享该方向的容量。
+因此，即使两个订阅的回调队列独立，图像流量大时仍可能影响同一连接上的 IMU 消息。调大订阅深度无法找回传输中丢失的消息。Broker 之间的邦联专用连接另设收发水位，默认下限为 1024，同一连接转发的所有话题共享该方向的容量。TCP 邦联链路会把载荷达到 16 KiB 的话题放到第二条连接，因此经过邦联时 `/camera` 不会拖慢 `/imu`。
 
 `QosProfile::keep_last(N)` 将每个原生 Node 订阅的待处理队列限制为最近 N 条。队列满时先丢最旧的一条，再放入新样本。收包线程独立于用户回调，慢回调运行期间也会继续收包。`keep_last(1)` 只保留最新的待处理样本。创建时省略深度，默认保留 8 条。修改接收水位不会改变新旧订阅的深度。前缀订阅匹配的数据共享该订阅的一条队列。
 

@@ -523,7 +523,7 @@ impl RobotBusBroker {
             federation: if message_fed_port != 0 {
                 vec![
                     FEDERATION_JOIN.to_string(),
-                    super::rpc_link::RPC_FRAME.into(),
+                    super::rpc_link::FED_PROTOCOL.into(),
                 ]
             } else {
                 Vec::new()

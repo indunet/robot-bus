@@ -34,7 +34,7 @@ pub struct DiscoverResponse {
     #[serde(default, skip_serializing_if = "is_zero")]
     pub message_fed_port: u16,
     /// Federation capabilities. A one-sided `--peer` requires [`FEDERATION_JOIN`]
-    /// and the `rbf1` single-frame RPC capability.
+    /// and the current federation protocol version, `rbf2`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub federation: Vec<String>,
     /// Per-start identifier of this broker. Clients and federation peers use it to prove
