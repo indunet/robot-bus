@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use robot_bus::{Context, HighWaterMark, Node, NodeOptions, Publisher};
+use robot_bus::{Context, HighWaterMark, Node, NodeOptions, Publisher, QosProfile};
 
 use crate::pacing::{cdr_prefix, msg_hwm, payload_len, wait_deadline};
 use crate::support::env_usize;
@@ -72,8 +72,9 @@ pub fn run(ctx: &Context, transport: &str, options: &NodeOptions) -> Result<()> 
             arrivals_ns: vec![0; planned],
             ..Reader::default()
         }));
-        node.create_subscription_raw(
+        node.create_subscription_raw_with_qos(
             &topic,
+            QosProfile::keep_last(hwm.rcv),
             Arc::new({
                 let reader = Arc::clone(&reader);
                 move |payload| {

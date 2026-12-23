@@ -1,7 +1,7 @@
 //! Integration tests for the service bus broker.
 //!
 //! Each test spins up a real broker (in-process, ephemeral ports) plus a
-//! client (REQ) and worker(s) (DEALER), then verifies end-to-end routing.
+//! client (REQ or DEALER) and worker(s) (DEALER), then verifies end-to-end routing.
 
 use robot_bus::RobotBusBroker;
 use robot_bus::broker::service_bus::ServiceBusConfig;
@@ -345,4 +345,64 @@ fn stuck_worker_gets_rpc_timeout_after_call_timeout() {
     let reply = request_reply(&client, "svc.ok", "r2", "fresh");
     assert_eq!(reply[1], b"r2");
     assert_eq!(reply[2], b"OK:fresh".to_vec());
+}
+
+#[tokio::test]
+async fn service_dealer_multiplexes_and_node_shutdown_wakes_waiters() {
+    let broker = spawn_broker(ServiceBusConfig::default());
+    let ctx = ZmqContext::new();
+    let worker = ctx.socket(SocketType::DEALER).unwrap();
+    worker.set_rcvtimeo(3000).unwrap();
+    worker.set_linger(0).unwrap();
+    worker.connect(&broker.backend_ep).unwrap();
+    worker
+        .send_multipart([b"READY".as_slice(), b"echo"], 0)
+        .unwrap();
+    let mut node = robot_bus::Node::with_options(
+        "concurrent",
+        robot_bus::NodeOptions {
+            service_frontend: Some(broker.frontend_ep.clone()),
+            ..robot_bus::NodeOptions::tcp()
+        },
+    );
+    let a = node.create_client_raw("echo").unwrap();
+    let b = node.create_client_raw("echo").unwrap();
+    let server = thread::spawn(move || {
+        let first = worker.recv_multipart(0).unwrap();
+        let second = worker.recv_multipart(0).unwrap();
+        assert_eq!(first[0], second[0]);
+        assert_ne!(first[2], second[2]);
+        worker.send_multipart(&second, 0).unwrap();
+        worker.send_multipart(&first, 0).unwrap();
+        let last = worker.recv_multipart(0).unwrap();
+        assert_ne!(last[0], first[0]);
+        worker.send_multipart(last, 0).unwrap();
+        worker
+    });
+    let timeout = Some(Duration::from_secs(4));
+    let (one, two) = tokio::join!(a.call_async(b"one", timeout), a.call_async(b"two", timeout));
+    assert_eq!(one.unwrap(), b"one");
+    assert_eq!(two.unwrap(), b"two");
+    a.close().unwrap();
+    assert_eq!(b.call(b"three", timeout).unwrap(), b"three");
+    let worker = server.join().unwrap();
+    let waiting = Arc::new(b);
+    let pending = Arc::clone(&waiting);
+    let (done, rx) = std::sync::mpsc::channel();
+    let caller = thread::spawn(move || done.send(pending.call(b"unlimited", None)).unwrap());
+    worker.recv_multipart(0).unwrap();
+    node.shutdown().unwrap();
+    assert!(matches!(
+        rx.recv_timeout(Duration::from_secs(1)),
+        Ok(Err(robot_bus::BusError::Closed))
+    ));
+    caller.join().unwrap();
+    assert!(matches!(
+        waiting.call(b"after", None),
+        Err(robot_bus::BusError::Closed)
+    ));
+    assert!(matches!(
+        node.create_client_raw("echo"),
+        Err(robot_bus::BusError::Closed)
+    ));
 }

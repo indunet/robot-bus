@@ -189,7 +189,7 @@ impl Node {
 
     /// Subscribe with a protobuf-typed callback (ROS 2 `create_subscription`).
     ///
-    /// The queue depth defaults to the receive HWM. Use
+    /// Native subscriptions default to 8 pending samples per subscription. Use
     /// [`create_subscription_with_qos`](Self::create_subscription_with_qos) to
     /// choose a different subscription history depth.
     ///

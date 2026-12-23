@@ -1,9 +1,7 @@
 //! Small checkout pool for bus RPC clients.
 //!
-//! A bus service / action client owns one REQ-style socket, so a single client can only
-//! have one call in flight. Giving each concurrent worker its own client (checked out
-//! here) is what makes `.concurrency(n)` real, instead of serialising every call on the
-//! route behind one mutex.
+//! Each bridge slot holds one client for the duration of a call. This bounds
+//! concurrent work on a route even when the client supports multiple requests.
 
 use std::ops::Deref;
 use std::sync::{Condvar, Mutex};

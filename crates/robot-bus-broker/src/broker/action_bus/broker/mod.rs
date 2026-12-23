@@ -1,9 +1,8 @@
 //! Action bus broker: dual-ROUTER broker with worker registry and goal table.
 //!
 //! Mirrors the ROS 2 action semantics: a client sends a goal, then receives
-//! zero or more feedback messages, and finally one result. Unlike the service
-//! bus (REQ client, one response), the action client is a DEALER so it can
-//! receive multiple responses for the same goal.
+//! zero or more feedback messages, and finally one result. Both service and
+//! action clients use DEALER sockets. A service call expects one reply.
 //!
 //! The broker parses only the UTF-8 `action_name`, `goal_id` (UTF-8), and the
 //! `GOAL/FEEDBACK/RESULT/CANCEL` control tokens. The `body` frame is forwarded

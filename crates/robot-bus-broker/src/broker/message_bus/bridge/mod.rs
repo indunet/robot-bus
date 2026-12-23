@@ -150,12 +150,7 @@ impl Forwarder {
             .socket(SocketType::DEALER)
             .context("create federation DEALER")?;
         socket.set_linger(0).context("federation linger")?;
-        socket
-            .set_sndhwm(self.snd_hwm.max(1000))
-            .context("federation sndhwm")?;
-        socket
-            .set_rcvhwm(self.rcv_hwm.max(1000))
-            .context("federation rcvhwm")?;
+        crate::broker::federation::apply_hwm(&socket, self.snd_hwm, self.rcv_hwm)?;
         socket.set_immediate(true).context("federation immediate")?;
         socket
             .connect(fed)

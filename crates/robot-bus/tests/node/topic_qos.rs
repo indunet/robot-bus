@@ -106,7 +106,12 @@ fn transient_local_replays_after_tcp_broker_restart() {
 #[test]
 fn native_keep_last_replaces_waiting_callbacks_while_consumer_is_running() {
     let _guard = lock_brokers();
-    for (multi_threaded, background) in [(false, false), (true, false), (true, true)] {
+    for (multi_threaded, background, depth) in [
+        (false, false, None),
+        (false, false, Some(2)),
+        (true, false, Some(2)),
+        (true, true, Some(2)),
+    ] {
         let context = Context::new();
         let mut config = ephemeral_robot_bus_config();
         config.message.bind_all_transports = true;
@@ -123,19 +128,28 @@ fn native_keep_last_replaces_waiting_callbacks_while_consumer_is_running() {
         let (observed_tx, observed_rx) = mpsc::channel();
         let (release_tx, release_rx) = mpsc::channel();
         let release_rx = Mutex::new(release_rx);
-        subscriber
-            .create_subscription_raw_with_qos(
+        let callback: robot_bus::MessageCallback = Arc::new(move |payload| {
+            observed_tx.send(payload[0]).unwrap();
+            if payload[0] == 0 {
+                release_rx.lock().unwrap().recv_timeout(WAIT).unwrap();
+            }
+        });
+        match depth {
+            Some(n) => subscriber.create_subscription_raw_with_qos(
                 "/burst",
-                QosProfile::keep_last(2),
-                Arc::new(move |payload| {
-                    observed_tx.send(payload[0]).unwrap();
-                    if payload[0] == 0 {
-                        release_rx.lock().unwrap().recv_timeout(WAIT).unwrap();
-                    }
-                }),
+                QosProfile::keep_last(n),
+                callback,
                 None,
-            )
-            .unwrap();
+            ),
+            None => {
+                // Changing the socket HWM must not resize the default callback queue.
+                subscriber
+                    .set_stream_hwm(robot_bus::HighWaterMark::new(64, 64))
+                    .unwrap();
+                subscriber.create_subscription_raw("/burst", callback, None)
+            }
+        }
+        .unwrap();
         let shutdown = subscriber.shutdown_handle().unwrap();
         let spin = if background {
             subscriber.start().unwrap();
@@ -152,17 +166,16 @@ fn native_keep_last_replaces_waiting_callbacks_while_consumer_is_running() {
         }
         thread::sleep(Duration::from_millis(40));
         release_tx.send(()).unwrap();
-        let remaining = [
-            observed_rx.recv_timeout(WAIT).unwrap(),
-            observed_rx.recv_timeout(WAIT).unwrap(),
-        ];
+        let expected = if depth.is_some() { 9..=10 } else { 3..=10 };
+        for sample in expected {
+            assert_eq!(observed_rx.recv_timeout(WAIT).unwrap(), sample);
+        }
         shutdown.shutdown();
         if let Some(spin) = spin {
             spin.join().unwrap();
         } else {
             executor.wait().unwrap();
         }
-        assert_eq!(remaining, [9, 10]);
         assert!(observed_rx.try_recv().is_err());
     }
 }

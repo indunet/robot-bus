@@ -15,6 +15,5 @@ pub const DEFAULT_XPUB_BIND: &str = "tcp://0.0.0.0:0";
 /// Federation channel: peer brokers join here. Empty string disables it.
 pub const DEFAULT_FED_BIND: &str = "tcp://0.0.0.0:0";
 
-/// Shallow ZMQ queues: prefer dropping over buffering for real-time streams.
-pub const DEFAULT_SND_HWM: i32 = 8;
-pub const DEFAULT_RCV_HWM: i32 = 8;
+pub const DEFAULT_SND_HWM: i32 = crate::zmq_helpers::STREAM_SND_HWM;
+pub const DEFAULT_RCV_HWM: i32 = crate::zmq_helpers::STREAM_RCV_HWM;

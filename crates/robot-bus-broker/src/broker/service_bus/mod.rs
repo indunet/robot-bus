@@ -172,7 +172,7 @@ pub(super) fn run_bound(
 
     log::info!(
         "service_bus_broker broker started\n  \
-         clients (REQ) connect ->\n    {}\n  \
+         clients (DEALER/REQ) connect ->\n    {}\n  \
          workers (DEALER) connect ->\n    {}\n  \
          transports: {}\n  \
          routing: by service_name frame, body opaque{}",

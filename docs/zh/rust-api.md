@@ -5,11 +5,11 @@
 `Cargo.toml`：
 
 ```toml
-robot-bus = "3.6.0"
+robot-bus = "3.6.1"
 # 本地：robot-bus = { path = "../crates/robot-bus" }
 # `robot-bus` 是 `robot-bus-core`（SDK）和 `robot-bus-broker`（broker、WebSocket 服务端、
 # 内嵌控制台）的门面，没有 feature：装上就是全部功能。
-# 只写客户端时可以只依赖 SDK 包：robot-bus-core = "3.6.0"
+# 只写客户端时可以只依赖 SDK 包：robot-bus-core = "3.6.1"
 ```
 
 ## Broker启动
@@ -306,9 +306,23 @@ node.create_timer(
 
 ### 高水位（HWM）与 QoS
 
-`QosProfile::keep_last(N)` 将每个原生 Node 订阅的待处理队列限制为最近 N 条。队列满时先丢最旧的一条，再放入新样本。收包线程独立于用户回调，慢回调运行期间也会继续收包。`keep_last(1)` 只保留最新的待处理样本。创建时省略深度，则使用当前接收 HWM 作为初始深度（通常为 8）。前缀订阅匹配的数据共享该订阅的一条队列。
+原生 Topic 的**传输水位按连接、按方向生效，待回调的队列按订阅分配**。例如，同一个 Node 发布 `/camera` 和 `/imu`，另一个 Node 分别订阅这两个话题。
 
-用 `set_stream_hwm` 单独设置原生 SUB 的传输队列。发布和原生 Service、Action 的 QoS 深度仍用于各自的套接字 HWM。已开始执行的回调继续运行，ZeroMQ 和网络缓冲仍有自己的容量，Topic 投递为尽力而为。低层 `Subscriber` 使用套接字 HWM 直接收包。
+| 位置 | 哪些消息共用队列 |
+|---|---|
+| 发布端发送 | 同一个 Node 的普通发布者共用一个 PUB 套接字。两个话题共用发送水位（默认 256）。后创建的普通发布者如果显式设置 QoS，会更新这个共享水位。`transient_local` 发布者单独建连接。 |
+| Broker 接收 | 每条发布连接各有接收队列（默认水位 256）。同一条连接上的两个话题共用这个队列。 |
+| Broker 发送 | 每条订阅连接各有发送队列（默认水位 256）。两个话题发往同一条连接时共用队列。其他订阅连接有各自的队列。 |
+| 订阅端接收 | 同一执行器连接同一个 Broker 订阅端点时共用一个 SUB 套接字。两个话题共用接收水位（默认 256）。 |
+| 等待回调 | 分别创建两个订阅，就有两条队列。可以给 `/camera` 设 `keep_last(1)`，给 `/imu` 设 `keep_last(20)`。 |
+
+因此，即使两个订阅的回调队列独立，图像流量大时仍可能影响同一连接上的 IMU 消息。调大订阅深度无法找回传输中丢失的消息。Broker 之间的邦联专用连接另设收发水位，默认下限为 1024，同一连接转发的所有话题共享该方向的容量。
+
+`QosProfile::keep_last(N)` 将每个原生 Node 订阅的待处理队列限制为最近 N 条。队列满时先丢最旧的一条，再放入新样本。收包线程独立于用户回调，慢回调运行期间也会继续收包。`keep_last(1)` 只保留最新的待处理样本。创建时省略深度，默认保留 8 条。修改接收水位不会改变新旧订阅的深度。前缀订阅匹配的数据共享该订阅的一条队列。
+
+原生客户端、Worker 和 Broker 的 Service 收发水位默认各为 16，Action 收发水位默认各为 32。邦联流量进入共用的 Broker 后端时也使用这两个值。Service 客户端并发上限仍为 64 个请求。
+
+用 `set_stream_hwm` 设置传输水位。SUB 的发送方向只用于订阅控制指令，水位保持为 0（不限量）。发布和原生 Service、Action 的 QoS 深度仍用于各自的套接字 HWM。已开始执行的回调继续运行，ZeroMQ 和网络缓冲仍有自己的容量，Topic 投递为尽力而为。低层 `Subscriber` 使用套接字 HWM 直接收包。
 
 WebSocket 订阅的 KeepLast 限制服务端待发送队列，也限制 Rust WS Node 等待回调的队列。省略深度或 `depth ≤ 0` 时取 64，最大为 1,048,576。同一过滤器的回调共享队列并使用同一有效深度。WS 发布和 RPC 忽略深度。新版 WS 客户端通过 opcode 5 请求丢旧，旧 Broker 需要先升级。
 
@@ -356,6 +370,23 @@ raw.set_high_water_mark(HighWaterMark { snd: 10, rcv: 10 })?;
 ---
 
 ## Service bus
+
+每个原生 Service Client 复用一个 DEALER，Node 在首次创建客户端时启动一个共享收发线程。发起请求无需在客户端调用 `spin()`。同步 `call` 支持多线程并发，异步 `call_async` 可在同一任务里并发等待。以下示例使用原始字节客户端和 Tokio。
+
+```rust
+let client = node.create_client_raw("/echo")?;
+let timeout = Some(std::time::Duration::from_secs(2));
+let (a, b) = tokio::join!(
+    client.call_async(b"one", timeout),
+    client.call_async(b"two", timeout),
+);
+assert_eq!(a?, b"one");
+assert_eq!(b?, b"two");
+```
+
+每个原生客户端最多同时保留 64 个待发送或待回复的请求，超出返回 `BusError::Busy`。这个限制独立于 Socket 水位。每次调用都生成新的内部 UUID。`call_with_id` 提供的自定义 ID 在传输时会加上 UUID 前缀，防止迟到回复匹配到新请求。
+
+原生客户端的 `close()`、所属 Node 的 `shutdown()` 或销毁 Node 会结束本地等待，未完成的调用返回 `BusError::Closed`。在客户端存活期间请保留其 Node。直接构造的底层 `ServiceClient` 自己管理收发线程。WebSocket 客户端共享 Node 连接，由 Node 统一关闭。
 
 与 topic相同：`Node` → typed `create_service` / `create_client` → `server_node.spin()`。
 
@@ -581,7 +612,7 @@ let ep = message_xpub_endpoint("localhost", "tcp")?;
 
 ---
 
-服务调用的超时共用一个截止时间，覆盖等待共享客户端套接字、发送和接收。服务端调用还包括等待空闲客户端和阻塞工作线程的调度时间。服务端最多提供 8 个活动客户端和 256 个额外调用名额；过载返回 ResourceExhausted。派发前已过期的请求不会发送。已经送达服务端的请求可能在调用方超时后继续执行；超时不意味着撤销服务端操作。
+服务调用的截止时间覆盖排队、发送和接收。WebSocket 网关复用一条 DEALER 连接，最多同时处理 8 个调用，另允许 256 个等待，过载时返回 ResourceExhausted。派发前已过期的请求不会发送。超时或丢弃 Future 后，已发出的操作仍可能在服务端执行。
 
 ## 错误类型
 
@@ -589,7 +620,7 @@ let ep = message_xpub_endpoint("localhost", "tcp")?;
 use robot_bus::{BusError, Result};
 
 match result {
-    Err(BusError::Timeout(_)) => { /* client poll超时；service REQ会自动重建 socket，可直接再 call */ }
+    Err(BusError::Timeout(_)) => { /* 可继续使用同一个客户端 */ }
     Err(BusError::NoWorker { name }) => { /* 无 worker / pending排队超时 */ }
     Err(BusError::WorkerDied { name }) => { /* 飞中 worker/peer挂掉，broker合成错误 */ }
     Err(BusError::Cancelled { name }) => { /* action：CANCELED */ }
@@ -604,7 +635,7 @@ match result {
 **可靠性语义（本期）：**
 
 - Service / action **不**做 broker重启续传；调用方重试须使用新的 `request_id` / `goal_id`。
-- Service `call`超时后 socket已复位，同一 client可继续调用。
+- 单个 Service 请求超时只清理该请求。其他调用可继续等待，迟到的响应会被丢弃。
 - Action `send_goal`立即返回 GoalHandle；feedback回调与 `result()`等待彼此独立。
 - Action `cancel()` / result超时后的清理均为 best-effort：WebSocket发显式 CANCEL帧（断连仍会 cancel）；WebSocket RPC取消响应流；ZMQ发显式 `CANCEL`帧；不保证服务端确认。
 - Topic pub/sub仍是 best-effort（无 ACK）。

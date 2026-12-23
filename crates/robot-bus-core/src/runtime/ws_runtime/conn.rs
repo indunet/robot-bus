@@ -150,7 +150,19 @@ impl WsClientContext {
         request_id: Option<&str>,
         timeout: Option<Duration>,
     ) -> Result<Vec<u8>> {
-        self.unary(
+        self.conn
+            .handle
+            .block_on(self.call_service_async(service_name, body, request_id, timeout))
+    }
+
+    pub(crate) async fn call_service_async(
+        &self,
+        service_name: &str,
+        body: &[u8],
+        request_id: Option<&str>,
+        timeout: Option<Duration>,
+    ) -> Result<Vec<u8>> {
+        self.unary_async(
             RequestHeader::Call {
                 service_name: service_name.to_string(),
                 timeout_ms: timeout_ms_u32(timeout),
@@ -158,6 +170,7 @@ impl WsClientContext {
             },
             body.to_vec(),
         )
+        .await
     }
 
     pub(crate) fn send_goal(
@@ -224,23 +237,25 @@ impl WsClientContext {
     }
 
     fn unary(&self, header: RequestHeader, body: Vec<u8>) -> Result<Vec<u8>> {
-        self.conn.handle.block_on(async {
-            let stream_id = self.conn.alloc_stream_id();
-            let (data_tx, data_rx) = tokio::sync::oneshot::channel();
-            self.start_stream(
-                stream_id,
-                header,
-                body,
-                StreamKind::Unary {
-                    reply: data_tx,
-                    data: None,
-                },
-            )
-            .await?;
-            data_rx
-                .await
-                .map_err(|_| BusError::Protocol("websocket unary cancelled".into()))?
-        })
+        self.conn.handle.block_on(self.unary_async(header, body))
+    }
+
+    async fn unary_async(&self, header: RequestHeader, body: Vec<u8>) -> Result<Vec<u8>> {
+        let stream_id = self.conn.alloc_stream_id();
+        let (data_tx, data_rx) = tokio::sync::oneshot::channel();
+        self.start_stream(
+            stream_id,
+            header,
+            body,
+            StreamKind::Unary {
+                reply: data_tx,
+                data: None,
+            },
+        )
+        .await?;
+        data_rx
+            .await
+            .map_err(|_| BusError::Protocol("websocket unary cancelled".into()))?
     }
 
     async fn start_stream(

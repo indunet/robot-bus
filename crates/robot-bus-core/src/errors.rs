@@ -6,7 +6,7 @@ use thiserror::Error;
 /// Base error type for the robot-bus SDK.
 #[derive(Debug, Error)]
 pub enum BusError {
-    #[error("busy '{name}': callback queue is full")]
+    #[error("busy '{name}': queue is full")]
     Busy { name: String },
 
     #[error("handler panicked for '{name}'")]
@@ -36,7 +36,7 @@ pub enum BusError {
     #[error("{0}")]
     Protocol(String),
 
-    #[error("Executor is closed")]
+    #[error("Executor or client is closed")]
     Closed,
 
     /// `spin_once` / `spin_some` was called on a node with no subscription, worker or timer.

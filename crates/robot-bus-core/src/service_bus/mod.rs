@@ -1,7 +1,8 @@
-//! Service bus participant API (REQ client / DEALER worker).
+//! Service bus participant API (DEALER client / DEALER worker).
 
 mod client;
 mod worker;
 
-pub use client::ServiceClient;
+pub(crate) use client::ServiceIo;
+pub use client::{MAX_IN_FLIGHT, ServiceClient};
 pub use worker::{ServiceHandler, ServiceWorker};

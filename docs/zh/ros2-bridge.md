@@ -568,7 +568,7 @@ source /opt/ros/humble/setup.bash
 just python-dev-ros2   # 或 just python-dev；需本机有 rclpy
 ```
 
-实现目录：[`bindings/python/robot_bus/ros2_bridge/`](../../bindings/python/robot_bus/ros2_bridge/)（纯 Python）。ROS 侧是 `rclpy` 节点 + executor（后台线程 spin）；bus 侧是 `robot_bus.Node`。`ServiceClient` / `TopicPublisher` / `ActionClient` 进程内线程安全（每个句柄对 ZMQ socket 加 mutex）。`Ros2ToBus` 可在 rclpy executor 线程里直接调用。同一句柄上的并发调用会串行化。Mapper 按需 lazy import。
+实现目录：[`bindings/python/robot_bus/ros2_bridge/`](../../bindings/python/robot_bus/ros2_bridge/)（纯 Python）。ROS 侧是 `rclpy` 节点 + executor（后台线程 spin）；bus 侧是 `robot_bus.Node`。rclpy 执行器线程可直接调用原生客户端。同一个 Service Client 可以在一条 DEALER 连接上并发请求，桥接层仍按路由限制并发数。Mapper 按需 lazy import。
 
 ### C++（`rclcpp`）
 

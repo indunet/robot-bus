@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1040" height="618" viewBox="0 0 1040 618" role="img" aria-labelledby="title desc" xml:lang="zh-CN">
   <title id="title">Broker 路由与原生套接字</title>
-  <desc id="desc">原生话题数据从 PUB 经 XSUB 和 XPUB 发往 SUB。服务的客户端使用 REQ，工作端使用 DEALER，Broker 使用一对 ROUTER。Action 两端均使用 DEALER。服务响应及 Action 的反馈和结果返回调用端。原生传输支持 inproc、IPC 和 TCP。</desc>
+  <desc id="desc">原生话题数据从 PUB 经 XSUB 和 XPUB 发往 SUB。服务的客户端使用 DEALER，工作端使用 DEALER，Broker 使用一对 ROUTER。Action 两端均使用 DEALER。服务响应及 Action 的反馈和结果返回调用端。原生传输支持 inproc、IPC 和 TCP。</desc>
   <defs>
     <style>
       text { font-family: Inter, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; }
@@ -42,7 +42,7 @@
   <text x="32" y="345" fill="#172d33" font-size="21" font-weight="700" text-anchor="start">服务</text>
   <rect x="32" y="357" width="184" height="65" rx="10" fill="#fff" stroke="#cedddb"/>
   <text x="124.0" y="386" fill="#255987" font-size="19" font-weight="700" text-anchor="middle">客户端</text>
-  <text x="124.0" y="410" fill="#435961" font-size="15" font-weight="400" text-anchor="middle">REQ</text>
+  <text x="124.0" y="410" fill="#435961" font-size="15" font-weight="400" text-anchor="middle">DEALER</text>
   <rect x="310" y="357" width="184" height="65" rx="10" fill="#fff" stroke="#cedddb"/>
   <text x="402.0" y="386" fill="#12644e" font-size="19" font-weight="700" text-anchor="middle">ROUTER</text>
   <text x="402.0" y="410" fill="#435961" font-size="15" font-weight="400" text-anchor="middle">前端</text>

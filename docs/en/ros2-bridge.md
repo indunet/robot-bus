@@ -552,7 +552,7 @@ bridge.run()  # Ctrl+C / SIGTERM to stop
 
 - ROS side: `rclpy` node + executor (background thread spin)
 - Bus side: `robot_bus.Node` (raw / typed protobuf)
-- **Threading:** `ServiceClient` / `TopicPublisher` / `ActionClient` are process-safe (`Send + Sync` via a per-handle mutex around the ZMQ socket). `Ros2ToBus` callbacks on the rclpy executor thread may call them directly (same idea as C++ `std::mutex` around the client). Concurrent calls on one handle are serialised.
+- **Threading:** The rclpy executor can call the native clients directly. A service client can have multiple requests in flight on one DEALER. The bridge still limits concurrency per route.
 - Custom mappers: see "User-defined" above; built-in reference [`mappers/trigger.py`](../../bindings/python/robot_bus/ros2_bridge/mappers/trigger.py)
 - Mappers lazy-import on demand (depends on corresponding ROS message packages and protobuf)
 

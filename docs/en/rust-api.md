@@ -5,11 +5,11 @@ English | [中文](../zh/rust-api.md)
 `Cargo.toml`:
 
 ```toml
-robot-bus = "3.6.0"
+robot-bus = "3.6.1"
 # Local: robot-bus = { path = "../crates/robot-bus" }
 # `robot-bus` is a facade over `robot-bus-core` (SDK) and `robot-bus-broker` (broker,
 # WebSocket server, embedded console). It has no features: you get everything.
-# Client-only programs can depend on the SDK crate alone: robot-bus-core = "3.6.0"
+# Client-only programs can depend on the SDK crate alone: robot-bus-core = "3.6.1"
 ```
 
 ## Broker startup
@@ -306,9 +306,23 @@ While `spin()` or `start()` drives a native multi-threaded executor, the receive
 
 ### High water mark (HWM) and QoS
 
-`QosProfile::keep_last(N)` bounds each native Node subscription to its newest N pending samples. When full, it evicts the oldest before adding the new sample. The receive thread keeps going while a user callback runs. `keep_last(1)` keeps one pending sample. A subscription created without a depth uses the current receive HWM as its initial depth (normally 8). A prefix filter shares one queue across its matching topics.
+For native topics, **transport limits apply per connection in each direction, and each subscription has its own queue for pending callbacks**. Suppose one Node publishes `/camera` and `/imu`, and another Node subscribes to each topic separately.
 
-Use `set_stream_hwm` to configure the native SUB transport queue independently. Native topic publishers, services, and actions apply their respective QoS depths to socket HWM. Running callbacks continue, transport buffers have their own capacity, and topic delivery is best effort. The low-level `Subscriber` reads directly from its socket with HWM.
+| Stage | Which messages share a queue? |
+|---|---|
+| Publisher sends | Ordinary publishers on one Node share a PUB socket. Both topics share its send HWM (default 256). Creating another ordinary publisher with explicit QoS updates the shared HWM. Each `transient_local` publisher opens a separate connection. |
+| Broker receives | Each publishing connection has its own receive queue (default HWM 256). Both topics share that queue when they arrive over one connection. |
+| Broker sends | Each subscribing connection has its own send queue (default HWM 256). Both topics share a queue when sent over one connection. Other subscribing connections have separate queues. |
+| Subscriber receives | One executor uses a single SUB socket for the same broker subscription endpoint. Both topics share its receive HWM (default 256). |
+| Waiting for callbacks | Two separate subscriptions have two queues. You can use `keep_last(1)` for `/camera` and `keep_last(20)` for `/imu`. |
+
+Heavy camera traffic can still affect IMU messages on the shared connection even with separate callback queues. Increasing subscription depth cannot recover messages lost in transit. Dedicated broker federation connections have a separate minimum HWM of 1024 in each direction, shared by all topics forwarded over that connection in that direction.
+
+`QosProfile::keep_last(N)` bounds each native Node subscription to its newest N pending samples. When full, it evicts the oldest before adding the new sample. The receive thread keeps going while a user callback runs. `keep_last(1)` keeps one pending sample. Each subscription defaults to 8 pending samples. Changing the receive HWM leaves the depth of existing and new subscriptions unchanged. A prefix filter shares one queue across its matching topics.
+
+Native clients, workers and brokers default to 16 messages per direction for services and 32 for actions. These limits also apply to federation traffic arriving on the shared broker backends. Each service client still admits up to 64 concurrent requests.
+
+Use `set_stream_hwm` to configure transport queues. SUB sends only subscription control commands and keeps an unlimited send HWM (0). Native topic publishers, services, and actions apply their respective QoS depths to socket HWM. Running callbacks continue, transport buffers have their own capacity, and topic delivery is best effort. The low-level `Subscriber` reads directly from its socket with HWM.
 
 On WebSocket subscriptions, KeepLast bounds unsent server messages and messages awaiting callback dispatch on a Rust WS Node. Omitted depth or depth ≤ 0 uses 64, capped at 1,048,576. Callbacks sharing a filter use the same effective depth. WS publish and RPC ignore depth. Current WS clients request drop-oldest explicitly with opcode 5. Upgrade an older broker before using those clients.
 
@@ -356,6 +370,23 @@ raw.set_high_water_mark(HighWaterMark { snd: 10, rcv: 10 })?;
 ---
 
 ## Service bus
+
+Each native service client reuses one DEALER. The first client starts an I/O thread shared by the Node's service clients. Calls progress without spinning the client Node. You can call `call` from multiple threads or await several `call_async` futures together. This example uses Tokio and a raw echo service.
+
+```rust
+let client = node.create_client_raw("/echo")?;
+let timeout = Some(std::time::Duration::from_secs(2));
+let (a, b) = tokio::join!(
+    client.call_async(b"one", timeout),
+    client.call_async(b"two", timeout),
+);
+assert_eq!(a?, b"one");
+assert_eq!(b?, b"two");
+```
+
+A native client admits up to 64 queued and outstanding calls combined. Further calls return `BusError::Busy`. This limit is independent of the socket HWM. Every call gets a fresh UUID. Native `call_with_id` prefixes the supplied ID with that UUID on the wire so late replies cannot match a later request.
+
+Keep the owning Node alive. Closing a native client with `close()`, shutting down its Node or dropping the Node wakes outstanding callers with `BusError::Closed`. Standalone low-level `ServiceClient` instances own their I/O threads. WebSocket clients share the Node connection and close with the Node.
 
 Same as topics: `Node` → typed `create_service` / `create_client` → `server_node.spin()`.
 
@@ -581,7 +612,7 @@ let ep = message_xpub_endpoint("localhost", "tcp")?;
 
 ---
 
-Service call timeouts cover waiting for the shared client socket, sending, and receiving under one deadline. Server calls also include waiting for a pooled client and blocking-worker scheduling. The server allows 8 active clients and up to 256 additional calls; overload returns ResourceExhausted. A request that expires before dispatch is not sent. A request already delivered to a service can still finish on the server after its caller times out; timeout is not a rollback.
+One deadline covers queuing, sending and receiving. The WebSocket gateway multiplexes up to 8 active calls over one DEALER and admits 256 additional waiting calls. Overload returns ResourceExhausted. Requests that expire before dispatch are skipped. Already sent operations may execute after a timeout or after a future is dropped.
 
 ## Error types
 
@@ -589,7 +620,7 @@ Service call timeouts cover waiting for the shared client socket, sending, and r
 use robot_bus::{BusError, Result};
 
 match result {
-    Err(BusError::Timeout(_)) => { /* client poll timeout; service REQ auto-rebuilds socket, call again */ }
+    Err(BusError::Timeout(_)) => { /* the client remains usable */ }
     Err(BusError::NoWorker { name }) => { /* no worker / pending queue timeout */ }
     Err(BusError::WorkerDied { name }) => { /* in-flight worker/peer died, broker synthesized error */ }
     Err(BusError::Cancelled { name }) => { /* action: CANCELED */ }
@@ -604,7 +635,7 @@ match result {
 **Reliability semantics (current release):**
 
 - Service / action **do not** survive broker restart; retries must use new `request_id` / `goal_id`.
-- After service `call` timeout the socket is reset; the same client can call again.
+- A service timeout expires only that request. Other calls keep waiting and late replies are discarded.
 - Action `send_goal` returns GoalHandle immediately; feedback callbacks and `result()` wait independently.
 - Action `cancel()` / cleanup after result timeout are best-effort: WebSocket sends explicit CANCEL frame (disconnect still cancels); WebSocket RPC cancels response stream; ZMQ sends explicit `CANCEL` frame; no server acknowledgment guaranteed.
 - Topic pub/sub remains best-effort (no ACK).

@@ -11,10 +11,8 @@ pub const BACKEND_CHANNEL: &str = "action_bus/backend";
 pub const DEFAULT_FRONTEND_BIND: &str = "tcp://0.0.0.0:0";
 pub const DEFAULT_BACKEND_BIND: &str = "tcp://0.0.0.0:0";
 
-/// Feedback streams can be bursty; allow a deeper queue than `message_bus`
-/// (which uses 2 to prefer dropping over buffering for real-time frames).
-pub const DEFAULT_SND_HWM: i32 = 8;
-pub const DEFAULT_RCV_HWM: i32 = 8;
+pub const DEFAULT_SND_HWM: i32 = crate::zmq_helpers::ACTION_SND_HWM;
+pub const DEFAULT_RCV_HWM: i32 = crate::zmq_helpers::ACTION_RCV_HWM;
 
 /// Worker heartbeat protocol.
 ///

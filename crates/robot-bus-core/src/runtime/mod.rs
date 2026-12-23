@@ -24,6 +24,7 @@ mod topic_callbacks;
 mod topic_inbox;
 mod topic_type_register;
 mod topology_register;
+pub(crate) use topology_register::TopologyEndpointGuard;
 pub(crate) mod wake;
 mod worker_pool;
 mod ws_runtime;

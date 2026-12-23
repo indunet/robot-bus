@@ -392,13 +392,24 @@ fn node_service_action_qos_keep_last_maps_to_hwm() {
     let _guard = lock_brokers();
     let broker = RobotBusBroker::start(ephemeral_robot_bus_config()).expect("broker");
     let options = node_options_from_broker(&broker);
-    let qos = robot_bus::QosProfile::keep_last(16);
+    let qos = robot_bus::QosProfile::keep_last(19);
 
     {
         let mut server = Node::with_options("qos_server", options.clone());
         let mut client_node = Node::with_options("qos_client", options);
         let executor = SingleThreadedExecutor::new();
         executor.add_node(&mut server).expect("add server");
+
+        let default_client = client_node.create_client_raw("echo").unwrap();
+        let default_action = client_node.create_action_client_raw("fib").unwrap();
+        assert_eq!(
+            default_client.high_water_mark().unwrap(),
+            robot_bus::HighWaterMark::RPC
+        );
+        assert_eq!(
+            default_action.high_water_mark().unwrap(),
+            robot_bus::HighWaterMark::ACTION
+        );
 
         server
             .create_service_raw_with_qos("echo", qos, Arc::new(|body| body.to_vec()), None)
@@ -413,7 +424,7 @@ fn node_service_action_qos_keep_last_maps_to_hwm() {
             .expect("create_client_raw_with_qos");
         assert_eq!(
             client.high_water_mark().expect("client hwm"),
-            robot_bus::HighWaterMark::new(16, 16)
+            robot_bus::HighWaterMark::new(19, 19)
         );
 
         server
@@ -429,7 +440,7 @@ fn node_service_action_qos_keep_last_maps_to_hwm() {
             .expect("create_action_client_raw_with_qos");
         assert_eq!(
             action.high_water_mark().expect("action client hwm"),
-            robot_bus::HighWaterMark::new(16, 16)
+            robot_bus::HighWaterMark::new(19, 19)
         );
     }
 

@@ -494,6 +494,9 @@ impl Node {
     }
 
     pub fn shutdown(&mut self) -> Result<()> {
+        if let NodeTransport::Zmq(zmq) = &mut self.backend {
+            zmq.close_service_clients();
+        }
         self.core.session.shutdown();
         match &self.backend {
             NodeTransport::Zmq(zmq) => {
@@ -560,6 +563,9 @@ impl Node {
 
 impl Drop for Node {
     fn drop(&mut self) {
+        if let NodeTransport::Zmq(zmq) = &mut self.backend {
+            zmq.close_service_clients();
+        }
         self.core.session.shutdown();
     }
 }

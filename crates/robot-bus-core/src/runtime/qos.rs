@@ -12,8 +12,16 @@ pub struct QosProfile {
 }
 
 impl QosProfile {
-    /// Same depth as [`HighWaterMark::STREAM`] (8).
-    pub const DEFAULT: Self = Self::keep_last(HighWaterMark::STREAM.snd);
+    /// Native subscription history is independent of the shared transport queue.
+    pub const DEFAULT: Self = Self::keep_last(8);
+
+    pub(crate) fn subscription_capacity(self) -> usize {
+        if self.depth > 0 {
+            self.depth as usize
+        } else {
+            Self::DEFAULT.depth as usize
+        }
+    }
 
     /// Keep the newest `depth` pending samples on a subscription.
     /// Native topic publishers and RPC endpoints use this depth as their socket HWM.
@@ -82,7 +90,14 @@ mod tests {
         let qos = QosProfile::keep_last(16);
         assert_eq!(qos.depth(), 16);
         assert_eq!(qos.to_hwm(), HighWaterMark::new(16, 16));
-        assert_eq!(QosProfile::DEFAULT.depth(), HighWaterMark::STREAM.snd);
+    }
+
+    #[test]
+    fn native_subscription_history_is_independent_of_transport_defaults() {
+        assert_eq!(QosProfile::default().subscription_capacity(), 8);
+        assert_eq!(QosProfile::keep_last(0).subscription_capacity(), 8);
+        assert_eq!(QosProfile::keep_last(-1).subscription_capacity(), 8);
+        assert_eq!(QosProfile::keep_last(27).subscription_capacity(), 27);
     }
 
     #[test]

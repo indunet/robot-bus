@@ -1,9 +1,7 @@
 """Fixed-size pool of bus clients for one bridged ROS→bus route.
 
-A bus service/action client owns one socket and serialises calls on it. Sharing one
-client per route behind a lock therefore caps every route at one call in flight, which
-is what ``.concurrency(n)`` lifts: each of the ``n`` slots owns its own client, and a
-caller that finds them all busy waits (within its call deadline) for one to come back.
+Each of the ``n`` slots owns a client. This bounds route concurrency even when
+a client supports multiple requests. Callers wait up to their deadline for a slot.
 """
 
 from __future__ import annotations

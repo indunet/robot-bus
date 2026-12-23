@@ -8,8 +8,14 @@ Record changes under the applicable version. Explain what changed, why it change
 
 ### Added
 
+- Native service clients multiplex concurrent calls over one DEALER per client. Rust raw and typed clients support `call_async`. Service clients on a Node share one I/O thread. A native client returns `Busy` above 64 outstanding calls. The WebSocket gateway keeps its admission limits and shares one DEALER.
+
 - Federated brokers share Protobuf type names for subscribed topics. The console reports remote names and conflicts, and `rbus topic echo` can decode built-in messages across a join without `--type`. Upgrade all brokers on the path to enable automatic lookup.
 - Python, Rust and C++ ROS 2 bridges provide `ros_to_bus(topic, mapper)` and `bus_to_ros(topic, mapper)` for same-name topics. Built-in mappers register the Protobuf type on the connected broker.
+
+### Changed
+
+- Native endpoints and brokers now default to 256 messages per direction for topics, 16 for services and 32 for actions. Dedicated federation sockets retain their minimum of 1024. Larger transport queues can absorb bursts but may increase memory use and latency under load.
 
 ### Fixed
 
@@ -18,7 +24,17 @@ Record changes under the applicable version. Explain what changed, why it change
 
 ### Breaking
 
+- Native subscriptions default to 8 pending samples independently of the receive HWM. If you previously used `set_stream_hwm` to size callback queues, pass `QosProfile::keep_last(N)` when creating each subscription.
+
+- Keep the Node alive while using its native service clients. Shutting down or dropping the Node now closes them and wakes pending calls with `Closed`. Native service calls prefix caller-provided request IDs with a unique UUID. Custom workers must echo the complete wire ID. Existing brokers continue accepting REQ clients.
+
 - Rust `TypedTopicMapper::Bus` now requires `prost::Name`. For custom prost messages, enable `prost_build::Config::enable_type_names()` when generating them. Rebuild C++ bridge clients with the updated mapper headers.
+
+## [3.6.1]
+
+### Changed
+
+- Dedicated federation sockets now use a minimum send and receive high-water mark of 1024 messages, up from 1000. Higher configured limits still apply. Local sockets and shared service and action backends are unchanged.
 
 ## [3.6.0]
 

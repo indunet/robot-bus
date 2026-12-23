@@ -8,7 +8,7 @@ The Rust workspace is split into three crates that build on `robot-bus-msgs` (pr
 | `robot-bus-broker` | `RobotBusBroker`, federation, the WebSocket RPC server, the monitoring API, and the embedded console. Features select the optional parts. |
 | `robot-bus` | Facade. Re-exports everything from the two crates above under the original paths (`robot_bus::Node`, `robot_bus::RobotBusBroker`, ...) and ships the `robot_bus_broker` and `rbus` binaries. It has no features: installing it gives you everything. |
 
-Most programs only need `robot-bus = "3.6.0"`. Programs that only create `Node`s and never host a broker can depend on `robot-bus-core` instead, which pulls in neither the broker nor the web console.
+Most programs only need `robot-bus = "3.6.1"`. Programs that only create `Node`s and never host a broker can depend on `robot-bus-core` instead, which pulls in neither the broker nor the web console.
 
 ## Broker features
 
@@ -31,11 +31,11 @@ For a small Rust dependency:
 
 ```toml
 # Everything: SDK + broker + WebSocket + console
-robot-bus = "3.6.0"
+robot-bus = "3.6.1"
 # Client SDK only
-# robot-bus-core = "3.6.0"
+# robot-bus-core = "3.6.1"
 # Broker library without the console
-# robot-bus-broker = { version = "3.6.0", default-features = false, features = ["ws"] }
+# robot-bus-broker = { version = "3.6.1", default-features = false, features = ["ws"] }
 ```
 
 Official Python, Node, C++/Java/Android distributions retain the full bundle. The `--no-console` flag disables the console at runtime. Cargo features control which components ship.

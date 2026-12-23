@@ -164,8 +164,9 @@ pub fn run_pubsub(
     if let Err(err) = sub.set_stream_hwm(hwm) {
         return ScenarioResult::skipped(&transport, scenario, format!("set_stream_hwm: {err}"));
     }
-    if let Err(err) = sub.create_subscription_raw(
+    if let Err(err) = sub.create_subscription_raw_with_qos(
         &topic,
+        QosProfile::keep_last(hwm.rcv),
         Arc::new({
             let receiver = Arc::clone(&receiver);
             move |payload| receiver.receive(payload)

@@ -79,6 +79,35 @@ impl NodeServiceClientRaw {
         self.call_with_id(body, None, timeout)
     }
 
+    /// Concurrent calls share one DEALER and complete independently of Node::spin.
+    pub async fn call_async(&self, body: &[u8], timeout: Option<Duration>) -> Result<Vec<u8>> {
+        match &self.inner {
+            ServiceClientInner::Zmq(client) => {
+                client
+                    .call_async(&self.service_name, body, None, timeout)
+                    .await
+            }
+            ServiceClientInner::Ws(ctx) => {
+                ctx.call_service_async(&self.service_name, body, None, timeout)
+                    .await
+            }
+        }
+    }
+
+    /// Close a native service client, waking outstanding requests.
+    pub fn close(&self) -> Result<()> {
+        match &self.inner {
+            ServiceClientInner::Zmq(client) => {
+                client.close();
+                Ok(())
+            }
+            ServiceClientInner::Ws(_) => Err(BusError::Protocol(
+                "WebSocket clients share the node connection".into(),
+            )),
+        }
+    }
+
+    /// Native clients prefix a user-supplied ID with a per-call UUID on the wire.
     pub fn call_with_id(
         &self,
         body: &[u8],
@@ -135,6 +164,23 @@ impl<S: Service> NodeServiceClient<S> {
 
     pub fn call(&self, request: &S::Request, timeout: Option<Duration>) -> Result<S::Response> {
         let reply = self.inner.call(&request.to_wire(), timeout)?;
+        self.decode(reply)
+    }
+
+    pub async fn call_async(
+        &self,
+        request: &S::Request,
+        timeout: Option<Duration>,
+    ) -> Result<S::Response> {
+        let reply = self.inner.call_async(&request.to_wire(), timeout).await?;
+        self.decode(reply)
+    }
+
+    pub fn close(&self) -> Result<()> {
+        self.inner.close()
+    }
+
+    fn decode(&self, reply: Vec<u8>) -> Result<S::Response> {
         S::Response::from_wire(reply.as_slice()).map_err(|err| {
             BusError::Protocol(format!(
                 "service '{}' response decode failed: {err}",

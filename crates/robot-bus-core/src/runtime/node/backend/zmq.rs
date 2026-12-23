@@ -10,7 +10,7 @@ use crate::runtime::queues::ActionMessageCallback;
 use crate::runtime::registrations::{ActionGoalHandler, MessageCallback, ServiceHandler};
 use crate::runtime::retained_topic::RetainedPublisher;
 use crate::runtime::timers::SubscriptionHandle;
-use crate::service_bus::ServiceClient as BusServiceClient;
+use crate::service_bus::ServiceIo;
 use crate::zmq_helpers::HighWaterMark;
 
 use super::super::NodeCore;
@@ -24,6 +24,7 @@ pub(in crate::runtime::node) struct ZmqBackend {
     owned_executor: Option<SingleThreadedExecutor>,
     publisher: Option<Arc<BusPublisher>>,
     subscriber_connected: bool,
+    service_io: Option<ServiceIo>,
 }
 
 impl ZmqBackend {
@@ -33,6 +34,7 @@ impl ZmqBackend {
             owned_executor: None,
             publisher: None,
             subscriber_connected: false,
+            service_io: None,
         }
     }
 
@@ -243,24 +245,36 @@ impl ZmqBackend {
         self.lock(core)?.destroy_service(handle.id)
     }
 
+    pub(in crate::runtime::node) fn close_service_clients(&mut self) {
+        self.service_io.take();
+    }
+
     pub(in crate::runtime::node) fn open_service_client(
         &mut self,
         core: &mut NodeCore,
         service_name: &str,
         hwm: HighWaterMark,
     ) -> Result<NodeServiceClientRaw> {
+        if core.session.state() == crate::runtime::ConnectionState::Shutdown {
+            return Err(BusError::Closed);
+        }
         core.ensure_connected()?;
-        let topology = Some(core.start_topology_guard("service_client", service_name));
         let endpoint = core.options.service_frontend_endpoint()?;
+        let topology = core.start_topology_guard("service_client", service_name);
+        let context = core.context.zmq();
+        if self.service_io.is_none() {
+            self.service_io = Some(ServiceIo::start(context)?);
+        }
+        let client =
+            self.service_io
+                .as_ref()
+                .unwrap()
+                .open(context, endpoint, hwm, Some(topology))?;
         Ok(NodeServiceClientRaw {
-            inner: ServiceClientInner::Zmq(BusServiceClient::with_context_hwm(
-                core.context.zmq(),
-                Some(&endpoint),
-                hwm,
-            )?),
+            inner: ServiceClientInner::Zmq(client),
             service_name: service_name.to_string(),
             message_xpub: core.options.message_xpub.clone(),
-            _topology: topology,
+            _topology: None,
         })
     }
 

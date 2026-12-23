@@ -192,9 +192,9 @@ pub struct BusQos {
 }
 
 impl BusQos {
-    /// Typical streaming endpoint: depth [`robot_bus::HighWaterMark::STREAM`] (8).
+    /// Use the same KeepLast depth as the Python and C++ bridge profiles.
     pub fn stream() -> Self {
-        Self::depth(robot_bus::HighWaterMark::STREAM.snd.max(1) as u32)
+        Self::depth(robot_bus::QosProfile::DEFAULT.depth() as u32)
     }
 
     /// KeepLast `n` (clamped to at least 1).
@@ -537,7 +537,6 @@ mod tests {
             RosQos::keep_last(1).reliable().transient_local()
         );
         assert_eq!(BusQos::stream(), BusQos::depth(8));
-        assert_eq!(BusQos::stream().hwm(), robot_bus::HighWaterMark::STREAM.snd);
         assert_eq!(BusQos::depth(0).hwm(), 1);
         assert_eq!(BusQos::stream().console_label(), "keep_last(8).best_effort");
         assert_eq!(

@@ -30,6 +30,18 @@ const JOIN_CHANNELS: [&str; 3] = [
     ACTION_BACKEND_CHANNEL,
 ];
 
+/// Control frames share the queue with data on dedicated federation sockets.
+pub(super) fn apply_hwm(socket: &Socket, snd_hwm: i32, rcv_hwm: i32) -> Result<()> {
+    const MIN_HWM: i32 = 1024;
+    socket
+        .set_sndhwm(snd_hwm.max(MIN_HWM))
+        .context("federation sndhwm")?;
+    socket
+        .set_rcvhwm(rcv_hwm.max(MIN_HWM))
+        .context("federation rcvhwm")?;
+    Ok(())
+}
+
 fn federation_inproc_endpoint(instance: Uuid, channel: &str) -> String {
     inproc_endpoint_with_prefix(&format!("robot_bus/fed/{}", instance.simple()), channel)
 }
@@ -280,6 +292,18 @@ mod tests {
     use super::*;
     use crate::zmq::{self, SocketType};
     const API: &str = "http://peer.example:15560";
+
+    #[test]
+    fn federation_hwm_defaults_to_1024_and_preserves_higher_limits() {
+        let context = ZmqContext::new();
+        let socket = context.socket(SocketType::DEALER).unwrap();
+        apply_hwm(&socket, 8, 8).unwrap();
+        assert_eq!(socket.get_sndhwm().unwrap(), 1024);
+        assert_eq!(socket.get_rcvhwm().unwrap(), 1024);
+        apply_hwm(&socket, 2048, 4096).unwrap();
+        assert_eq!(socket.get_sndhwm().unwrap(), 2048);
+        assert_eq!(socket.get_rcvhwm().unwrap(), 4096);
+    }
 
     fn disc(ipc_dir: Option<String>) -> DiscoverResponse {
         DiscoverResponse {

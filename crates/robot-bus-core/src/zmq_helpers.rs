@@ -21,12 +21,12 @@ pub struct HighWaterMark {
 }
 
 impl HighWaterMark {
-    /// Message bus (PUB/SUB) defaults — short queues for low latency, depth 8 for bursts.
-    pub const STREAM: Self = Self { snd: 8, rcv: 8 };
-    /// Service bus (REQ/DEALER) defaults.
-    pub const RPC: Self = Self { snd: 4, rcv: 4 };
-    /// Action bus defaults.
-    pub const ACTION: Self = Self { snd: 8, rcv: 8 };
+    /// Topic traffic from multiple publishers can share a connection.
+    pub const STREAM: Self = Self::new(256, 256);
+    /// Service requests and responses.
+    pub const RPC: Self = Self::new(16, 16);
+    /// Action traffic includes bursts of feedback between goal and result.
+    pub const ACTION: Self = Self::new(32, 32);
 
     pub const fn new(snd: i32, rcv: i32) -> Self {
         Self { snd, rcv }

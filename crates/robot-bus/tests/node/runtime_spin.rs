@@ -175,6 +175,18 @@ fn cancel_timer_stops_firing() {
 #[test]
 fn publisher_subscriber_hwm_roundtrip() {
     let proxy = MessageProxy::spawn();
+    let default_pub = Publisher::new(Some(&proxy.xsub_endpoint)).unwrap();
+    let default_sub = Subscriber::new(Some(&proxy.xpub_endpoint)).unwrap();
+    assert_eq!(
+        default_pub.high_water_mark().unwrap(),
+        HighWaterMark::STREAM
+    );
+    // SUB only sends control frames. Its outbound queue stays unlimited.
+    assert_eq!(
+        default_sub.high_water_mark().unwrap(),
+        HighWaterMark::new(0, 256)
+    );
+
     let custom = HighWaterMark::new(16, 32);
 
     let pub_ = Publisher::with_hwm(Some(&proxy.xsub_endpoint), custom).expect("publisher");

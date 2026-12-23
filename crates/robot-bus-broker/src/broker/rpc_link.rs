@@ -135,9 +135,7 @@ pub(super) fn connect_peer(
         .socket(zmq::SocketType::DEALER)
         .context("create federation DEALER")?;
     dealer.set_linger(0).context("set linger")?;
-    // Calls and control frames share this pipe and are sent without blocking.
-    dealer.set_sndhwm(snd_hwm.max(1000)).context("set sndhwm")?;
-    dealer.set_rcvhwm(rcv_hwm.max(1000)).context("set rcvhwm")?;
+    super::federation::apply_hwm(&dealer, snd_hwm, rcv_hwm)?;
     dealer.set_immediate(true).context("set immediate")?;
     let identity = format!("{FED_ID_PREFIX}{broker_id}");
     dealer

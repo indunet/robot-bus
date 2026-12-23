@@ -155,13 +155,7 @@ pub(super) fn run_bound(
             .socket(SocketType::ROUTER)
             .context("create federation ROUTER")?;
         router.set_linger(0).context("federation linger")?;
-        // Control frames (demand) share the pipe with data: keep headroom.
-        router
-            .set_sndhwm(config.snd_hwm.max(1000))
-            .context("federation sndhwm")?;
-        router
-            .set_rcvhwm(config.rcv_hwm.max(1000))
-            .context("federation rcvhwm")?;
+        super::federation::apply_hwm(&router, config.snd_hwm, config.rcv_hwm)?;
         let (resolved, endpoints) = if config.bind_all_transports {
             bind_all(&router, &config.fed_bind, FED_CHANNEL, &config.bind_opts)?
         } else {

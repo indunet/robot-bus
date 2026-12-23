@@ -83,6 +83,9 @@ pub fn wait_with_client(
     name: &str,
     timeout: Option<Duration>,
 ) -> bool {
+    if client.is_closed() {
+        return false;
+    }
     if lookup_with_client(client, kind, name) {
         return true;
     }
@@ -96,6 +99,9 @@ pub fn wait_with_client(
         return true;
     }
     loop {
+        if client.is_closed() {
+            return false;
+        }
         let now = Instant::now();
         if let Some(deadline) = deadline {
             if now >= deadline {

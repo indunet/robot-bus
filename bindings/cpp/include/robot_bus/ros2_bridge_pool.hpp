@@ -96,9 +96,8 @@ inline double bridge_remaining_secs(std::chrono::steady_clock::time_point deadli
 
 /// Fixed set of bus clients shared by the calls of one ROS→bus route.
 ///
-/// A bus client serialises calls on its single socket, so one client per route means one
-/// call in flight per route. With `.concurrency(n)` the route owns `n` clients; a call
-/// checks one out for its duration and waits (up to its deadline) when all are in use.
+/// With `.concurrency(n)` the route owns `n` clients. A call checks one out for
+/// its duration and waits up to its deadline when all slots are in use.
 /// Leases keep the pool alive through `shared_ptr`-captured owners; destroy the pool only
 /// after every lease is gone.
 template <typename Client>

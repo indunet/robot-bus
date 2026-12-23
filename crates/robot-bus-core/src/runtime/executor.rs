@@ -343,12 +343,7 @@ impl Executor {
                 "connect_subscriber() before subscribe()".into(),
             ));
         }
-        let depth = qos.map_or(self.stream_hwm.rcv, |p| p.depth());
-        let capacity = if depth > 0 {
-            depth as usize
-        } else {
-            HighWaterMark::STREAM.rcv as usize
-        };
+        let capacity = qos.unwrap_or_default().subscription_capacity();
         let parallelism = if group.kind() == CallbackGroupType::Reentrant {
             self.worker_pool
                 .as_ref()

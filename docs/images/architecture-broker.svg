@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1040" height="618" viewBox="0 0 1040 618" role="img" aria-labelledby="title desc" xml:lang="en">
   <title id="title">Broker routing and native sockets</title>
-  <desc id="desc">Native topic data moves from PUB through XSUB and XPUB to SUB. Services use a REQ client and a DEALER worker, with two broker ROUTER sockets. Actions use DEALER on both ends. Service replies and action feedback and results return to their callers. Native transports are inproc, IPC and TCP.</desc>
+  <desc id="desc">Native topic data moves from PUB through XSUB and XPUB to SUB. Services use a DEALER client and a DEALER worker, with two broker ROUTER sockets. Actions use DEALER on both ends. Service replies and action feedback and results return to their callers. Native transports are inproc, IPC and TCP.</desc>
   <defs>
     <style>
       text { font-family: Inter, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; }
@@ -42,7 +42,7 @@
   <text x="32" y="345" fill="#172d33" font-size="21" font-weight="700" text-anchor="start">Services</text>
   <rect x="32" y="357" width="184" height="65" rx="10" fill="#fff" stroke="#cedddb"/>
   <text x="124.0" y="386" fill="#255987" font-size="19" font-weight="700" text-anchor="middle">Client</text>
-  <text x="124.0" y="410" fill="#435961" font-size="15" font-weight="400" text-anchor="middle">REQ</text>
+  <text x="124.0" y="410" fill="#435961" font-size="15" font-weight="400" text-anchor="middle">DEALER</text>
   <rect x="310" y="357" width="184" height="65" rx="10" fill="#fff" stroke="#cedddb"/>
   <text x="402.0" y="386" fill="#12644e" font-size="19" font-weight="700" text-anchor="middle">ROUTER</text>
   <text x="402.0" y="410" fill="#435961" font-size="15" font-weight="400" text-anchor="middle">Frontend</text>

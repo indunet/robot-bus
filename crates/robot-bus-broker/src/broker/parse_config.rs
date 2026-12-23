@@ -371,6 +371,7 @@ npx robot-bus [options]\n  \
 cargo run --bin robot_bus_broker -- [options]\n  \
 robot_bus_broker [options]\n\n\
 Defaults:\n  \
+send and receive HWM per connection: message 256, service 16, action 32\n  \
 message / service / action TCP binds: 0.0.0.0:0 (OS assigns free ports)\n  \
 API listen 0.0.0.0:15560 (WS /ws-rpc + discover REST + embedded Web UI)\n  \
 console  same port as API (use --no-console to disable UI; discover still on API)\n\n\
@@ -388,7 +389,7 @@ Message options:\n  \
 --peer ipc+HOST:PORT           Same as --peer, but require the peer's IPC endpoints (same host only)\n\
 --peer auto+HOST:PORT          Select a federation transport automatically at startup\n\n\
 Service options:\n  \
---service-frontend-bind ADDR   Client (REQ) bind (default :0)\n  \
+--service-frontend-bind ADDR   Client (DEALER/REQ) bind (default :0)\n  \
 --service-backend-bind ADDR    Worker (DEALER) bind (default :0)\n  \
 --service-snd-hwm / --service-rcv-hwm N\n  \
 --service-heartbeat-interval-ms N\n  \
@@ -433,6 +434,36 @@ mod tests {
 
     fn args(xs: &[&str]) -> Vec<String> {
         xs.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn broker_and_native_endpoints_share_transport_defaults() {
+        use crate::zmq_helpers::HighWaterMark;
+
+        let config = parse_robot_bus_config(&[]).unwrap().unwrap();
+        for (snd, rcv, native, expected) in [
+            (
+                config.message.snd_hwm,
+                config.message.rcv_hwm,
+                HighWaterMark::STREAM,
+                256,
+            ),
+            (
+                config.service.snd_hwm,
+                config.service.rcv_hwm,
+                HighWaterMark::RPC,
+                16,
+            ),
+            (
+                config.action.snd_hwm,
+                config.action.rcv_hwm,
+                HighWaterMark::ACTION,
+                32,
+            ),
+        ] {
+            assert_eq!(native, HighWaterMark::new(expected, expected));
+            assert_eq!(HighWaterMark::new(snd, rcv), native);
+        }
     }
 
     #[test]
